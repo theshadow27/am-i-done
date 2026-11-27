@@ -1,0 +1,23 @@
+# am-i-done: this project's definition of done. Every key is optional; these are the defaults.
+# Reference: https://github.com/theshadow27/am-i-done#configuration
+
+[run]
+deadline_seconds = 1200   # the whole run; 0 disables
+timeout_seconds = 300     # each stage, unless it sets timeoutMs
+rerun = "diagnose"        # a failure is run again to see if it repeats, and fails either way ("off", "pass")
+
+[stages]
+recommended = true        # bun-version, typecheck, lint, rules, test: each where its tool is set up
+dirs = ["scripts/stages"] # this project's *.stage.ts
+# skip = ["lint"]
+
+[rules]
+recommended = true        # the built-in rules (doing-it-wrong --list)
+dirs = ["scripts/rules"]  # this project's *.rule.ts, with fixtures in scripts/rules/fixtures/
+# skip = ["no-as-any"]
+
+[suppression]
+require_issue = true      # // doing-it-wrong-ignore <rule>: <reason> (#123)
+
+[cache]
+skip = true               # a local rerun of an unchanged tree is skipped; never in CI

@@ -1,0 +1,249 @@
+import { describe, expect, it } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { PlannedStage } from "../runner.ts";
+import { recordingLogger, tempDir } from "../testing.ts";
+import type { Stage } from "../types.ts";
+import { amIDone, type CliProcess, type Io, listPlan, runCli, select, stripEnv } from "./am-i-done.ts";
+import { doingItWrong } from "./doing-it-wrong.ts";
+import { init, SCRIPTS } from "./init.ts";
+
+const STAGE = (id: string, command: string, extra = "") =>
+  `export default { id: "${id}", description: "${id} stage", command: ${JSON.stringify(command)}${extra} };\n`;
+
+/** A project with no built-ins, two local stages and one local rule. */
+function project(files: Record<string, string> = {}) {
+  const dir = tempDir();
+  const all: Record<string, string> = {
+    "done.toml": "[stages]\nrecommended = false\n[rules]\nrecommended = false\n[cache]\nskip = false\n",
+    "scripts/stages/first.stage.ts": STAGE("first", "true", ', phase: "setup"'),
+    "scripts/stages/second.stage.ts": STAGE("second", "true", ', modes: ["default"]'),
+    "scripts/rules/no-todo.rule.ts":
+      'export default { id: "no-todo", type: "pattern", category: "conventions", pattern: /\\bTODO\\b/g, scold: "No TODOs.", guidance: ["Do it."] };\n',
+    "scripts/rules/fixtures/no-todo__a.ts.fixture": "// @expect 1\nTODO();\n",
+    "src/a.ts": "export const a = 1;\n",
+    ...files,
+  };
+  for (const [path, content] of Object.entries(all)) {
+    mkdirSync(join(dir.path, path, ".."), { recursive: true });
+    writeFileSync(join(dir.path, path), content);
+  }
+  return dir;
+}
+
+const io = (
+  cwd: string,
+  env: Record<string, string | undefined> = {},
+): Io & { console: ReturnType<typeof recordingLogger> } => ({
+  cwd,
+  env: { PATH: process.env["PATH"], ...env },
+  console: recordingLogger(),
+  isTTY: false,
+});
+
+describe("am-i-done", () => {
+  it("prints help", async () => {
+    const run = io("/");
+    expect(await amIDone(["--help"], run)).toBe(0);
+    expect(run.console.text()).toContain("Usage: am-i-done");
+  });
+
+  it("runs the mode's stages and passes", async () => {
+    using dir = project();
+    const run = io(dir.path);
+    expect(await amIDone([], run)).toBe(0);
+    expect(run.console.text()).toContain("✅ Done");
+  });
+
+  it("picks the mode from a flag, --mode, or CI", async () => {
+    using dir = project();
+    for (const [args, env] of [
+      [["--pre-commit"], {}],
+      [["--mode", "ci"], {}],
+      [[], { CI: "true" }],
+    ] as const) {
+      const run = io(dir.path, env);
+      expect(await amIDone(["--list", ...args], run)).toBe(0);
+      expect(run.console.text()).not.toContain("second");
+    }
+  });
+
+  it("lists the plan without running it", async () => {
+    using dir = project();
+    const run = io(dir.path);
+    expect(await amIDone(["--list"], run)).toBe(0);
+    expect(run.console.lines[0]).toBe(
+      'info Mode "default":\n  1. first                setup   first stage\n  2. second               check   second stage  after first',
+    );
+  });
+
+  it("fails, and under an agent names the kept log", async () => {
+    using dir = project({ "scripts/stages/second.stage.ts": STAGE("second", "false") });
+    const run = io(dir.path, { AM_I_DONE_AI: "1" });
+    expect(await amIDone(["--serial", "--no-fail-fast", "-v"], run)).toBe(1);
+    const kept = run.console.lines.find((l) => l.startsWith("error Full log: "))?.slice("error Full log: ".length);
+    expect(kept !== undefined && existsSync(kept)).toBe(true);
+  });
+
+  it("runs one stage with --only, and from one with --from", async () => {
+    using dir = project({ "scripts/stages/first.stage.ts": STAGE("first", "false", ', phase: "setup"') });
+    expect(await amIDone(["--only", "second", "--cores", "2"], io(dir.path))).toBe(0);
+    expect(await amIDone(["--from", "2"], io(dir.path))).toBe(0);
+    expect(await amIDone([], io(dir.path))).toBe(1);
+  });
+});
+
+describe("select", () => {
+  const s = (id: string): Stage => ({ id, description: id, command: "true" });
+  const plan: PlannedStage[] = [
+    { stage: s("a"), deps: [] },
+    { stage: s("b"), deps: [0] },
+    { stage: s("c"), deps: [0, 1] },
+  ];
+  it("narrows the plan and its dependencies", () => {
+    expect(select(plan)).toEqual(plan);
+    expect(select(plan, "c")).toEqual([{ stage: s("c"), deps: [] }]);
+    expect(select(plan, undefined, "b")).toEqual([
+      { stage: s("b"), deps: [] },
+      { stage: s("c"), deps: [0] },
+    ]);
+    expect(select(plan, "1")[0]?.stage.id).toBe("a");
+    expect(() => select(plan, "zz")).toThrow('no stage "zz" in this mode. Stages: a, b, c');
+    expect(() => select(plan, "9")).toThrow('no stage "9"');
+  });
+
+  it("lists a stage with no dependencies plainly", () => {
+    expect(listPlan([{ stage: s("a"), deps: [] }], "m")).toBe(`Mode "m":\n  1. ${"a".padEnd(20)} check   a`);
+  });
+});
+
+describe("stripEnv", () => {
+  it("drops exact names and prefixes", () => {
+    expect(stripEnv({ NODE_ENV: "x", GIT_DIR: "y", GITHUB: "z", KEEP: "k" }, ["NODE_ENV", "GIT_*"])).toEqual({
+      GITHUB: "z",
+      KEEP: "k",
+    });
+  });
+});
+
+describe("runCli", () => {
+  const fake = (argv: string[]) => {
+    const handlers: Array<() => void> = [];
+    const exits: number[] = [];
+    const proc: CliProcess = {
+      argv: ["bun", "cli", ...argv],
+      env: {},
+      stdout: {},
+      cwd: () => "/",
+      once: (_signal, listener) => handlers.push(listener),
+      exit: (code) => void exits.push(code),
+    };
+    return { proc, handlers, exits };
+  };
+
+  it("exits with the command's code, passing it the arguments", async () => {
+    const { proc, exits } = fake(["x"]);
+    await runCli(async (argv, cliIo) => (argv[0] === "x" && cliIo.isTTY === false ? 3 : 0), proc, recordingLogger());
+    expect(exits).toEqual([3]);
+  });
+
+  it("prints a thrown error and exits 2", async () => {
+    const { proc, exits } = fake([]);
+    const console = recordingLogger();
+    await runCli(
+      async () => {
+        throw new Error("bad config");
+      },
+      proc,
+      console,
+    );
+    await runCli(
+      async () => {
+        throw "plain";
+      },
+      proc,
+      console,
+    );
+    expect(exits).toEqual([2, 2]);
+    expect(console.lines).toEqual(["error bad config", "error plain"]);
+  });
+
+  it("aborts on a signal and exits 130", async () => {
+    const { proc, handlers, exits } = fake([]);
+    await runCli(
+      async (_argv, cliIo) => {
+        handlers[0]?.();
+        return cliIo.interrupt?.aborted ? 1 : 0;
+      },
+      proc,
+      recordingLogger(),
+    );
+    expect(exits).toEqual([130]);
+  });
+});
+
+describe("doing-it-wrong", () => {
+  it("prints help, and lists the rules", async () => {
+    using dir = project();
+    const help = io(dir.path);
+    expect(await doingItWrong(["-h"], help)).toBe(0);
+    expect(help.console.text()).toContain("Usage: doing-it-wrong");
+    const list = io(dir.path);
+    expect(await doingItWrong(["--list"], list)).toBe(0);
+    expect(list.console.text()).toContain("no-todo");
+  });
+
+  it("passes a clean tree, and fails one with a violation", async () => {
+    using clean = project();
+    expect(await doingItWrong([], io(clean.path))).toBe(0);
+    using dirty = project({ "src/b.ts": "TODO();\n" });
+    const run = io(dirty.path);
+    expect(await doingItWrong(["--all"], run)).toBe(1);
+    expect(run.console.lines[0]).toStartWith("error ✗ no-todo (1)");
+    expect(await doingItWrong(["--rule", "no-todo", "src/a.ts"], io(dirty.path))).toBe(0);
+  });
+});
+
+describe("init", () => {
+  it("prints help", async () => {
+    const run = io("/");
+    expect(await init(["--help"], run)).toBe(0);
+    expect(run.console.text()).toContain("Usage: am-i-done init");
+  });
+
+  it("sets up a project, and a second run keeps everything", async () => {
+    using dir = tempDir();
+    writeFileSync(join(dir.path, "package.json"), JSON.stringify({ name: "p", scripts: { test: "bun test" } }));
+    writeFileSync(join(dir.path, ".gitignore"), "node_modules/");
+    const first = io(dir.path);
+    expect(await init([], first)).toBe(0);
+    expect(first.console.text()).toContain("created  done.toml");
+    expect(JSON.parse(readFileSync(join(dir.path, "package.json"), "utf8")).scripts).toEqual({
+      test: "bun test",
+      ...SCRIPTS,
+    });
+    expect(readFileSync(join(dir.path, ".gitignore"), "utf8")).toBe("node_modules/\n.am-i-done/\n");
+    expect(existsSync(join(dir.path, "scripts/rules/fixtures/todo-cites-issue__tracked.ts.fixture"))).toBe(true);
+
+    const second = io(dir.path);
+    await init([], second);
+    expect(second.console.text()).not.toContain("created");
+    expect(second.console.text()).not.toContain("added");
+  });
+
+  it("installs hooks when asked, and copes with no package.json or git", async () => {
+    using dir = tempDir();
+    const run = io(dir.path);
+    await init(["--hooks"], run);
+    expect(statSync(join(dir.path, ".githooks/pre-commit")).mode & 0o111).toBeTruthy();
+    expect(run.console.text()).toContain("skipped  package.json scripts");
+    expect(run.console.text()).toContain("failed   git config core.hooksPath");
+    expect(readFileSync(join(dir.path, ".gitignore"), "utf8")).toBe(".am-i-done/\n");
+
+    using repo = tempDir();
+    Bun.spawnSync(["git", "init", "-q"], { cwd: repo.path });
+    const inRepo = io(repo.path);
+    await init(["--hooks"], inRepo);
+    expect(inRepo.console.text()).toContain("set      git config core.hooksPath .githooks");
+  });
+});

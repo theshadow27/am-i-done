@@ -1,0 +1,51 @@
+import { parseArgs } from "node:util";
+import { loadConfig } from "../config.ts";
+import { loadRules, runEngine } from "../engine/engine.ts";
+import { formatCatalog, formatResult, SHOWN_PER_RULE } from "../engine/report.ts";
+import { styleFor } from "../log.ts";
+import { today } from "../today.ts";
+import type { Io } from "./am-i-done.ts";
+
+export const USAGE = `Usage: doing-it-wrong [paths...] [options]
+
+Checks the project's rules: the built-in ones, and every *.rule.ts in [rules] dirs.
+
+  paths            Only files under these paths (the liveness floor is then skipped)
+  --rule <id>      Only this rule; repeatable
+  --all            Show every violation, not the first ${SHOWN_PER_RULE} per rule
+  --list           List the rules by category
+  -h, --help       Show this help`;
+
+/** The doing-it-wrong command. Returns the exit code. */
+export async function doingItWrong(argv: string[], io: Io): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    strict: true,
+    allowPositionals: true,
+    options: {
+      rule: { type: "string", multiple: true },
+      all: { type: "boolean" },
+      list: { type: "boolean" },
+      help: { type: "boolean", short: "h" },
+    },
+  });
+  if (values.help) {
+    io.console.info(USAGE);
+    return 0;
+  }
+  const config = await loadConfig(io.cwd);
+  const set = await loadRules(config);
+  const style = styleFor(io.env, io.isTTY);
+  if (values.list) {
+    io.console.info(formatCatalog(set.rules, config.rules.categories, style));
+    return 0;
+  }
+  const result = await runEngine(config, set, {
+    today: today(),
+    ...(values.rule === undefined ? {} : { only: values.rule }),
+    ...(positionals.length === 0 ? {} : { paths: positionals }),
+  });
+  const failed = result.violations.length > 0 || result.problems.length > 0;
+  (failed ? io.console.error : io.console.info)(formatResult(result, { all: values.all ?? false, style }));
+  return failed ? 1 : 0;
+}
