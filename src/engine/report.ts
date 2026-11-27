@@ -33,7 +33,7 @@ function groups(
 ) {
   const byRule = Map.groupBy(violations, (v) => v.rule);
   return [...byRule].flatMap(([rule, group]) => {
-    const due = rule.warnUntil !== undefined && mark === "⚠" ? `, blocks from ${rule.warnUntil}` : "";
+    const due = rule.warnUntil !== undefined && mark === "⚠" ? `, blocks from ${rule.warnUntil.date}` : "";
     const shown = all ? group : group.slice(0, SHOWN_PER_RULE);
     return [
       paint(`${mark} ${rule.id} (${group.length}${due}) ${rule.scold}`),

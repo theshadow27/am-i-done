@@ -20,6 +20,10 @@
   ],
   "type": "module",
   "packageManager": "bun@1.4.5",
+  "os": [
+    "darwin",
+    "linux"
+  ],
   "engines": {
     "bun": ">=1.4.5"
   },

@@ -3,7 +3,9 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseConfig } from "../config.ts";
 import { tmpDir } from "../tmp.ts";
+import { today } from "../today.ts";
 import type { StageOptions } from "../types.ts";
+import { addDays } from "../waivers.ts";
 import bunVersion, { bunPin } from "./builtin/bun-version.stage.ts";
 import lint from "./builtin/lint.stage.ts";
 import typecheck from "./builtin/typecheck.stage.ts";
@@ -25,7 +27,7 @@ function builtins() {
   const dir = tmpDir();
   writeFileSync(join(dir.path, "a.stage.ts"), stageFile("a"));
   writeFileSync(join(dir.path, "b.stage.ts"), stageFile("b", ', modes: ["pre-push"]'));
-  writeFileSync(join(dir.path, "c.stage.ts"), stageFile("c", ", enabled: () => false"));
+  writeFileSync(join(dir.path, "c.stage.ts"), stageFile("c", ', enabled: () => "no c.json"'));
   return dir;
 }
 
@@ -33,14 +35,38 @@ const ids = async (toml: string, files: Record<string, string>, mode = "default"
   using b = builtins();
   const { root, config } = project(toml, files);
   using _ = root;
-  const { plan, all } = await planStages(config, mode, b.path);
-  return { run: plan.map((p) => p.stage.id), all: all.map((s) => s.id) };
+  const { plan, all, absent } = await planStages(config, mode, b.path);
+  return { run: plan.map((p) => p.stage.id), all: all.map((s) => s.id), absent };
 };
 
 describe("planStages", () => {
   it("loads the recommended built-ins and the project's stages, filtered by mode and capability", async () => {
-    expect(await ids("", { "x.stage.ts": stageFile("x") })).toEqual({ run: ["a", "x"], all: ["a", "b", "c", "x"] });
+    expect(await ids("", { "x.stage.ts": stageFile("x") })).toEqual({
+      run: ["a", "x"],
+      all: ["a", "b", "c", "x"],
+      absent: [{ id: "c", why: "no c.json" }],
+    });
+    const quiet = await ids("", { "y.stage.ts": stageFile("y", ", enabled: () => false") });
+    expect(quiet.absent).toContainEqual({ id: "y", why: "its probe said no" });
     expect((await ids("", {}, "pre-push")).run).toEqual(["a", "b"]);
+  });
+
+  it("refuses to load a stage whose tools are missing", async () => {
+    await expect(ids('[stages]\nload = ["a", "c"]', {})).rejects.toThrow(
+      "[stages] load names stages this project cannot run: c (no c.json)",
+    );
+  });
+
+  it("refuses a warnUntil too far away or without an issue", async () => {
+    const warn = (date: string, reason: string) =>
+      stageFile("w", `, warnUntil: { date: "${date}", reason: "${reason}" }`);
+    await expect(ids("", { "w.stage.ts": warn("2999-01-01", "#1") })).rejects.toThrow(
+      /scripts\/stages\/w\.stage\.ts: warnUntil 2999-01-01 is more than 90 days away/,
+    );
+    await expect(ids("", { "w.stage.ts": warn(addDays(today(), 10), "soon") })).rejects.toThrow(
+      "warnUntil's reason must cite an issue",
+    );
+    expect((await ids("", { "w.stage.ts": warn(addDays(today(), 10), "lands with #9") })).run).toContain("w");
   });
 
   it("loads exactly [stages] load, or no built-ins when recommended is off", async () => {
@@ -50,7 +76,9 @@ describe("planStages", () => {
 
   it("drops skipped stages, built-in or local", async () => {
     const files = { "x.stage.ts": stageFile("x"), "y.stage.ts": stageFile("y") };
-    expect((await ids('[stages]\nskip = ["a", "x"]', files)).run).toEqual(["y"]);
+    expect(
+      (await ids('[stages]\nskip = [{ id = "a", reason = "#1" }, { id = "x", reason = "#2" }]', files)).run,
+    ).toEqual(["y"]);
   });
 
   it("lets a project stage replace a built-in with the same id", async () => {
@@ -60,7 +88,7 @@ describe("planStages", () => {
   });
 
   it("names typos in [stages]", async () => {
-    await expect(ids('[stages]\nload = ["nope"]\nskip = ["gone"]', {})).rejects.toThrow(
+    await expect(ids('[stages]\nload = ["nope"]\nskip = [{ id = "gone", reason = "#1" }]', {})).rejects.toThrow(
       '[stages] in done.toml: load "nope" is not a built-in stage; skip "gone" is not a stage',
     );
   });
@@ -110,7 +138,7 @@ describe("built-in stages", () => {
       writeFileSync(join(dir.path, "package.json"), JSON.stringify({ packageManager: value }));
     expect(bunPin(dir.path)).toBeUndefined();
     pin("npm@10.0.0");
-    expect(await bunVersion.enabled(dir.path)).toBe(false);
+    expect(await bunVersion.enabled(dir.path)).toBe('package.json pins no "packageManager": "bun@<version>"');
     pin(`bun@${Bun.version}`);
     expect(await bunVersion.enabled(dir.path)).toBe(true);
     expect(await bunVersion.command(options(dir.path))).toBe(true);
@@ -125,15 +153,22 @@ describe("built-in stages", () => {
     });
   });
 
-  it("typecheck and lint run only where their tools are configured; lint only checks in CI", () => {
+  it("typecheck and lint run only where their tools are configured, and say why not", () => {
     using dir = tmpDir();
-    expect(typecheck.enabled(dir.path)).toBe(false);
-    expect(lint.enabled(dir.path)).toBe(false);
+    expect(typecheck.enabled(dir.path)).toBe("no tsconfig.json");
+    expect(lint.enabled(dir.path)).toBe("no biome.json");
     writeFileSync(join(dir.path, "tsconfig.json"), "{}");
     writeFileSync(join(dir.path, "biome.jsonc"), "{}");
     expect(typecheck.enabled(dir.path)).toBe(true);
     expect(lint.enabled(dir.path)).toBe(true);
-    const ci = lint.ci({ args: ["--write", "."] } as StageOptions);
-    expect(ci).toMatchObject({ args: ["."] });
+  });
+
+  it("lint fixes locally, and only checks in CI and before a commit", () => {
+    const at = (mode: string) => ({ args: ["--write", "."], mode }) as StageOptions;
+    expect(lint.ci(at("ci"))).toMatchObject({ args: ["."] });
+    for (const filter of [lint.sh, lint.ai]) {
+      expect(filter(at("default"))).toBe(true);
+      expect(filter(at("pre-commit"))).toMatchObject({ args: ["."] });
+    }
   });
 });

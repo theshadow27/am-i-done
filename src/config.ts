@@ -1,11 +1,14 @@
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
+import { citesIssue } from "./waivers.ts";
 
 export const CONFIG_FILE = "done.toml";
 
 const seconds = z.number().int().nonnegative();
 const ids = z.array(z.string().min(1));
+/** A stage or rule left out, and why: `{ id = "lint", reason = "… (#12)" }`. */
+const skips = z.array(z.strictObject({ id: z.string().min(1), reason: z.string().min(1) }));
 
 const DEFAULT_CATEGORIES = {
   architecture: "where code lives and what it may import",
@@ -45,15 +48,15 @@ const schema = z.strictObject({
       recommended: z.boolean().default(true),
       /** Built-in stages to load. Non-empty: exactly these, whatever `recommended` says. */
       load: ids.default([]),
-      /** Stages to leave out, built-in or local. */
-      skip: ids.default([]),
+      /** Stages to leave out, built-in or local, each with its reason. */
+      skip: skips.default([]),
       dirs: z.array(z.string().min(1)).default(["scripts/stages"]),
     })
     .prefault({}),
   rules: z
     .strictObject({
       recommended: z.boolean().default(true),
-      skip: ids.default([]),
+      skip: skips.default([]),
       dirs: z.array(z.string().min(1)).default(["scripts/rules"]),
       /** Files every rule sees unless it names its own `files`. */
       include: z.array(z.string().min(1)).default(["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"]),
@@ -66,7 +69,7 @@ const schema = z.strictObject({
     .prefault({}),
   suppression: z
     .strictObject({
-      /** A suppression comment must cite an issue (`#123` or an issues URL). */
+      /** Every waiver (a suppression comment, a skip entry, a `warnUntil`) must cite an issue (`#123` or a URL). */
       require_issue: z.boolean().default(true),
     })
     .prefault({}),
@@ -100,11 +103,21 @@ export function parseConfig(text: string, root: string): Config {
     throw new Error(`${CONFIG_FILE} is not valid TOML: ${error instanceof Error ? error.message : String(error)}`);
   }
   const parsed = schema.safeParse(raw);
-  if (!parsed.success) {
-    const problems = parsed.error.issues.map((i) => `  ${i.path.join(".") || "(root)"}: ${i.message}`);
-    throw new Error(`${CONFIG_FILE} is invalid:\n${problems.join("\n")}`);
-  }
+  const problems = parsed.success
+    ? uncited(parsed.data)
+    : parsed.error.issues.map((i) => `  ${i.path.join(".") || "(root)"}: ${i.message}`);
+  if (!parsed.success || problems.length > 0) throw new Error(`${CONFIG_FILE} is invalid:\n${problems.join("\n")}`);
   return { ...parsed.data, root };
+}
+
+/** Skip entries whose reason cites no issue, when issues are required. */
+function uncited(config: z.output<typeof schema>): string[] {
+  if (!config.suppression.require_issue) return [];
+  return (["stages", "rules"] as const).flatMap((table) =>
+    config[table].skip
+      .filter((s) => !citesIssue(s.reason))
+      .map((s) => `  ${table}.skip "${s.id}": the reason must cite an issue (#123 or a URL)`),
+  );
 }
 
 /** Load the config governing `cwd`. A project with no `done.toml` gets the defaults, rooted at `cwd`. */

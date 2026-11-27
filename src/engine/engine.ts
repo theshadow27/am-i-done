@@ -2,6 +2,8 @@ import { join, relative } from "node:path";
 import { z } from "zod";
 import type { Config } from "../config.ts";
 import { ID, loadModules } from "../modules.ts";
+import { today } from "../today.ts";
+import { warnUntilProblems, warnUntilSchema } from "../waivers.ts";
 import { chooseParser, loadParser } from "./ast.ts";
 import { evaluate, type Workspace, wantsTests, workspace } from "./evaluate.ts";
 import { fileMeta, listFiles, matchesAny } from "./files.ts";
@@ -23,7 +25,7 @@ const base = {
   tests: z.enum(["include", "exclude", "only"]).optional(),
   expected: z.number().int().nonnegative().optional(),
   anchors: z.array(fn).min(1).optional(),
-  warnUntil: z.iso.date().optional(),
+  warnUntil: warnUntilSchema.optional(),
 };
 const ruleSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...base, type: z.literal("check"), check: fn, ast: z.boolean().optional() }),
@@ -50,14 +52,17 @@ export async function loadRules(config: Config, builtinDir: string = BUILTIN_RUL
   const roots = [...(recommended ? [builtinDir] : []), ...dirs.map((d) => join(config.root, d))];
   const loaded = await loadModules(roots, "rule", ruleSchema, config.root);
   const known = new Set(loaded.map((m) => m.value.id));
+  const waiver = { today: today(), requireIssue: config.suppression.require_issue };
+  const skipped = new Set(skip.map((s) => s.id));
   const problems = [
-    ...skip.filter((id) => !known.has(id)).map((id) => `[rules] skip names unknown rule "${id}"`),
+    ...[...skipped].filter((id) => !known.has(id)).map((id) => `[rules] skip names unknown rule "${id}"`),
+    ...loaded.flatMap((m) => warnUntilProblems(m.file, m.value.warnUntil, waiver)),
     ...loaded
       .filter((m) => !(m.value.category in categories))
       .map((m) => `${m.file}: category "${m.value.category}" is not one of ${Object.keys(categories).join(", ")}`),
   ];
   if (problems.length > 0) throw new Error(problems.join("\n"));
-  const rules = loaded.map((m) => m.value).filter((r) => !skip.includes(r.id));
+  const rules = loaded.map((m) => m.value).filter((r) => !skipped.has(r.id));
   return { rules: rules.sort((a, b) => a.id.localeCompare(b.id)), dirs: roots, known };
 }
 
@@ -122,7 +127,7 @@ function scan(rules: readonly Rule[], ws: Workspace, config: Config, today: stri
   const counts = new Map<string, number>();
   for (const rule of rules) {
     const result = runRule(rule, ws, rule.files ?? config.rules.include);
-    (rule.warnUntil !== undefined && today < rule.warnUntil ? warnings : violations).push(...result.violations);
+    (rule.warnUntil !== undefined && today < rule.warnUntil.date ? warnings : violations).push(...result.violations);
     counts.set(rule.id, result.checked);
     const [first, ...rest] = result.failed;
     if (first !== undefined)

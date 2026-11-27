@@ -1,3 +1,5 @@
+import type { WarnUntil } from "./waivers.ts";
+
 /** Where the run is happening. Picks per-context stage behaviour (`ci`/`ai`/`sh` filters) and the log shape. */
 export type Context = "ci" | "ai" | "sh";
 
@@ -84,8 +86,11 @@ export interface Stage {
   ci?: ContextFilter;
   ai?: ContextFilter;
   sh?: ContextFilter;
-  /** Capability probe, e.g. "is there a biome.json". `false` leaves the stage out of the run. */
-  enabled?: (root: string) => boolean | Promise<boolean>;
+  /**
+   * Capability probe, e.g. "is there a biome.json": `true`, or why not (`"no biome.json"`), which
+   * leaves the stage out of the run and is printed at its start.
+   */
+  enabled?: (root: string) => true | string | Promise<true | string>;
   /** Cores the stage keeps busy. `"max"` takes the whole budget. Default 1. */
   cores?: number | "max";
   /** Paths (or `"*"`, the source tree) read. Default `["*"]`. */
@@ -97,8 +102,8 @@ export interface Stage {
   failOnOutput?: readonly OutputRule[];
   onFailure?: string | readonly string[];
   /**
-   * ISO date. Until then a failure is reported as a warning; from that day on it fails the run.
-   * The only way to land a stage that does not block yet.
+   * Until `date` a failure is reported as a warning; from that day on it fails the run. The only way
+   * to land a stage that does not block yet. At most 90 days away, with a reason citing an issue.
    */
-  warnUntil?: string;
+  warnUntil?: WarnUntil;
 }

@@ -35,6 +35,21 @@ describe("parseConfig", () => {
     expect(() => parseConfig("nonsense = true\n", "/r")).toThrow(/\(root\)/);
   });
 
+  it("wants a reason citing an issue for every skip, unless issues are not required", () => {
+    expect(() => parseConfig('[stages]\nskip = ["lint"]\n', "/r")).toThrow(/stages\.skip\.0: Invalid input/);
+    expect(() =>
+      parseConfig(
+        '[stages]\nskip = [{ id = "lint", reason = "editor" }]\n[rules]\nskip = [{ id = "x", reason = "y" }]',
+        "/r",
+      ),
+    ).toThrow(/stages\.skip "lint": the reason must cite an issue[\s\S]*rules\.skip "x"/);
+    const loose = parseConfig(
+      '[stages]\nskip = [{ id = "lint", reason = "editor" }]\n[suppression]\nrequire_issue = false',
+      "/r",
+    );
+    expect(loose.stages.skip).toEqual([{ id: "lint", reason: "editor" }]);
+  });
+
   it("rejects text that is not TOML", () => {
     expect(() => parseConfig("[run\n", "/r")).toThrow(/not valid TOML/);
   });

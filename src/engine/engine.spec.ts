@@ -42,7 +42,7 @@ describe("loadRules", () => {
         "scripts/rules/a.rule.ts": RULE("a"),
         "scripts/rules/c.rule.ts": RULE("c"),
       },
-      '[rules]\nrecommended = false\nskip = ["c"]\n',
+      '[rules]\nrecommended = false\nskip = [{ id = "c", reason = "#1" }]\n',
     );
     using _ = root;
     const set = await loadRules(config);
@@ -60,12 +60,15 @@ describe("loadRules", () => {
   it("refuses unknown skips, unknown categories, and invalid rules", async () => {
     const bad = project(
       { "scripts/rules/a.rule.ts": RULE("a", ', category: "vibes"') },
-      '[rules]\nrecommended = false\nskip = ["zz"]\n',
+      '[rules]\nrecommended = false\nskip = [{ id = "zz", reason = "#1" }]\n',
     );
     using _ = bad.root;
     await expect(loadRules(bad.config)).rejects.toThrow(
       /skip names unknown rule "zz"\n.*category "vibes" is not one of architecture/,
     );
+    const far = project({ "scripts/rules/a.rule.ts": RULE("a", ', warnUntil: { date: "2999-01-01", reason: "#1" }') });
+    using ___ = far.root;
+    await expect(loadRules(far.config)).rejects.toThrow("warnUntil 2999-01-01 is more than 90 days away");
     const nonGlobal = project({ "scripts/rules/a.rule.ts": RULE("a").replace("/g", "/") });
     using __ = nonGlobal.root;
     await expect(loadRules(nonGlobal.config)).rejects.toThrow("needs the g flag");
@@ -121,7 +124,7 @@ describe("runEngine", () => {
   it("reports a rule before its warnUntil date as a warning", async () => {
     const { root, config } = project({
       ...files,
-      "scripts/rules/no-todo.rule.ts": RULE("no-todo", ', warnUntil: "2026-07-01"'),
+      "scripts/rules/no-todo.rule.ts": RULE("no-todo", ', warnUntil: { date: "2026-07-01", reason: "#5" }'),
     });
     using _ = root;
     const set = await loadRules(config);
@@ -163,7 +166,7 @@ describe("report", () => {
     const text = formatResult(
       {
         violations: many,
-        warnings: [{ ...at(1), rule: { ...rule, warnUntil: "2027-01-01" } }],
+        warnings: [{ ...at(1), rule: { ...rule, warnUntil: { date: "2027-01-01", reason: "#1" } } }],
         problems: ["dead rule"],
         rules: [rule],
         files: 3,
@@ -224,7 +227,7 @@ describe("rules that use the tree and the graph", () => {
   it("reports an import cycle once, at the import in its first file", async () => {
     const { root, config } = project(
       { "src/a.ts": 'import "./b";\n', "src/b.ts": 'const x = 1;\nimport "./a";\n', "src/c.ts": "export {};\n" },
-      '[rules]\nrecommended = true\nskip = ["no-raw-temp"]\n',
+      '[rules]\nrecommended = true\nskip = [{ id = "no-raw-temp", reason = "#1" }]\n',
     );
     using _ = root;
     const set = await loadRules(config);

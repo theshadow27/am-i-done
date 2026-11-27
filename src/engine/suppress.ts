@@ -1,3 +1,4 @@
+import { citesIssue } from "../waivers.ts";
 import { jsxIn, maskNonComments } from "./mask.ts";
 import { SCRIPT_EXTENSIONS } from "./rule.ts";
 
@@ -31,8 +32,6 @@ export interface Suppression {
 }
 
 const DIRECTIVE = /(?:\/\/|\/\*|#|<!--|--)\s*doing-it-wrong-ignore(-file)?\s+([a-z0-9]+(?:-[a-z0-9]+)*)\s*(?::(.*))?$/;
-/** `#123`, or a link with a path. */
-const ISSUE = /(?:^|[\s(])#[1-9]\d*\b|https?:\/\/[^\s/]+\/\S+/;
 
 /** Every suppression in a file. */
 export function suppressions(content: string, ext: string, { requireIssue }: { requireIssue: boolean }): Suppression[] {
@@ -42,7 +41,7 @@ export function suppressions(content: string, ext: string, { requireIssue }: { r
     if (match === null) return [];
     const reason = (match[3] ?? "").replace(/\*\/|-->/g, "").trim();
     const problem =
-      reason === "" || reason === "<reason>" ? "reason" : requireIssue && !ISSUE.test(reason) ? "issue" : undefined;
+      reason === "" || reason === "<reason>" ? "reason" : requireIssue && !citesIssue(reason) ? "issue" : undefined;
     return [
       {
         line: i + 1,

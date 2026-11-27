@@ -24,7 +24,7 @@ export default {
   id: "bun-version",
   description: "The running Bun is the one package.json pins",
   phase: "setup",
-  enabled: (root) => bunPin(root) !== undefined,
+  enabled: (root) => bunPin(root) !== undefined || 'package.json pins no "packageManager": "bun@<version>"',
   command: async ({ root }) => {
     const pin = bunPin(root) ?? "";
     if (!/^\d+\.\d+\.\d+$/.test(pin))

@@ -144,11 +144,12 @@ describe("runStages", () => {
 
   it("warnUntil: a failure before the date warns and passes; on the date it blocks", async () => {
     const { options, log } = setup({ rerun: "off" });
-    const early = await runStages(chain(sh("t", "exit 1", { warnUntil: "2026-07-01" })), options);
+    const warnUntil = (date: string) => ({ warnUntil: { date, reason: "lands with #4" } });
+    const early = await runStages(chain(sh("t", "exit 1", warnUntil("2026-07-01"))), options);
     expect(early.success).toBe(true);
     expect(early.outcomes[0]?.status).toBe("warn");
-    expect(log.text()).toContain("t failed, but does not block until 2026-07-01");
-    const due = await runStages(chain(sh("t", "exit 1", { warnUntil: "2026-06-15" })), options);
+    expect(log.text()).toContain("t failed, but does not block until 2026-07-01: lands with #4");
+    const due = await runStages(chain(sh("t", "exit 1", warnUntil("2026-06-15"))), options);
     expect(due.outcomes[0]?.status).toBe("fail");
   });
 
@@ -338,7 +339,9 @@ describe("runStages", () => {
 
   it("reports a stop with no failed stage (the dependency of a stage failed to start)", async () => {
     const { options, log } = setup({ rerun: "off", failFast: false });
-    const plan: PlannedStage[] = [{ stage: sh("a", "exit 1", { warnUntil: "2027-01-01" }), deps: [] }];
+    const plan: PlannedStage[] = [
+      { stage: sh("a", "exit 1", { warnUntil: { date: "2027-01-01", reason: "#1" } }), deps: [] },
+    ];
     const blocked: PlannedStage = { stage: sh("b", "true"), deps: [2] };
     const report = await runStages([...plan, blocked, { stage: sh("c", "exit 1", { ci: false }), deps: [] }], {
       ...options,

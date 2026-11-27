@@ -2,7 +2,9 @@ import { describe, expect, it } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpDir } from "../../tmp.ts";
+import { today } from "../../today.ts";
 import type { StageOptions } from "../../types.ts";
+import { addDays } from "../../waivers.ts";
 import rules from "./rules.stage.ts";
 
 const RULE =
@@ -15,7 +17,7 @@ function project(source: string, warnUntil?: string) {
   writeFileSync(join(dir.path, "done.toml"), "[rules]\nrecommended = false\n");
   writeFileSync(
     join(dir.path, "scripts/rules/no-todo.rule.ts"),
-    RULE.replace("WARN", warnUntil ? `, warnUntil: "${warnUntil}"` : ""),
+    RULE.replace("WARN", warnUntil ? `, warnUntil: { date: "${warnUntil}", reason: "#1" }` : ""),
   );
   writeFileSync(join(dir.path, "scripts/rules/fixtures/no-todo__a.ts.fixture"), "// @expect 1\nTODO\n");
   writeFileSync(join(dir.path, "src/a.ts"), source);
@@ -40,7 +42,7 @@ describe("the rules stage", () => {
   });
 
   it("passes a violation that does not block yet, with a warning", async () => {
-    using dir = project("TODO\n", "2999-01-01");
+    using dir = project("TODO\n", addDays(today(), 30));
     const result = await rules.command({ root: dir.path } as StageOptions);
     expect(result).toMatchObject({ success: true, warnings: ["1 rule violation(s) that do not block yet"] });
   });

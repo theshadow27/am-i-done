@@ -22,7 +22,8 @@ It grew out of the gate in [mcp-cli](https://github.com/theshadow27/mcp-cli), an
 copied into, and hardened in, more than half a dozen other projects. This package is those copies
 merged into one, so they stop drifting apart, and in case it helps someone else.
 
-Bun only (1.4.5 or later). It ships TypeScript source, so you can read it in `node_modules`.
+Bun only (1.4.5 or later), on macOS and Linux: it ends process trees with POSIX process groups.
+It ships TypeScript source, so you can read it in `node_modules`.
 
 ## Quick start
 
@@ -44,15 +45,17 @@ nothing to install, that install returns in milliseconds.
 
 Stages, in an order derived from what each declares. The built-ins load where their tool is set up:
 
-| Stage         | Runs                                                         | When                          |
-| ------------- | ------------------------------------------------------------ | ----------------------------- |
-| `bun-version` | the running Bun equals `packageManager`                      | package.json pins `bun@x.y.z` |
-| `lint`        | `biome check --write --error-on-warnings` (check only in CI) | there is a `biome.json`       |
-| `typecheck`   | `bun check --no-script`                                      | there is a `tsconfig.json`    |
-| `rules`       | the rule engine (below)                                      | always                        |
-| `test`        | `bun test`                                                   | not in `pre-commit`           |
+| Stage         | Runs                                                                        | When                          |
+| ------------- | --------------------------------------------------------------------------- | ----------------------------- |
+| `bun-version` | the running Bun equals `packageManager`                                     | package.json pins `bun@x.y.z` |
+| `lint`        | `biome check --write --error-on-warnings` (check only in CI and pre-commit) | there is a `biome.json`       |
+| `typecheck`   | `bun check --no-script`                                                     | there is a `tsconfig.json`    |
+| `rules`       | the rule engine (below)                                                     | always                        |
+| `test`        | `bun test`                                                                  | not in `pre-commit`           |
 
-`bun run am-i-done --list` prints the plan. Modes pick stages: `--pre-commit`, `--pre-push`,
+A built-in whose tool is missing is left out, and every run says so (`left out: typecheck (no
+tsconfig.json)`); one named in `[stages] load` must have its tool. `bun run am-i-done --list` prints
+the plan. Modes pick stages: `--pre-commit`, `--pre-push`,
 `--ci` (the default under CI), or `--mode <name>` for your own. `--only <stage>` and `--from <stage>`
 rerun part of it; the failure message prints the exact command.
 
@@ -71,7 +74,8 @@ rerun part of it; the failure message prints the exact command.
   `test` fails on React's act() warnings; `lint` fails on Biome diagnostics `--write` left behind.
 - **No silent passes.** Every rule must actually inspect something on a full run (below).
 - **Nothing that does not block.** A failing stage or rule fails the run. The one exception is
-  `warnUntil: "YYYY-MM-DD"`: until that date it reports a warning, then it blocks.
+  `warnUntil: { date: "YYYY-MM-DD", reason: "… (#123)" }`: until that date it reports a warning,
+  then it blocks. The date is at most 90 days away, and the reason cites the issue that tracks it.
 
 ### Agents
 
@@ -217,7 +221,8 @@ default), and a suppression that no longer suppresses anything are each a violat
 `no-as-any`, `no-ts-ignore`, `no-ts-expect-error` (outside tests), `no-empty-catch`,
 `shell-injection`, `no-import-cycles`, `no-focused-tests`, `no-skipped-tests`, `test-uses-bun-test`,
 `no-raw-temp`.
-Turn them all off with `[rules] recommended = false`, or one with `skip = ["id"]`.
+Turn them all off with `[rules] recommended = false`, or one with
+`skip = [{ id = "no-as-any", reason = "… (#123)" }]`.
 
 ## Temp files: `am-i-done/tmp`
 
@@ -264,12 +269,12 @@ strip_env = ["NODE_ENV", "GIT_*"]  # removed from every stage's environment
 [stages]
 recommended = true
 load = []                          # exactly these built-ins, instead of all
-skip = []
+skip = []                          # [{ id = "lint", reason = "… (#123)" }]
 dirs = ["scripts/stages"]
 
 [rules]
 recommended = true
-skip = []
+skip = []                          # [{ id = "no-as-any", reason = "… (#123)" }]
 dirs = ["scripts/rules"]
 include = ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"]
 exclude = []                       # in addition to .gitignore; node_modules is never scanned
@@ -277,7 +282,7 @@ categories = { architecture = "…", conventions = "…", testing = "…", confi
 parser = "auto"                    # for ctx.ast(): the project's typescript, else oxc ("typescript", "oxc")
 
 [suppression]
-require_issue = true
+require_issue = true               # every waiver (suppression, skip, warnUntil) cites an issue
 
 [cache]
 skip = true
@@ -293,7 +298,9 @@ hook's repository.
 ## Wiring it in
 
 **Git hooks.** `am-i-done init --hooks` writes `.githooks/pre-commit` (`bun run am-i-done --pre-commit`)
-and `pre-push` (`--pre-push`), and runs `git config core.hooksPath .githooks`. Teammates run that
+and `pre-push` (`--pre-push`), and runs `git config core.hooksPath .githooks`. Before a commit, lint
+only checks: a fix there would land in the working tree while the commit takes the index, so it
+fails and says how to fix and restage. Teammates run that
 same `git config` once after cloning, or add `"prepare": "git config core.hooksPath .githooks"` to
 package.json.
 

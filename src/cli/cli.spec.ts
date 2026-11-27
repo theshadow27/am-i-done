@@ -85,6 +85,15 @@ describe("am-i-done", () => {
     expect(await amIDone(["--mode", "nightly", "--list"], io(custom.path))).toBe(0);
   });
 
+  it("says which stages were left out for want of their tools", async () => {
+    using dir = project({
+      "scripts/stages/third.stage.ts": STAGE("third", "true", ', enabled: () => "no third.json"'),
+    });
+    const run = io(dir.path);
+    expect(await amIDone(["--list"], run)).toBe(0);
+    expect(run.console.lines[0]).toBe("info left out: third (no third.json)");
+  });
+
   it("lists the plan without running it", async () => {
     using dir = project();
     const run = io(dir.path);

@@ -174,9 +174,10 @@ async function runStage(
   const { success, warnings } = await rerunIfAllowed(stage.id, first, attempt, options);
 
   const durationMs = performance.now() - begun;
-  const blocking = stage.warnUntil === undefined || options.today >= stage.warnUntil;
+  const blocking = stage.warnUntil === undefined || options.today >= stage.warnUntil.date;
   const status: Status = success ? "pass" : blocking ? "fail" : "warn";
-  if (status === "warn") warnings.push(`${stage.id} failed, but does not block until ${stage.warnUntil}`);
+  if (status === "warn")
+    warnings.push(`${stage.id} failed, but does not block until ${stage.warnUntil?.date}: ${stage.warnUntil?.reason}`);
   for (const warning of warnings) log.warn(style.yellow(`  ⚠ ${warning}`));
 
   const time = formatDuration(durationMs);

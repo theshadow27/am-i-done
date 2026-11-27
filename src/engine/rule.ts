@@ -1,3 +1,5 @@
+import type { WarnUntil } from "../waivers.ts";
+
 /**
  * The rule DSL.
  *
@@ -69,8 +71,8 @@ interface RuleBase {
   expected?: number;
   /** Each must find its marker somewhere in the tree, or the rule has drifted from what it guards. */
   anchors?: Array<(files: ReadonlyMap<string, FileMeta>) => boolean>;
-  /** ISO date. Until then violations are warnings; from that day on they fail the run. */
-  warnUntil?: string;
+  /** Until `date` violations are warnings; from that day on they fail the run. At most 90 days away. */
+  warnUntil?: WarnUntil;
 }
 
 export interface CheckRule extends RuleBase {

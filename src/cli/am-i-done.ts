@@ -74,9 +74,10 @@ export async function amIDone(argv: string[], io: Io): Promise<number> {
   ];
   if (named.length > 1) throw new Error(`one mode at a time: ${named.join(", ")}`);
   const mode = named[0] ?? (context === "ci" ? "ci" : "default");
-  const { plan, all } = await planStages(config, mode);
+  const { plan, all, absent } = await planStages(config, mode);
   const modes = new Set([...BUILT_IN_MODES, ...all.flatMap((s) => s.modes ?? [])]);
   if (!modes.has(mode)) throw new Error(`no stage declares mode "${mode}". Modes: ${[...modes].sort().join(", ")}`);
+  for (const { id, why } of absent) io.console.info(`left out: ${id} (${why})`);
   if (values.list) {
     io.console.info(listPlan(plan, mode));
     return 0;
