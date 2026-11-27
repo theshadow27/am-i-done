@@ -247,3 +247,44 @@ describe("init", () => {
     expect(inRepo.console.text()).toContain("set      git config core.hooksPath .githooks");
   });
 });
+
+describe("am-i-done's local skip", () => {
+  const cached = () => {
+    const dir = project({ "done.toml": "[stages]\nrecommended = false\n[rules]\nrecommended = false\n" });
+    Bun.spawnSync(["git", "init", "-q"], { cwd: dir.path });
+    return dir;
+  };
+
+  it("skips an unchanged state that passed, and runs again after a change or with --no-cache", async () => {
+    using dir = cached();
+    expect(await amIDone([], io(dir.path))).toBe(0);
+    const again = io(dir.path);
+    expect(await amIDone([], again)).toBe(0);
+    expect(again.console.text()).toContain("this exact state passed 0 min ago");
+    const forced = io(dir.path);
+    await amIDone(["--no-cache"], forced);
+    expect(forced.console.text()).not.toContain("exact state passed");
+    writeFileSync(join(dir.path, "src/a.ts"), "export const a = 2;\n");
+    const changed = io(dir.path);
+    await amIDone([], changed);
+    expect(changed.console.text()).not.toContain("exact state passed");
+    const ci = io(dir.path, { CI: "true" });
+    await amIDone([], ci);
+    expect(ci.console.text()).not.toContain("exact state passed");
+  });
+
+  it("does not record a pass whose stages changed the tree", async () => {
+    using dir = cached();
+    writeFileSync(join(dir.path, "scripts/stages/second.stage.ts"), STAGE("second", "touch src/new.ts"));
+    expect(await amIDone([], io(dir.path))).toBe(0);
+    const again = io(dir.path);
+    await amIDone([], again);
+    expect(again.console.text()).not.toContain("exact state passed");
+  });
+
+  it("runs when the state cannot be read", async () => {
+    using dir = project({ "done.toml": "[stages]\nrecommended = false\n[rules]\nrecommended = false\n" });
+    expect(await amIDone([], io(dir.path))).toBe(0);
+    expect(await amIDone([], io(dir.path))).toBe(0);
+  });
+});

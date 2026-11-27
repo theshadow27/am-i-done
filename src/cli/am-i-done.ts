@@ -1,13 +1,14 @@
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { loadConfig } from "../config.ts";
+import { findPass, gitIn, recordPass, stateKey } from "../cache.ts";
+import { type Config, loadConfig } from "../config.ts";
 import { detectContext } from "../context.ts";
 import { consoleLogger, PLAIN, runOutput, styleFor } from "../log.ts";
-import { type PlannedStage, runStages } from "../runner.ts";
+import { type PlannedStage, type RunOptions, runStages } from "../runner.ts";
 import { planStages } from "../stages/load.ts";
 import { today } from "../today.ts";
-import type { Logger } from "../types.ts";
+import type { Context, Logger } from "../types.ts";
 
 export const USAGE = `Usage: am-i-done [options]
 
@@ -20,6 +21,7 @@ Runs every stage of the project's definition of done, and says whether the work 
   --serial                         One stage at a time, output live
   --cores <n>                      Core budget for running stages side by side
   --no-fail-fast                   Keep going after a failure
+  --no-cache                       Run even if this exact state passed recently
   --list                           Show the stages this mode would run, in order
   -v, --verbose                    Show passing stages' output too
   -h, --help                       Show this help
@@ -35,26 +37,27 @@ export interface Io {
   interrupt?: AbortSignal;
 }
 
+const OPTIONS = {
+  "pre-commit": { type: "boolean" },
+  "pre-push": { type: "boolean" },
+  ci: { type: "boolean" },
+  mode: { type: "string" },
+  only: { type: "string" },
+  from: { type: "string" },
+  serial: { type: "boolean" },
+  cores: { type: "string" },
+  "no-fail-fast": { type: "boolean" },
+  "no-cache": { type: "boolean" },
+  list: { type: "boolean" },
+  verbose: { type: "boolean", short: "v" },
+  help: { type: "boolean", short: "h" },
+} as const;
+
+type Flags = ReturnType<typeof parseArgs<{ args: string[]; strict: true; options: typeof OPTIONS }>>["values"];
+
 /** The am-i-done command. Returns the exit code. */
 export async function amIDone(argv: string[], io: Io): Promise<number> {
-  const { values } = parseArgs({
-    args: argv,
-    strict: true,
-    options: {
-      "pre-commit": { type: "boolean" },
-      "pre-push": { type: "boolean" },
-      ci: { type: "boolean" },
-      mode: { type: "string" },
-      only: { type: "string" },
-      from: { type: "string" },
-      serial: { type: "boolean" },
-      cores: { type: "string" },
-      "no-fail-fast": { type: "boolean" },
-      list: { type: "boolean" },
-      verbose: { type: "boolean", short: "v" },
-      help: { type: "boolean", short: "h" },
-    },
-  });
+  const { values } = parseArgs({ args: argv, strict: true, options: OPTIONS });
   if (values.help) {
     io.console.info(USAGE);
     return 0;
@@ -64,35 +67,72 @@ export async function amIDone(argv: string[], io: Io): Promise<number> {
   const flagged = (["pre-commit", "pre-push", "ci"] as const).filter((m) => values[m]);
   const mode = values.mode ?? flagged[0] ?? (context === "ci" ? "ci" : "default");
   const { plan } = await planStages(config, mode);
-  const style = context === "ai" ? PLAIN : styleFor(io.env, io.isTTY);
-
   if (values.list) {
     io.console.info(listPlan(plan, mode));
     return 0;
   }
   const selected = select(plan, values.only, values.from);
+  const whole = values.only === undefined && values.from === undefined && !values["no-cache"];
+  const cache = whole ? localCache(config, context, mode, io.env) : undefined;
+  const age = cache?.lastPass();
+  if (age !== undefined) {
+    io.console.info(`✅ Done: this exact state passed ${age} min ago (--no-cache runs it anyway)`);
+    return 0;
+  }
   const out = runOutput(context, join(config.root, config.run.out_dir), io.console);
   const report = await runStages(selected, {
+    ...runOptions(config, values, io, context, mode),
+    log: out.log,
+    progress: out.progress,
+  });
+  if (report.success) cache?.record();
+  const kept = out.finish(report.success);
+  if (kept !== undefined) io.console.error(`Full log: ${kept}`);
+  return report.success ? 0 : 1;
+}
+
+function runOptions(
+  config: Config,
+  flags: Flags,
+  io: Io,
+  context: Context,
+  mode: string,
+): Omit<RunOptions, "log" | "progress"> {
+  return {
     root: config.root,
     mode,
     context,
     env: stripEnv(io.env, config.run.strip_env),
-    verbose: values.verbose ?? false,
-    failFast: !values["no-fail-fast"],
-    cores: values.serial ? 1 : Number(values.cores ?? (config.run.cores || availableParallelism())),
+    verbose: flags.verbose ?? false,
+    failFast: !flags["no-fail-fast"],
+    cores: flags.serial ? 1 : Number(flags.cores ?? (config.run.cores || availableParallelism())),
     rerun: config.run.rerun,
     stageTimeoutMs: config.run.timeout_seconds * 1000,
     deadlineMs: config.run.deadline_seconds * 1000,
-    log: out.log,
-    progress: out.progress,
-    style,
+    style: context === "ai" ? PLAIN : styleFor(io.env, io.isTTY),
     today: today(),
     invocation: "bun run am-i-done",
     ...(io.interrupt === undefined ? {} : { interrupt: io.interrupt }),
-  });
-  const kept = out.finish(report.success);
-  if (kept !== undefined) io.console.error(`Full log: ${kept}`);
-  return report.success ? 0 : 1;
+  };
+}
+
+/**
+ * The local skip, when `[cache] skip` allows it here (never in CI). The state is keyed at the start;
+ * a pass is recorded only if the state is the same at the end, so a run whose fixer changed the tree
+ * is not recorded and the next run checks the fixed tree.
+ */
+function localCache(config: Config, context: Context, mode: string, env: Io["env"]) {
+  if (!config.cache.skip || context === "ci") return undefined;
+  const git = gitIn(config.root);
+  const key = () => stateKey(config.root, git, { context, mode, env, today: today() });
+  const start = key();
+  if (start === undefined) return undefined;
+  return {
+    lastPass: () => findPass(git, start, new Date(), config.cache.max_age_minutes * 60_000),
+    record: () => {
+      if (key() === start) recordPass(git, start, new Date());
+    },
+  };
 }
 
 /** The plan narrowed by `--only` or `--from`, with dependencies outside it dropped. */
