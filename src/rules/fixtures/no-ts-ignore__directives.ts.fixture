@@ -1,5 +1,10 @@
-// @expect 3
+// @expect 6
 // @ts-ignore
 const a: number = "x";
 /* @ts-nocheck */
 //@ts-ignore no space
+/** @ts-ignore */
+/**
+ * @ts-ignore
+ */
+x; /// @ts-ignore

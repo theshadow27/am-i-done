@@ -145,8 +145,8 @@ export default {
 } satisfies Rule;
 ```
 
-A `pattern` rule ignores matches in comments and string literals unless it sets `scope: "all"`
-(or `"comments"`, for directives). `files` globs widen what a rule sees beyond source, so a rule over
+A `pattern` rule ignores matches in comments and string literals (JSX text included) unless it
+sets `scope: "all"` (or `"comments"`, for directives). `files` globs widen what a rule sees beyond source, so a rule over
 `Dockerfile` or YAML is an ordinary rule. `tests: "exclude"` or `"only"` scope by test files.
 
 A `check` rule returns `ctx.checked()` when it inspected the file and `ctx.skipped()` when the file
@@ -193,9 +193,11 @@ every `anchors` predicate must find its marker somewhere in the tree. A rule who
 fails loudly instead of passing as if the tree were clean. A rule with nothing to inspect yet sets
 `expected: 0`.
 
-**Fixtures.** Every rule needs at least one, in `scripts/rules/fixtures/<rule-id>__<scenario>.<ext>.fixture`,
-with `@expect <n>` (default 0) and optionally `@path <path>` in its first lines. They run on every
-run, so a rule that no longer catches what it was written for fails. The `.fixture` suffix keeps
+**Fixtures.** Every rule needs at least one that fires, in
+`scripts/rules/fixtures/<rule-id>__<scenario>.<ext>.fixture`, with `// @expect <n>` (default 0) and
+optionally `// @path <path>` as comment lines of their own in its first lines. The path must be one
+the rule looks at. They run on every run, so a rule that no longer catches what it was written for
+fails. The `.fixture` suffix keeps
 the type checker, linter and test runner away from code that is wrong on purpose.
 
 **Suppression.** An exception says why, and where its removal is tracked:
@@ -205,9 +207,10 @@ the type checker, linter and test runner away from code that is wrong on purpose
 it.skip("parses the new format", () => {});
 ```
 
-It applies to its own line and the two below, or to the whole file from its first five lines, in any
-comment syntax. A missing reason, or (with `[suppression] require_issue`, the default) a reason
-without an issue, is a violation of its own.
+It applies to its own line and the two below, in any comment syntax; in a script it must be a real
+comment, not text in a string. `doing-it-wrong-ignore-file <rule-id>: <reason> (#123)` applies to
+its whole file. A missing reason, a reason without an issue (with `[suppression] require_issue`, the
+default), and a suppression that no longer suppresses anything are each a violation of their own.
 
 ### Built-in rules
 

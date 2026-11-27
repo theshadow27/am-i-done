@@ -54,31 +54,67 @@ describe("evaluate", () => {
     expect(run(rule, "a.md", "long")).toMatchObject({ checked: false, found: [] });
   });
 
-  it("applies suppressions, and reports bad ones under their own ids", () => {
-    // Below the five header lines, so each suppression is line-level.
+  it("applies suppressions, and reports bad and stale ones under their own ids, at the suppression", () => {
     const content = [
       "x as any; // doing-it-wrong-ignore no-x: other rule #1",
-      ...Array(5).fill(""),
-      "// dotw-ignore no-as-any: legacy shim (#7)",
+      "// doing-it-wrong-ignore no-as-any: legacy shim (#7)",
       "y as any",
-      "// dotw-ignore no-as-any",
+      "// doing-it-wrong-ignore no-as-any",
       "z as any",
-      "// dotw-ignore no-as-any: because",
+      "// doing-it-wrong-ignore no-as-any: because",
       "w as any",
+      "// doing-it-wrong-ignore no-as-any: nothing left here (#8)",
+      "",
+      "",
+      'const s = "// doing-it-wrong-ignore no-as-any: in a string (#9)";',
+      "v as any",
     ].join("\n");
     expect(run(asAny, "a.ts", content).found).toEqual([
       "no-as-any@1:3 x as any; // doing-it-wrong-ignore no-x: other rule #1",
-      "no-as-any-missing-reason@10:3 z as any",
-      "no-as-any-missing-issue@12:3 w as any",
+      "no-as-any@12:3 v as any",
+      "no-as-any-missing-reason@4:1 // doing-it-wrong-ignore no-as-any",
+      "no-as-any-missing-issue@6:1 // doing-it-wrong-ignore no-as-any: because",
+      "no-as-any-unused-suppression@8:1 // doing-it-wrong-ignore no-as-any: nothing left here (#8)",
     ]);
     const derived = run(asAny, "a.ts", content)
-      .violations.slice(1)
+      .violations.slice(2)
       .map((v) => v.rule);
     expect(derived.map((r) => [r.scold, r.guidance[0]?.slice(0, 20), r.category])).toEqual([
       ["A suppression must say why.", "Write the reason aft", "conventions"],
       ["A suppression must cite the issue that tracks it.", "Add the issue: `#123", "conventions"],
+      ["This suppression no longer suppresses anything.", "Delete it: the code ", "conventions"],
     ]);
-    expect(run(asAny, "a.ts", content, false).found).toHaveLength(2);
+    expect(run(asAny, "a.ts", content, false).found).toHaveLength(4);
+  });
+
+  it("applies a whole-file suppression anywhere in its file, and only that", () => {
+    const content = ["// doing-it-wrong-ignore-file no-as-any: generated (#3)", ...Array(20).fill(""), "x as any"];
+    expect(run(asAny, "a.ts", content.join("\n")).found).toEqual([]);
+    const header = ["// doing-it-wrong-ignore no-as-any: first only (#3)", "a as any", "", "", "", "b as any"];
+    expect(run(asAny, "a.ts", header.join("\n")).found).toEqual(["no-as-any@6:3 b as any"]);
+  });
+
+  it("does not call a suppression stale when its rule threw", () => {
+    const thrower: Rule = {
+      ...base,
+      id: "t",
+      type: "check",
+      check: () => {
+        throw new Error("x");
+      },
+    };
+    expect(run(thrower, "a.ts", "// doing-it-wrong-ignore t: r (#1)")).toMatchObject({ found: [], error: "x" });
+  });
+
+  it("import: places each violation at its own import, not at a comment that names it", () => {
+    const rule: Rule = { ...base, id: "no-lodash", type: "import", pattern: /^lodash/ };
+    const content = ['// we used "lodash" once', "", 'import a from "lodash";', 'import b from "lodash/fp";'].join(
+      "\n",
+    );
+    expect(run(rule, "a.ts", content).found).toEqual([
+      'no-lodash@3:15 import a from "lodash";',
+      'no-lodash@4:15 import b from "lodash/fp";',
+    ]);
   });
 });
 

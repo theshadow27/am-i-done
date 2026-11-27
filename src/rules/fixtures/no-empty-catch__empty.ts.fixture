@@ -1,7 +1,12 @@
-// @expect 3
+// @expect 8
 try { a(); } catch {}
 try { a(); } catch (error) { }
 try {
   a();
 } catch (e) {
 }
+try { a(); } catch (e) { /**/ }
+promise.catch(() => {});
+promise.catch((e) => undefined);
+promise.catch(function () {});
+promise.catch(e => null);

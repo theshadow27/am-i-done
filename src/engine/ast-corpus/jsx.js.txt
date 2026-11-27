@@ -1,0 +1,13 @@
+import { h } from "./h.js";
+
+export const List = ({ items }) => (
+  <ul className="list">
+    {items.map((item) => (
+      <li key={item.id}>{item.name}</li>
+    ))}
+  </ul>
+);
+
+export function App() {
+  return <><List items={[]} /></>;
+}

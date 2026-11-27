@@ -4,7 +4,9 @@ export default {
   id: "no-ts-ignore",
   type: "pattern",
   category: "conventions",
-  pattern: /(?:\/\/|\/\*)\s*@ts-(?:ignore|nocheck)\b/g,
+  // TypeScript's own grammar: the directive opens a comment line, after any `/` and `*` (`//`, `///`,
+  // `/*`, `/**`, a JSDoc ` * `). A mention later in the text is prose.
+  pattern: /(?<=^[ \t]*(?:\/{2,3}|\/\*+|\*+)?[ \t]*\**[ \t]*)@ts-(?:ignore|nocheck)\b/gm,
   scope: "comments",
   scold: "`@ts-ignore` and `@ts-nocheck` hide every error on the line or in the file, including future ones.",
   guidance: [

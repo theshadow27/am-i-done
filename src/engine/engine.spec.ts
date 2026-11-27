@@ -26,9 +26,11 @@ function project(files: Record<string, string>, toml = "[rules]\nrecommended = f
 describe("the built-in rules", () => {
   it("each have fixtures, and every fixture holds", async () => {
     using dir = tmpDir();
-    const set = await loadRules(parseConfig("", dir.path), BUILTIN_RULES);
+    const config = parseConfig("", dir.path);
+    const set = await loadRules(config, BUILTIN_RULES);
     expect(set.rules.length).toBeGreaterThan(5);
-    expect(checkFixtures(set.rules, loadFixtures(set.dirs), set.known, { requireIssue: true })).toEqual([]);
+    const options = { requireIssue: true, include: config.rules.include };
+    expect(checkFixtures(set.rules, loadFixtures(set.dirs), set.known, options)).toEqual([]);
   });
 });
 
@@ -238,7 +240,7 @@ describe("rules that use the tree and the graph", () => {
       "scripts/rules/fixtures/no-default-class__a.ts.fixture": "// @expect 1\nexport default class A {}\n",
       "scripts/rules/boom.rule.ts":
         'export default { id: "boom", type: "check", category: "conventions", scold: "s", guidance: ["g"], check() { throw new Error("kaboom"); } };\n',
-      "scripts/rules/fixtures/boom__a.ts.fixture": "x\n",
+      "scripts/rules/fixtures/boom__a.ts.fixture": "// @expect 1\nx\n",
       "src/bad.ts": "const = ;\n",
     });
     using _ = root;

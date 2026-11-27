@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { maskComments, maskNonCode, maskNonComments } from "./mask.ts";
+import { jsxIn, maskComments, maskNonCode, maskNonComments } from "./mask.ts";
 
 /** Mask, then show masked spans as `_` so expectations stay readable. */
-const show = (source: string) =>
-  maskNonCode(source)
+const show = (source: string, jsx = false) =>
+  maskNonCode(source, { jsx })
     .split("")
     .map((c, i) => (c === " " && source[i] !== " " ? "_" : c))
     .join("");
@@ -40,6 +40,37 @@ describe("maskNonCode", () => {
     expect(show("x // end")).toBe("x __ ___");
     expect(show("t = `open")).toBe("t = `____");
     expect(show("t = `${open")).toBe("t = `${open");
+  });
+});
+
+describe("maskNonCode with jsx", () => {
+  it.each([
+    ["x = <b>hi</b> && (y as any);", "x = <b>__</b> && (y as any);"],
+    ["x = <p>Don't {y as any}</p>;", "x = <p>_____ {y as any}</p>;"],
+    ['x = <a href="it\'s" b={c / d} />;', 'x = <a href="____" b={c / d} />;'],
+    ["f(() => <><i>a</i>{`t ${u}`}</>)", "f(() => <><i>_</i>{`_ ${u}`}</>)"],
+    [
+      "return <ul>{xs.map((x) => <li key={x}>{x}</li>)}</ul> / 2",
+      "return <ul>{xs.map((x) => <li key={x}>{x}</li>)}</ul> / 2",
+    ],
+    ["<div>{/* c */}</div>", "<div>{__ _ __}</div>"],
+    ["a = b < c ? d : e", "a = b < c ? d : e"],
+    ["const f = <T,>(x: T) => x;", "const f = <T,>(x: T) => x;"],
+    ["const g = <T extends U>(x: T) => x;", "const g = <T extends U>(x: T) => x;"],
+    ["x = <a\n  t='m\nn'>", "x = <a\n  t='_\n_'>"],
+    ["x = <p>open", "x = <p>____"],
+    ["x = <p", "x = <p"],
+  ])("%s", (source, expected) => expect(show(source, true)).toBe(expected));
+
+  it("leaves `<` alone where jsx is off", () => {
+    expect(show("x = <T>y; // c")).toBe("x = <T>y; __ _");
+    expect([jsxIn("ts"), jsxIn("mts"), jsxIn("tsx"), jsxIn("js"), jsxIn("jsx")]).toEqual([
+      false,
+      false,
+      true,
+      true,
+      true,
+    ]);
   });
 });
 

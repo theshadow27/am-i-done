@@ -19,7 +19,7 @@ const plain = (ast: Ast) =>
     ),
   );
 
-/** The syntax corpus (`*.ts.txt`, `*.tsx.txt`) and every TypeScript file in this package. */
+/** The syntax corpus (`*.ts.txt`, `*.tsx.txt`, `*.js.txt`, …) and every TypeScript file in this package. */
 const sources = [
   ...[...new Bun.Glob("*.txt").scanSync({ cwd: CORPUS })].map((name) => ({
     file: name.replace(/\.txt$/, ""),

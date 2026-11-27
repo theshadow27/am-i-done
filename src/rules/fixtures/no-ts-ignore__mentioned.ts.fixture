@@ -1,2 +1,3 @@
 const why = "never use @ts-ignore";
 // @ts-expect-error is a different rule
+// never write @ts-ignore: it hides future errors too

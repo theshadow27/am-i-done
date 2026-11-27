@@ -4,7 +4,11 @@ export default {
   id: "shell-injection",
   type: "pattern",
   category: "conventions",
-  pattern: /\b(?:exec|execSync)\s*\(\s*`[^`]*\$\{/g,
+  // A command string built from a value, by interpolation or `+`, handed to `exec`/`execSync`, or to
+  // a shell's `-c` through `spawn`, `execFile` or `Bun.spawn`. A string built earlier and passed by
+  // name is beyond a pattern.
+  pattern:
+    /\b(?:exec|execSync)\s*\(\s*(?:`[^`]*\$\{|["'][^"'\n]*["']\s*\+)|\b(?:spawn|spawnSync|execFile|execFileSync|Bun\.spawn|Bun\.spawnSync)\s*\(\s*\[?\s*["'](?:\/bin\/)?(?:ba|z|da)?sh["']\s*,\s*\[?\s*["']-c["']\s*,\s*(?:`[^`]*\$\{|["'][^"'\n]*["']\s*\+)/g,
   scope: "all",
   scold: "A value interpolated into a shell command string runs as shell if it contains shell syntax.",
   guidance: [

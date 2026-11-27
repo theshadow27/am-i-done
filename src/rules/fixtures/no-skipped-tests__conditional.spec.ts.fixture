@@ -1,2 +1,4 @@
-import { it } from "bun:test";
+import { it, test } from "bun:test";
 it.skipIf(process.platform === "win32")("posix only", () => {});
+test.if(process.env.CI !== undefined)("ci only", () => {});
+it.each([1, 2])("each %d", () => {});

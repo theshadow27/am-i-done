@@ -1,6 +1,12 @@
-// @expect 4
+// @expect 10
 import { describe, it, test } from "bun:test";
 it.skip("a", () => {});
 describe.skip("b", () => {});
 test.todo("c");
 xit("d", () => {});
+it.skipIf(true)("e", () => {});
+test.skip.each([1])("f %d", () => {});
+test.todoIf(1)("g");
+const s = it.skip;
+test.if(false)("h", () => {});
+test.concurrent.skip("i", () => {});

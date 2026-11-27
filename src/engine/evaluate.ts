@@ -1,21 +1,21 @@
 import { type Ast, type Parser, parseLoaded } from "./ast.ts";
 import { buildGraph, type ImportGraph } from "./graph.ts";
-import { maskNonCode, maskNonComments } from "./mask.ts";
+import { jsxIn, maskComments, maskNonCode, maskNonComments } from "./mask.ts";
 import {
   type CheckRule,
   type FileMeta,
+  importOffset,
   isChecked,
   mintChecked,
   mintSkipped,
   position,
   type Rule,
+  SCRIPT_EXTENSIONS,
   snippetAt,
   type Verdict,
   type Violation,
 } from "./rule.ts";
-import { suppressionAt } from "./suppress.ts";
-
-const SCRIPTS = new Set(["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"]);
+import { covers, type Suppression, suppressions } from "./suppress.ts";
 
 /** Whether `rule` looks at `file` at all, by its `tests` setting. Path globs are the caller's concern. */
 export function wantsTests(rule: Rule, file: FileMeta): boolean {
@@ -23,27 +23,37 @@ export function wantsTests(rule: Rule, file: FileMeta): boolean {
   return tests === "include" || (tests === "only") === file.isTest;
 }
 
-/** The violation a bad suppression of `rule` adds: `<id>-missing-reason` or `<id>-missing-issue`. */
-const meta = new Map<string, CheckRule>();
-function suppressionRule(rule: Rule, problem: "reason" | "issue"): CheckRule {
-  const id = `${rule.id}-missing-${problem}`;
-  let derived = meta.get(id);
-  if (derived === undefined) {
-    derived = {
-      id,
-      type: "check",
-      category: rule.category,
-      scold: problem === "reason" ? "A suppression must say why." : "A suppression must cite the issue that tracks it.",
-      guidance: [
-        problem === "reason"
-          ? `Write the reason after the colon: // doing-it-wrong-ignore ${rule.id}: <why> (#123)`
-          : "Add the issue: `#123`, or its URL. Open one if none exists; the exception is debt until it closes.",
-      ],
-      check: mintSkipped,
-    };
-    meta.set(id, derived);
-  }
-  return derived;
+type SuppressionProblem = "reason" | "issue" | "unused";
+
+const SCOLD: Record<SuppressionProblem, string> = {
+  reason: "A suppression must say why.",
+  issue: "A suppression must cite the issue that tracks it.",
+  unused: "This suppression no longer suppresses anything.",
+};
+
+const guidance = (id: string, problem: SuppressionProblem): string =>
+  ({
+    reason: `Write the reason after the colon: // doing-it-wrong-ignore ${id}: <why> (#123)`,
+    issue: "Add the issue: `#123`, or its URL. Open one if none exists; the exception is debt until it closes.",
+    unused: "Delete it: the code it excused is gone or fixed. Close its issue if nothing else needs it.",
+  })[problem];
+
+/** The violation a bad suppression of `rule` adds: `<id>-missing-reason`, `<id>-missing-issue`, `<id>-unused-suppression`. */
+const derived = new Map<string, CheckRule>();
+function suppressionRule(rule: Rule, problem: SuppressionProblem): CheckRule {
+  const id = problem === "unused" ? `${rule.id}-unused-suppression` : `${rule.id}-missing-${problem}`;
+  const known = derived.get(id);
+  if (known !== undefined) return known;
+  const made: CheckRule = {
+    id,
+    type: "check",
+    category: rule.category,
+    scold: SCOLD[problem],
+    guidance: [guidance(rule.id, problem)],
+    check: mintSkipped,
+  };
+  derived.set(id, made);
+  return made;
 }
 
 /** What every rule in a run shares: the files, and each file's tree and the graph, made once. */
@@ -53,6 +63,7 @@ export interface Workspace {
   readonly requireIssue: boolean;
   ast(file: FileMeta): Ast;
   graph(): ImportGraph;
+  suppressions(file: FileMeta): readonly Suppression[];
 }
 
 /** A workspace over `files`. `parser` must already be loaded (`loadParser`) when any rule needs trees. */
@@ -62,6 +73,7 @@ export function workspace(
   { requireIssue, parser }: { requireIssue: boolean; parser?: Parser },
 ): Workspace {
   const trees = new Map<string, Ast>();
+  const suppressed = new Map<string, Suppression[]>();
   let graph: ImportGraph | undefined;
   return {
     root,
@@ -78,6 +90,11 @@ export function workspace(
       graph ??= buildGraph(root, files);
       return graph;
     },
+    suppressions(file) {
+      const found = suppressed.get(file.relativePath) ?? suppressions(file.content, file.ext, { requireIssue });
+      suppressed.set(file.relativePath, found);
+      return found;
+    },
   };
 }
 
@@ -88,18 +105,19 @@ export interface Evaluation {
   error?: string;
 }
 
-/** Run one rule over one file, applying suppression comments. A throw is caught and reported, not fatal. */
+/**
+ * Run one rule over one file, applying suppression comments. A throw is caught and reported, not
+ * fatal. A suppression of this rule that covered nothing, or that gives no reason or issue, is a
+ * violation at the suppression.
+ */
 export function evaluate(rule: Rule, file: FileMeta, ws: Workspace): Evaluation {
-  const { requireIssue } = ws;
   const violations: Violation[] = [];
-  let lines: string[] | undefined;
+  const mine = ws.suppressions(file).filter((s) => s.ruleId === rule.id);
+  const used = new Set<Suppression>();
   const violated = (line: number, column: number, snippet: string) => {
-    lines ??= file.content.split("\n");
-    const suppression = suppressionAt(lines, line, rule.id, { requireIssue });
-    const at = { file: file.relativePath, line, column, snippet };
-    if (suppression.kind === "none") violations.push({ rule, ...at });
-    else if (suppression.kind === "missing-reason") violations.push({ rule: suppressionRule(rule, "reason"), ...at });
-    else if (suppression.kind === "missing-issue") violations.push({ rule: suppressionRule(rule, "issue"), ...at });
+    const suppression = mine.find((s) => covers(s, rule.id, line));
+    if (suppression === undefined) violations.push({ rule, file: file.relativePath, line, column, snippet });
+    else used.add(suppression);
   };
   const ctx = {
     file,
@@ -110,32 +128,50 @@ export function evaluate(rule: Rule, file: FileMeta, ws: Workspace): Evaluation 
     ast: () => ws.ast(file),
     graph: () => ws.graph(),
   };
+  let checked: boolean;
   try {
-    return { violations, checked: isChecked(dispatch(rule, ctx)) };
+    checked = isChecked(dispatch(rule, ctx));
   } catch (error) {
     return { violations, checked: false, error: error instanceof Error ? error.message : String(error) };
   }
+  const lines = file.content.split("\n");
+  for (const s of mine) {
+    const problem = used.has(s) ? s.problem : "unused";
+    if (problem === undefined) continue;
+    const snippet = (lines[s.line - 1] ?? "").trim();
+    violations.push({
+      rule: suppressionRule(rule, problem),
+      file: file.relativePath,
+      line: s.line,
+      column: 1,
+      snippet,
+    });
+  }
+  return { violations, checked };
 }
 
 function dispatch(rule: Rule, ctx: Parameters<CheckRule["check"]>[0]): Verdict {
   if (rule.type === "check") return rule.check(ctx);
-  const { content } = ctx.file;
+  const { content, ext } = ctx.file;
+  const jsx = { jsx: jsxIn(ext) };
   if (rule.type === "import") {
+    const code = maskComments(content, jsx);
+    let offset = 0;
     for (const specifier of ctx.file.imports) {
       if (!rule.pattern.test(specifier)) continue;
-      const offset = Math.max(0, content.search(new RegExp(`["'\`]${escapeRegExp(specifier)}["'\`]`)));
+      offset = importOffset(code, specifier, offset);
       const { line, column } = position(content, offset);
       ctx.violated(line, column, snippetAt(content, offset));
+      offset++;
     }
     return ctx.checked();
   }
-  const scope = SCRIPTS.has(ctx.file.ext) ? (rule.scope ?? "code") : "all";
-  const text = scope === "code" ? maskNonCode(content) : scope === "comments" ? maskNonComments(content) : content;
+  const scope = SCRIPT_EXTENSIONS.has(ext) ? (rule.scope ?? "code") : "all";
+  const text =
+    scope === "code" ? maskNonCode(content, jsx) : scope === "comments" ? maskNonComments(content, jsx) : content;
   for (const match of text.matchAll(rule.pattern)) {
     const { line, column } = position(content, match.index);
     ctx.violated(line, column, snippetAt(content, match.index));
   }
   return ctx.checked();
 }
-
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

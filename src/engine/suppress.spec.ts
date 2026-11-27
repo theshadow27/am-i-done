@@ -1,41 +1,52 @@
 import { describe, expect, it } from "bun:test";
-import { suppressionAt } from "./suppress.ts";
+import { covers, suppressions } from "./suppress.ts";
 
-const at = (text: string, line: number, requireIssue = true) =>
-  suppressionAt(text.split("\n"), line, "no-x", { requireIssue });
-const body = (comment: string) => ["1", "2", "3", "4", "5", "6", comment, "x", "x", "x"].join("\n");
+const parse = (text: string, ext = "ts", requireIssue = true) => suppressions(text, ext, { requireIssue });
 
-describe("suppressionAt", () => {
-  it("applies to its own line and the two below it", () => {
-    const text = body("// doing-it-wrong-ignore no-x: legacy (#12)");
-    expect(at(text, 7)).toEqual({ kind: "ok", reason: "legacy (#12)" });
-    expect(at(text, 9).kind).toBe("ok");
-    expect(at(text, 10).kind).toBe("none");
-    expect(at(text, 6).kind).toBe("none");
+describe("suppressions", () => {
+  it("reads line and whole-file suppressions, in any comment syntax", () => {
+    const text = [
+      "// doing-it-wrong-ignore no-x: legacy (#12)",
+      "/* doing-it-wrong-ignore-file no-y: generated https://example.com/issues/4 */",
+    ].join("\n");
+    expect(parse(text)).toEqual([
+      { line: 1, ruleId: "no-x", wholeFile: false, reason: "legacy (#12)" },
+      { line: 2, ruleId: "no-y", wholeFile: true, reason: "generated https://example.com/issues/4" },
+    ]);
+    for (const [comment, ext] of [
+      ["# doing-it-wrong-ignore no-x: r #1", "yaml"],
+      ["<!-- doing-it-wrong-ignore no-x: r #1 -->", "md"],
+      ["-- doing-it-wrong-ignore no-x: r #1", "sql"],
+    ] as const)
+      expect(parse(comment, ext)).toEqual([{ line: 1, ruleId: "no-x", wholeFile: false, reason: "r #1" }]);
   });
 
-  it("applies to the whole file from the first five lines", () => {
-    const text = ["# dotw-ignore no-x: generated file https://example.com/issues/4", ...Array(20).fill("x")].join("\n");
-    expect(at(text, 20).kind).toBe("ok");
-  });
-
-  it.each([
-    "// doing-it-wrong-ignore no-x: r #1",
-    "/* @doing-it-wrong-ignore no-x: r #1 */",
-    "<!-- not-doing-it-wrong no-x: r #1 -->",
-    "-- DOTW-IGNORE no-x: r #1",
-  ])("accepts %s", (comment) => expect(at(body(comment), 7)).toEqual({ kind: "ok", reason: "r #1" }));
-
-  it("matches the rule id exactly", () => {
-    expect(at(body("// dotw-ignore no-xy: r #1"), 7).kind).toBe("none");
-    expect(at(body("const s = 'dotw-ignore no-x: r #1'"), 7).kind).toBe("none");
+  it("in a script, reads only comments: the same words in a string are data", () => {
+    expect(parse('const s = "// doing-it-wrong-ignore no-x: r (#1)";')).toEqual([]);
+    expect(parse("const s = `\n// doing-it-wrong-ignore no-x: r (#1)\n`;")).toEqual([]);
+    expect(parse("# doing-it-wrong-ignore no-x: r (#1)", "sh")).toHaveLength(1);
   });
 
   it("flags a missing reason, and under require_issue a reason that cites no issue", () => {
-    expect(at(body("// dotw-ignore no-x"), 7).kind).toBe("missing-reason");
-    expect(at(body("// dotw-ignore no-x: <reason>"), 7).kind).toBe("missing-reason");
-    expect(at(body("// dotw-ignore no-x: because"), 7)).toEqual({ kind: "missing-issue", reason: "because" });
-    expect(at(body("// dotw-ignore no-x: see a#1b"), 7).kind).toBe("missing-issue");
-    expect(at(body("// dotw-ignore no-x: because"), 7, false)).toEqual({ kind: "ok", reason: "because" });
+    const problem = (comment: string, requireIssue = true) => parse(comment, "ts", requireIssue)[0]?.problem;
+    expect(problem("// doing-it-wrong-ignore no-x")).toBe("reason");
+    expect(problem("// doing-it-wrong-ignore no-x: <reason>")).toBe("reason");
+    for (const weak of ["because", "see a#1b", "#0", "https://x", "http://host"])
+      expect(problem(`// doing-it-wrong-ignore no-x: ${weak}`)).toBe("issue");
+    expect(problem("// doing-it-wrong-ignore no-x: because", false)).toBeUndefined();
+  });
+});
+
+describe("covers", () => {
+  const [line, file] = parse("\n\n// doing-it-wrong-ignore no-x: r #1\n// doing-it-wrong-ignore-file no-y: r #1") as [
+    Parameters<typeof covers>[0],
+    Parameters<typeof covers>[0],
+  ];
+  it("covers its own line and the two below it", () => {
+    expect([2, 3, 4, 5, 6].map((n) => covers(line, "no-x", n))).toEqual([false, true, true, true, false]);
+    expect(covers(line, "no-xy", 3)).toBe(false);
+  });
+  it("covers a whole file when it says so", () => {
+    expect([1, 500].map((n) => covers(file, "no-y", n))).toEqual([true, true]);
   });
 });

@@ -107,6 +107,7 @@ export async function runEngine(config: Config, set: RuleSet, options: EngineOpt
     ...(full ? liveness(rules, counts, files) : []),
     ...checkFixtures(rules, loadFixtures(set.dirs), set.known, {
       requireIssue,
+      include: config.rules.include,
       ...(parser === undefined ? {} : { parser }),
     }),
   ];

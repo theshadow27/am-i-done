@@ -1,0 +1,4 @@
+// @expect 2
+export const A = () => <b>hi</b> && <i>{(x as any).y}</i>;
+export const B = () => <p>Don't {x as any}</p>;
+export const C = () => <p>text that says as any is prose</p>;

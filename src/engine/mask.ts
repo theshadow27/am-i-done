@@ -6,14 +6,25 @@
  * A lexer, not a parser: it tracks quotes, comments, `${}` nesting inside templates, and whether a
  * `/` can start a regex from the token before it. That last call is a heuristic (as it is for every
  * tool that does not parse), and it errs towards treating `/` as division.
+ *
+ * With `jsx`, an element is read where an expression can start: its text and attribute strings are
+ * literals, and its `{…}` expressions are code. Plain TypeScript (`.ts`) has no JSX: there `<T>x` is
+ * a type assertion.
  */
-export function maskNonCode(source: string): string {
-  return lex(source).code;
+export interface MaskOptions {
+  jsx?: boolean;
+}
+
+/** Whether files with extension `ext` (no dot) may hold JSX. */
+export const jsxIn = (ext: string): boolean => !["ts", "mts", "cts"].includes(ext);
+
+export function maskNonCode(source: string, options: MaskOptions = {}): string {
+  return lex(source, options).code;
 }
 
 /** The source with only its comments blanked: code and literals survive. */
-export function maskComments(source: string): string {
-  const { comments } = lex(source);
+export function maskComments(source: string, options: MaskOptions = {}): string {
+  const { comments } = lex(source, options);
   return source
     .split("")
     .map((c, i) => (comments[i] === " " || c === "\n" ? c : " "))
@@ -21,25 +32,33 @@ export function maskComments(source: string): string {
 }
 
 /** The inverse view: only comments survive, everything else is spaces. */
-export function maskNonComments(source: string): string {
-  return lex(source).comments;
+export function maskNonComments(source: string, options: MaskOptions = {}): string {
+  return lex(source, options).comments;
 }
 
-function lex(source: string): { code: string; comments: string } {
-  const lexer = new Lexer(source);
+function lex(source: string, { jsx = false }: MaskOptions): { code: string; comments: string } {
+  const lexer = new Lexer(source, jsx);
   for (let i = 0; i < source.length; ) i = lexer.step(i);
   return { code: lexer.code.join(""), comments: lexer.comments.join("") };
 }
 
+/**
+ * An open `${` or JSX `{`: the `{` opened inside it and not yet closed, and what its closing `}`
+ * returns to. `depth` is how many JSX elements are open around it.
+ */
+type Frame = { braces: number } & ({ resume: "template" } | { resume: "tag" | "children"; depth: number });
+
 class Lexer {
   readonly code: string[];
   readonly comments: string[];
-  /** One entry per open `${`: the count of `{` opened inside it and not yet closed. */
-  private readonly templates: number[] = [];
+  private readonly frames: Frame[] = [];
   /** The last non-space code character, which decides whether a `/` can start a regex. */
   private prev = "";
 
-  constructor(private readonly source: string) {
+  constructor(
+    private readonly source: string,
+    private readonly jsx: boolean,
+  ) {
     this.code = source.split("");
     this.comments = source.split("").map((c) => (c === "\n" ? c : " "));
   }
@@ -51,20 +70,22 @@ class Lexer {
     if (c === '"' || c === "'") return this.string(i, c);
     if (c === "`") return this.template(i + 1);
     if (c === "{" || c === "}") return this.brace(i, c);
+    if (c === "<" && this.jsx && jsxMayStart(this.source, i, this.prev)) return this.tag(i + 1, 0);
     if (!/\s/.test(c)) this.prev = c;
     return i + 1;
   }
 
-  /** Inside `${…}`, count braces; the `}` that closes the expression resumes the template's text. */
+  /** Inside `${…}` or a JSX `{…}`, count braces; the `}` that closes it resumes what it interrupted. */
   private brace(i: number, c: string): number {
-    const depth = this.templates.length - 1;
+    const frame = this.frames.at(-1);
     this.prev = c;
-    if (depth < 0) return i + 1;
-    if (c === "}" && this.templates[depth] === 0) {
-      this.templates.pop();
-      return this.template(i + 1);
+    if (frame === undefined) return i + 1;
+    if (c === "}" && frame.braces === 0) {
+      this.frames.pop();
+      if (frame.resume === "template") return this.template(i + 1);
+      return frame.resume === "tag" ? this.tag(i + 1, frame.depth) : this.children(i + 1, frame.depth);
     }
-    this.templates[depth] = (this.templates[depth] as number) + (c === "{" ? 1 : -1);
+    frame.braces += c === "{" ? 1 : -1;
     return i + 1;
   }
 
@@ -114,8 +135,64 @@ class Lexer {
     this.blank(from, Math.min(k, source.length));
     this.prev = "`";
     if (source[k] === "`") return k + 1;
-    if (k < source.length) this.templates.push(0);
+    if (k < source.length) this.frames.push({ braces: 0, resume: "template" });
     return Math.min(k + 2, source.length);
+  }
+
+  /**
+   * Inside a JSX tag (after `<` or `</`), with `depth` elements already open around it: names and
+   * attributes are code, attribute strings are literals, and `{` hands over to code until its `}`.
+   */
+  private tag(from: number, depth: number): number {
+    const { source } = this;
+    let k = from;
+    while (k < source.length) {
+      const c = source[k] as string;
+      if (c === "{") {
+        this.frames.push({ braces: 0, resume: "tag", depth });
+        this.prev = "{";
+        return k + 1;
+      }
+      if (c === ">") return this.tagEnd(from, k, depth);
+      k = c === '"' || c === "'" ? this.attribute(k, c) : k + 1;
+    }
+    return k;
+  }
+
+  /** An attribute string, which may span lines; returns the index past its closing quote. */
+  private attribute(start: number, quote: string): number {
+    const close = this.source.indexOf(quote, start + 1);
+    const end = close === -1 ? this.source.length : close;
+    this.blank(start + 1, end);
+    return end + 1;
+  }
+
+  /**
+   * The `>` at `at` ends the tag begun at `from`: an opening tag opens an element, a closing one
+   * closes one, and `/>` neither. With none left open the expression is over and code resumes.
+   */
+  private tagEnd(from: number, at: number, depth: number): number {
+    const { source } = this;
+    const closing = source[from - 1] === "/" && source[from - 2] === "<";
+    const open = closing ? depth - 1 : source[at - 1] === "/" ? depth : depth + 1;
+    if (open > 0) return this.children(at + 1, open);
+    this.prev = ")";
+    return at + 1;
+  }
+
+  /** An element's children: text is a literal; `{` is code; `<` opens a child or closes this element. */
+  private children(from: number, depth: number): number {
+    const { source } = this;
+    let k = from;
+    while (k < source.length && source[k] !== "<" && source[k] !== "{") k++;
+    this.blank(from, k);
+    if (k >= source.length) return k;
+    if (source[k] === "{") {
+      this.frames.push({ braces: 0, resume: "children", depth });
+      this.prev = "{";
+      return k + 1;
+    }
+    return source[k + 1] === "/" ? this.tag(k + 2, depth) : this.tag(k + 1, depth);
   }
 }
 
@@ -127,6 +204,20 @@ function closingQuote(source: string, start: number, quote: string): number {
 }
 
 const REGEX_AFTER_WORD = /(?:^|[^\w$])(?:return|typeof|case|do|else|in|of|void|yield|await|delete|throw|new)$/;
+const EXPRESSION_AFTER_WORD = /(?:^|[^\w$])(?:return|case|do|else|in|of|yield|await|default)$/;
+
+/**
+ * A `<` starts a JSX element where an expression can start (after an operator, an opening bracket,
+ * `=>`, or a keyword such as `return`), when a name or `>` follows. `<T,>` and `<T extends U>` are
+ * type parameters.
+ */
+function jsxMayStart(source: string, at: number, prev: string): boolean {
+  const next = source.slice(at + 1, at + 64);
+  if (!/^(?:>|[A-Za-z_$])/.test(next) || /^[\w$.]+\s*(?:,|extends\b)/.test(next)) return false;
+  if (prev === ">") return source.slice(0, at).trimEnd().endsWith("=>");
+  if (prev === "" || "(,=:[!&|?{};".includes(prev)) return true;
+  return /[\w$]/.test(prev) && EXPRESSION_AFTER_WORD.test(source.slice(Math.max(0, at - 12), at).trimEnd());
+}
 
 /** A `/` starts a regex after an operator, an opening bracket, a keyword, or nothing at all. */
 function regexMayStart(source: string, at: number, prev: string): boolean {

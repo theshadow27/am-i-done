@@ -229,7 +229,8 @@ function viaTypescript(file: string, code: string, module: TypescriptEstree): As
 }
 
 function viaOxc(file: string, code: string, module: Oxc): Ast {
-  const result = module.parseSync(file, code, { astType: "ts", preserveParens: false, range: true });
+  const lang = /\.tsx$/.test(file) ? "tsx" : /\.[cm]?ts$/.test(file) ? "ts" : "jsx";
+  const result = module.parseSync(file, code, { lang, astType: "ts", preserveParens: false, range: true });
   const error = result.errors[0];
   if (error !== undefined) {
     const { line, column } = locator(code)(error.labels[0]?.start ?? 0);

@@ -4,7 +4,8 @@ export default {
   id: "no-ts-expect-error",
   type: "pattern",
   category: "conventions",
-  pattern: /(?:\/\/|\/\*)\s*@ts-expect-error\b/g,
+  // TypeScript's own grammar, as in no-ts-ignore.
+  pattern: /(?<=^[ \t]*(?:\/{2,3}|\/\*+|\*+)?[ \t]*\**[ \t]*)@ts-expect-error\b/gm,
   scope: "comments",
   tests: "exclude",
   scold: "`@ts-expect-error` in shipped code silences a real type error.",

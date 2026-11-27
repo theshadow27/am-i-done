@@ -1,3 +1,4 @@
 try { a(); } catch { /* already gone: nothing to remove */ }
 try { a(); } catch (error) { log(error); }
-promise.catch(() => {});
+promise.catch(() => { /* best effort: the cache is rebuilt on read */ });
+promise.catch((error) => log(error));

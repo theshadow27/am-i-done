@@ -1,6 +1,5 @@
-import { position, type Rule, snippetAt } from "../engine/rule.ts";
-
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+import { jsxIn, maskComments } from "../engine/mask.ts";
+import { importOffset, position, type Rule, snippetAt } from "../engine/rule.ts";
 
 /**
  * A cycle makes load order matter: one module of it sees another half-initialised, and the bug
@@ -23,8 +22,8 @@ export default {
       if (cycle[0] !== path) continue;
       const next = cycle[1] ?? path;
       const specifier = graph.via(path, next) ?? "";
-      const { content } = ctx.file;
-      const offset = Math.max(0, content.search(new RegExp(`["'\`]${escapeRegExp(specifier)}["'\`]`)));
+      const { content, ext } = ctx.file;
+      const offset = importOffset(maskComments(content, { jsx: jsxIn(ext) }), specifier);
       const { line, column } = position(content, offset);
       ctx.violated(line, column, `${[...cycle, path].join(" → ")}  ${snippetAt(content, offset)}`);
     }

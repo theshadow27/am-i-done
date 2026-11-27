@@ -1,3 +1,5 @@
-// @expect 1
+// @expect 2
 // @ts-expect-error wrong on purpose
 const a: number = "x";
+/** @ts-expect-error */
+const b: number = "y";

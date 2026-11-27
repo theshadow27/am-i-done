@@ -109,6 +109,21 @@ export interface Violation {
 }
 
 /** 1-based line and column of a character offset. */
+/** Extensions (no dot) of the files Bun runs as JS or TS. */
+export const SCRIPT_EXTENSIONS: ReadonlySet<string> = new Set(["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"]);
+
+export const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Where `specifier` is written, quoted, in `code` (source with its comments blanked: see
+ * `maskComments`), searching from `after` so that repeated specifiers each land on their own line.
+ */
+export function importOffset(code: string, specifier: string, after = 0): number {
+  const quoted = new RegExp(`["'\`]${escapeRegExp(specifier)}["'\`]`);
+  const ahead = code.slice(after).search(quoted);
+  return ahead === -1 ? Math.max(0, code.search(quoted)) : after + ahead;
+}
+
 export function position(content: string, offset: number): { line: number; column: number } {
   const before = content.slice(0, offset);
   const lineStart = before.lastIndexOf("\n") + 1;
