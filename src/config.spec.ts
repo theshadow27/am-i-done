@@ -20,7 +20,7 @@ describe("parseConfig", () => {
     expect(config.rules.recommended).toBe(true);
     expect(Object.keys(config.rules.categories)).toContain("architecture");
     expect(config.suppression.require_issue).toBe(true);
-    expect(config.cache).toEqual({ skip: true, max_age_minutes: 60 });
+    expect(config.cache).toEqual({ skip: true, max_age_minutes: 60, specs: false });
   });
 
   it("reads values", () => {

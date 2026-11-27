@@ -75,6 +75,8 @@ const schema = z.strictObject({
       /** Skip a local run whose state matches a recent pass. Never applies in CI. */
       skip: z.boolean().default(true),
       max_age_minutes: z.number().int().positive().default(60),
+      /** Run only the specs whose imports changed since they last passed (see spec-cache.ts). Never in CI. */
+      specs: z.boolean().default(false),
     })
     .prefault({}),
 });

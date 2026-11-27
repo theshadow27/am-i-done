@@ -83,6 +83,15 @@ A local rerun of a state that passed in the last hour is skipped. The state is t
 resolved, every `.env*` file, the environment and the date, so any change runs the gate again. It
 never applies in CI. `--no-cache` runs anyway; `[cache] skip = false` turns it off.
 
+### The spec cache (opt-in)
+
+With `[cache] specs = true`, the `test` stage runs only the specs whose inputs changed since they
+last passed. A spec's inputs are every project file it imports, transitively, plus any project-local
+test preload, Bun's version, the lockfile, `bunfig.toml`, `package.json`, `tsconfig.json`,
+`done.toml` and the environment. It cannot see a file a spec reads without importing it (a fixture
+opened with `fs`), which is why it is off by default. It never applies in CI, nor when the stage has
+arguments of its own, such as `--coverage`, which needs the whole suite.
+
 ## Stages
 
 Each `*.stage.ts` in `scripts/stages/` default-exports one stage:
@@ -138,6 +147,41 @@ A `check` rule returns `ctx.checked()` when it inspected the file and `ctx.skipp
 was out of scope. Its return type is a brand only the engine can mint, so a bare `return` does not
 compile.
 
+**Syntax trees.** A check rule that sets `ast: true` can call `ctx.ast()` for the file's tree, in
+[TSESTree](https://typescript-eslint.io/packages/typescript-estree/) form (the ESTree dialect
+typescript-eslint defines), with `range`, `loc` and `parent` on every node and the comments on the
+program. It is parsed once per file and shared by every rule. The parser is the project's own
+`typescript` (through typescript-estree) when the project has it, else [oxc](https://oxc.rs), which
+ships with this package; `[rules] parser` picks one. A spec holds the two to the same tree over a
+syntax corpus and this package's own source, so a rule cannot tell which ran. `ctx.ast().raw` is the
+escape hatch: `tsNode(node)` gives the TypeScript compiler node behind a tree node, and under oxc
+`result` is oxc's own output. Runs where no rule sets `ast: true` load neither parser.
+
+```ts
+export default {
+  id: "no-default-class-export",
+  type: "check",
+  category: "conventions",
+  ast: true,
+  scold: "Export classes by name.",
+  guidance: ["`export class Foo`, then `import { Foo }`."],
+  check(ctx) {
+    for (const node of ctx.ast().program.body) {
+      if (node.type === "ExportDefaultDeclaration" && node.declaration.type === "ClassDeclaration") {
+        ctx.violated(node.loc.start.line, node.loc.start.column + 1, "export default class");
+      }
+    }
+    return ctx.checked();
+  },
+} satisfies Rule;
+```
+
+**The import graph.** `ctx.graph()` is the project's import graph, built once per run from Bun's
+native import scanner, with no parser: `edges`, `importers(file)`, `closure(file)` and `cycles()`.
+Relative imports resolve the way TypeScript's bundler resolution does (`.js` written for `.ts`,
+`index` files); a workspace package resolves through Bun to the project file behind it.
+`import type` is not an edge, since it never runs. The built-in `no-import-cycles` uses it.
+
 **Liveness.** On a full run every rule must `checked()` at least `expected` files (default 1), and
 every `anchors` predicate must find its marker somewhere in the tree. A rule whose target moved
 fails loudly instead of passing as if the tree were clean. A rule with nothing to inspect yet sets
@@ -162,7 +206,8 @@ without an issue, is a violation of its own.
 ### Built-in rules
 
 `no-as-any`, `no-ts-ignore`, `no-ts-expect-error` (outside tests), `no-empty-catch`,
-`shell-injection`, `no-focused-tests`, `no-skipped-tests`, `test-uses-bun-test`, `no-raw-temp`.
+`shell-injection`, `no-import-cycles`, `no-focused-tests`, `no-skipped-tests`, `test-uses-bun-test`,
+`no-raw-temp`.
 Turn them all off with `[rules] recommended = false`, or one with `skip = ["id"]`.
 
 ## Temp files: `am-i-done/tmp`
@@ -220,6 +265,7 @@ dirs = ["scripts/rules"]
 include = ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"]
 exclude = []                       # in addition to .gitignore; node_modules is never scanned
 categories = { architecture = "…", conventions = "…", testing = "…", config = "…" }
+parser = "auto"                    # for ctx.ast(): the project's typescript, else oxc ("typescript", "oxc")
 
 [suppression]
 require_issue = true
@@ -227,6 +273,7 @@ require_issue = true
 [cache]
 skip = true
 max_age_minutes = 60
+specs = false                      # run only specs whose imports changed since they passed
 ```
 
 `strip_env` exists because Bun loads `.env` into the gate's own process, so a `NODE_ENV=development`
@@ -267,10 +314,9 @@ every commit. It runs typecheck, lint, the architecture rules and the tests.
 
 ## Status
 
-0.1: the runner, stage autoloading, the rule engine, the local skip, the temp-file helper. Planned:
-a host-wide lease so parallel worktrees do not overload a machine, a CI skip for trees that passed
-before push, a per-spec cache keyed on each spec's import closure, an AST helper and import graph for
-rules, and more built-in rules.
+0.2: the runner, stage autoloading, the rule engine with syntax trees and the import graph, the local
+skip, the spec cache, the temp-file helper. Planned: a host-wide lease so parallel worktrees do not
+overload a machine, a CI skip for trees that passed before push, and more built-in rules.
 
 ## License
 
