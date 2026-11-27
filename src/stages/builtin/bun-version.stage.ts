@@ -26,7 +26,8 @@ export default {
   phase: "setup",
   enabled: (root) => bunPin(root) !== undefined || 'package.json pins no "packageManager": "bun@<version>"',
   command: async ({ root }) => {
-    const pin = bunPin(root) ?? "";
+    // Corepack appends a hash (`bun@1.4.5+sha512.…`); the version is what precedes it.
+    const pin = (bunPin(root) ?? "").split("+")[0] as string;
     if (!/^\d+\.\d+\.\d+$/.test(pin))
       return { success: false, error: `packageManager "bun@${pin}" is not an exact version` };
     if (pin === Bun.version) return true;

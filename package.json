@@ -40,6 +40,7 @@
   "files": [
     "src",
     "!src/**/*.spec.ts",
+    "!src/testing.ts",
     "bin",
     "templates",
     "README.md",
@@ -61,7 +62,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
-    "@types/bun": "latest",
+    "@types/bun": "1.4.5",
     "typescript": "5.9.3"
   },
   "peerDependencies": {

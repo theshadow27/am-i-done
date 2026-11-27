@@ -86,11 +86,15 @@ const schema = z.strictObject({
 
 export type Config = z.output<typeof schema> & { root: string };
 
-/** The nearest directory at or above `from` that holds `done.toml`, else `undefined`. */
+/**
+ * The nearest directory at or above `from` that holds `done.toml`, else `undefined`. The search
+ * stops at the repository's root (a directory with `.git`), so a project never adopts the
+ * configuration of whatever happens to contain it.
+ */
 export function findRoot(from: string): string | undefined {
   for (let dir = resolve(from); ; dir = dirname(dir)) {
     if (existsSync(join(dir, CONFIG_FILE))) return dir;
-    if (dirname(dir) === dir) return undefined;
+    if (existsSync(join(dir, ".git")) || dirname(dir) === dir) return undefined;
   }
 }
 

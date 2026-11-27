@@ -24,9 +24,10 @@ describe("listFiles", () => {
     expect(listFiles(dir.path)).toEqual([".gitignore", "a.ts", "src/b.ts"]);
   });
 
-  it("elsewhere, lists every file outside node_modules and .git", () => {
+  it("elsewhere, lists every file but build output, node_modules and .git", () => {
     using dir = tmpDir();
-    write(dir.path, ["a.ts", ".hidden", "node_modules/x/index.js", "deep/node_modules/y.js", "src/c.ts"]);
+    const output = ["dist/a.js", "build/b.js", "coverage/c.json", "web/.next/d.js", ".am-i-done/run.log"];
+    write(dir.path, ["a.ts", ".hidden", "node_modules/x/index.js", "deep/node_modules/y.js", "src/c.ts", ...output]);
     expect(listFiles(dir.path)).toEqual([".hidden", "a.ts", "src/c.ts"]);
   });
 });

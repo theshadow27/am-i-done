@@ -67,6 +67,17 @@ describe("findRoot / loadConfig", () => {
     expect(config.cache.skip).toBe(false);
   });
 
+  it("stops at the repository's root", () => {
+    using dir = tmpDir();
+    writeFileSync(join(dir.path, CONFIG_FILE), "");
+    const repo = join(dir.path, "repo");
+    mkdirSync(join(repo, ".git"), { recursive: true });
+    mkdirSync(join(repo, "src"));
+    expect(findRoot(join(repo, "src"))).toBeUndefined();
+    writeFileSync(join(repo, CONFIG_FILE), "");
+    expect(findRoot(join(repo, "src"))).toBe(repo);
+  });
+
   it("falls back to defaults rooted at cwd", async () => {
     using dir = tmpDir();
     expect(findRoot(dir.path)).toBeUndefined();

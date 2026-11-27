@@ -149,7 +149,10 @@ export class TmpFile implements Disposable, AsyncDisposable {
 
 export const tmpFile = (name?: string): TmpFile => new TmpFile(name);
 
-/** Many temporary things, released together, newest first, when the scope ends. */
+/**
+ * Many temporary things, released together, newest first, when the scope ends. Every cleanup runs
+ * even when one throws; the errors are thrown together (`SuppressedError`) after the last.
+ */
 export class TmpScope implements Disposable, AsyncDisposable {
   readonly #cleanups: Array<() => void | Promise<void>> = [];
   dir(prefix?: string): string {
@@ -166,12 +169,23 @@ export class TmpScope implements Disposable, AsyncDisposable {
   defer(cleanup: () => void | Promise<void>): void {
     this.#cleanups.push(cleanup);
   }
-  /** Sync disposal starts async cleanups without waiting for them; use `await using` when there are any. */
+  /** A cleanup that returns a promise cannot be waited for here, so it is an error: use `await using`. */
   [Symbol.dispose](): void {
-    for (const cleanup of this.#cleanups.splice(0).reverse()) void cleanup();
+    using stack = new DisposableStack();
+    for (const cleanup of this.#cleanups.splice(0)) {
+      stack.defer(() => {
+        const result = cleanup();
+        if (!(result instanceof Promise)) return;
+        result.catch(() => {
+          /* reported by the throw below, which is what the caller sees */
+        });
+        throw new Error("a tmpScope with async cleanups must be released with `await using`");
+      });
+    }
   }
   async [Symbol.asyncDispose](): Promise<void> {
-    for (const cleanup of this.#cleanups.splice(0).reverse()) await cleanup();
+    await using stack = new AsyncDisposableStack();
+    for (const cleanup of this.#cleanups.splice(0)) stack.defer(cleanup);
   }
 }
 

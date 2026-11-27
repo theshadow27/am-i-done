@@ -169,7 +169,7 @@ async function runStage(
   }
 
   const timeoutMs = stage.timeoutMs ?? options.stageTimeoutMs;
-  const attempt = () => execute(stage, module, opts, withTimeout(runSignal, timeoutMs));
+  const attempt = () => execute(stage, module, opts, limit(runSignal, timeoutMs));
   const first = await attempt();
   const { success, warnings } = await rerunIfAllowed(stage.id, first, attempt, options);
 
@@ -304,48 +304,43 @@ export function argvOf(command: string | readonly string[], args: readonly strin
   return [...argv, ...args];
 }
 
-/** `signal`, also aborted after `ms` (0: never) with a reason that says so. */
-function withTimeout(signal: AbortSignal, ms: number): AbortSignal {
-  if (ms <= 0) return signal;
-  const timeout = new AbortController();
-  const timer = setTimeout(() => timeout.abort(`timed out after ${formatDuration(ms)}`), ms);
-  signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
-  timer.unref();
-  return AbortSignal.any([signal, timeout.signal]);
+/** What ends one attempt: the run's signal, or the stage's own timeout; and which it was. */
+interface Limit {
+  signal: AbortSignal;
+  why(): string;
 }
 
-const reasonOf = (signal: AbortSignal): string => String(signal.reason);
+/** The run's signal, also aborted after `ms` (0: never). Adds no listener to the run's signal. */
+function limit(run: AbortSignal, ms: number): Limit {
+  const signal = ms <= 0 ? run : AbortSignal.any([run, AbortSignal.timeout(ms)]);
+  return { signal, why: () => (run.aborted ? String(run.reason) : `timed out after ${formatDuration(ms)}`) };
+}
 
 async function execute(
   stage: Stage,
   module: string | undefined,
   options: StageOptions,
-  signal: AbortSignal,
+  bound: Limit,
 ): Promise<Attempt> {
   // A stage already waiting when the run ended must not start: it would run unwatched.
-  if (signal.aborted) return { success: false, output: "", reason: reasonOf(signal), warnings: [], final: true };
+  if (bound.signal.aborted) return { success: false, output: "", reason: bound.why(), warnings: [], final: true };
   const attempt =
     typeof stage.command === "function"
-      ? await executeFunction(stage.id, module, options, signal)
-      : await executeCommand(stage.id, argvOf(stage.command, options.args), options, signal);
+      ? await executeFunction(stage.id, module, options, bound)
+      : await executeCommand(stage.id, argvOf(stage.command, options.args), options, bound);
   if (!attempt.success || stage.failOnOutput === undefined) return attempt;
   const findings = scanOutput(attempt.output, stage.failOnOutput);
   if (findings.length === 0) return attempt;
   return { ...attempt, success: false, final: true, reason: describeFindings(findings) };
 }
 
-async function executeCommand(
-  id: string,
-  argv: string[],
-  options: StageOptions,
-  signal: AbortSignal,
-): Promise<Attempt> {
-  const r = await spawnCaptured(argv, { cwd: options.root, env: options.env, signal });
+async function executeCommand(id: string, argv: string[], options: StageOptions, bound: Limit): Promise<Attempt> {
+  const r = await spawnCaptured(argv, { cwd: options.root, env: options.env, signal: bound.signal });
   const { output } = r;
   const warnings = r.leftovers ? [`${id} left processes running when it exited; they were ended`] : [];
   if (r.error !== undefined)
     return { success: false, output, reason: `could not start: ${r.error}`, warnings, final: true };
-  if (r.aborted) return { success: false, output, reason: reasonOf(signal), warnings, final: true };
+  if (r.aborted) return { success: false, output, reason: bound.why(), warnings, final: true };
   if (r.code === 0) return { success: true, output, warnings, final: false };
   const reason = r.code === null ? `killed by ${r.signal}` : `exit code ${r.code}`;
   return { success: false, output, reason, warnings, final: false };
@@ -359,7 +354,7 @@ async function executeFunction(
   id: string,
   module: string | undefined,
   options: StageOptions,
-  signal: AbortSignal,
+  bound: Limit,
 ): Promise<Attempt> {
   if (module === undefined) {
     const reason = "a function stage must be the default export of a *.stage.ts module";
@@ -369,7 +364,7 @@ async function executeFunction(
   const resultPath = dir.join("result.json");
   const { args, root, context, mode, verbose } = options;
   const argv = stageArgv({ module, id, args, root, context, mode, verbose, result: resultPath });
-  const ran = await executeCommand(id, argv, options, signal);
+  const ran = await executeCommand(id, argv, options, bound);
   if (ran.final) return ran;
   if (!existsSync(resultPath)) {
     const reason = `exited (${ran.reason ?? "exit code 0"}) without returning a result`;

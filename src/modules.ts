@@ -2,8 +2,8 @@ import { existsSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import type { z } from "zod";
 
-/** Stage and rule ids: kebab-case. */
-export const ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+/** Stage and rule ids: kebab-case, starting with a letter (`--only 2` means the second stage). */
+export const ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
 export interface Loaded<T> {
   value: T;

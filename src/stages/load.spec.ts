@@ -98,6 +98,7 @@ describe("planStages", () => {
   });
 
   it("refuses an invalid stage file, naming the file and every problem", async () => {
+    await expect(ids("", { "n.stage.ts": stageFile("2") })).rejects.toThrow("id: kebab-case");
     const bad = 'export default { id: "Bad_Id", description: "", command: 3, typo: true };\n';
     await expect(ids("", { "bad.stage.ts": bad })).rejects.toThrow(
       /scripts\/stages\/bad\.stage\.ts must `export default` a valid stage:\n {2}id: kebab-case[\s\S]*description[\s\S]*command[\s\S]*typo/,
@@ -147,6 +148,8 @@ describe("built-in stages", () => {
       success: false,
       error: `Bun ${Bun.version} is running, but package.json pins bun@0.0.1`,
     });
+    pin(`bun@${Bun.version}+sha512.0123abcd`);
+    expect(await bunVersion.command(options(dir.path))).toBe(true);
     pin("bun@latest");
     expect(await bunVersion.command(options(dir.path))).toMatchObject({
       error: 'packageManager "bun@latest" is not an exact version',

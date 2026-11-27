@@ -16,11 +16,13 @@ const SCRIPT_LOADERS: Record<string, Bun.JavaScriptLoader> = {
 
 /** Never project source, whatever `.gitignore` says. */
 const NEVER = /(?:^|\/)(?:node_modules|\.git)\//;
+/** Without git to say what is ignored, build output is assumed to be. */
+const ARTIFACTS = /(?:^|\/)(?:node_modules|\.git|dist|build|coverage|\.next|\.am-i-done)\//;
 
 /**
  * The project's files, relative to `root`: what git tracks plus untracked files it does not ignore,
- * so `.gitignore` is honoured exactly; outside a git repository, every file. Either way, nothing
- * under `node_modules` or `.git`.
+ * so `.gitignore` is honoured exactly; outside a git repository, every file but build output
+ * (`dist`, `build`, `coverage`, `.next`). Either way, nothing under `node_modules` or `.git`.
  */
 export function listFiles(root: string): string[] {
   const git = gitIn(root).run(["ls-files", "-z", "--cached", "--others", "--exclude-standard"]);
@@ -28,7 +30,7 @@ export function listFiles(root: string): string[] {
     const listed = new Set(git.split("\0").filter(Boolean));
     return [...listed].filter((path) => !NEVER.test(path) && existsSync(join(root, path))).sort();
   }
-  return [...new Bun.Glob("**/*").scanSync({ cwd: root, dot: true })].filter((path) => !NEVER.test(path)).sort();
+  return [...new Bun.Glob("**/*").scanSync({ cwd: root, dot: true })].filter((path) => !ARTIFACTS.test(path)).sort();
 }
 
 /** A file as rules see it. Its imports are parsed on first use. */

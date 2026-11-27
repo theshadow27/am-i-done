@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { extname, join, relative } from "node:path";
 import { fileMeta, listFiles } from "./engine/files.ts";
 import { buildGraph } from "./engine/graph.ts";
+import { SCRIPT_EXTENSIONS } from "./engine/rule.ts";
 import { dotenvLines, envLines, fileHash, sha } from "./fingerprint.ts";
 
 /**
@@ -20,7 +21,6 @@ import { dotenvLines, envLines, fileHash, sha } from "./fingerprint.ts";
 
 export const SPEC_CACHE_FILE = "spec-cache.json";
 const SPEC = /(?:\.|_)(?:test|spec)\.[cm]?[jt]sx?$/;
-const SCRIPT = /\.[cm]?[jt]sx?$/;
 const SHARED = ["bun.lock", "bunfig.toml", "package.json", "tsconfig.json", "done.toml"];
 
 const read = (path: string) => (existsSync(path) ? readFileSync(path, "utf8") : "");
@@ -51,7 +51,7 @@ export function localPreloads(root: string): string[] {
 /** Each spec's input hash. */
 export function specHashes(root: string, env: Record<string, string | undefined>): Map<string, string> {
   const listed = listFiles(root);
-  const paths = listed.filter((p) => SCRIPT.test(p));
+  const paths = listed.filter((p) => SCRIPT_EXTENSIONS.has(extname(p).slice(1)));
   const files = new Map(paths.map((p) => [p, fileMeta(root, p, read(join(root, p)))]));
   const graph = buildGraph(root, files, new Set(listed));
   const shared = sha(

@@ -60,12 +60,7 @@ export async function init(argv: string[], io: Io): Promise<number> {
   if (values.hooks) {
     place("hooks/pre-commit", ".githooks/pre-commit", 0o755);
     place("hooks/pre-push", ".githooks/pre-push", 0o755);
-    const git = Bun.spawnSync(["git", "config", "core.hooksPath", ".githooks"], { cwd: root, stderr: "pipe" });
-    report.push(
-      git.exitCode === 0
-        ? "  set      git config core.hooksPath .githooks"
-        : "  failed   git config core.hooksPath (not a git repository?)",
-    );
+    report.push(setHooksPath(root));
   }
 
   io.console.info(
@@ -74,15 +69,31 @@ export async function init(argv: string[], io: Io): Promise<number> {
   return 0;
 }
 
-/** Add the scripts package.json lacks; never replace one it has. */
+/**
+ * Point git at `.githooks`, unless it already points somewhere else: husky, lefthook or a hand-made
+ * directory own the hooks then, and the gate's line belongs in theirs.
+ */
+function setHooksPath(root: string): string {
+  const git = (...args: string[]) => Bun.spawnSync(["git", "config", ...args], { cwd: root, stderr: "pipe" });
+  const current = git("core.hooksPath").stdout.toString().trim();
+  if (current !== "" && current !== ".githooks")
+    return `  kept     git config core.hooksPath ${current}: add \`bun run am-i-done --pre-commit\` to its pre-commit`;
+  return git("core.hooksPath", ".githooks").exitCode === 0
+    ? "  set      git config core.hooksPath .githooks"
+    : "  failed   git config core.hooksPath (not a git repository?)";
+}
+
+/** Add the scripts package.json lacks; never replace one it has. The file keeps its indentation. */
 function addScripts(root: string): string[] {
   const path = join(root, "package.json");
   if (!existsSync(path)) return ["  skipped  package.json scripts (no package.json)"];
-  const pkg = JSON.parse(readFileSync(path, "utf8")) as { scripts?: Record<string, string> };
+  const text = readFileSync(path, "utf8");
+  const pkg = JSON.parse(text) as { scripts?: Record<string, string> };
+  const indent = /^([ \t]+)"/m.exec(text)?.[1] ?? "  ";
   const scripts = { ...pkg.scripts };
   const added = Object.entries(SCRIPTS).filter(([name]) => scripts[name] === undefined);
   for (const [name, command] of added) scripts[name] = command;
-  if (added.length > 0) writeFileSync(path, `${JSON.stringify({ ...pkg, scripts }, null, 2)}\n`);
+  if (added.length > 0) writeFileSync(path, `${JSON.stringify({ ...pkg, scripts }, null, indent)}\n`);
   return Object.keys(SCRIPTS).map((name) =>
     added.some(([n]) => n === name)
       ? `  added    package.json script "${name}"`

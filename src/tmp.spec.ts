@@ -82,6 +82,45 @@ describe("tmpScope", () => {
     }
     expect(done).toBe(true);
   });
+
+  it("runs every cleanup when some throw, and throws all their errors after", async () => {
+    const ran: string[] = [];
+    const sync = () => {
+      using scope = tmpScope();
+      scope.defer(() => void ran.push("first"));
+      scope.defer(() => {
+        throw new Error("one");
+      });
+      scope.defer(() => {
+        throw new Error("two");
+      });
+    };
+    expect(sync).toThrow(SuppressedError);
+    expect(ran).toEqual(["first"]);
+    const released = (async () => {
+      await using scope = tmpScope();
+      scope.defer(() => void ran.push("async first"));
+      scope.defer(async () => {
+        throw new Error("three");
+      });
+    })();
+    await expect(released).rejects.toThrow("three");
+    expect(ran).toEqual(["first", "async first"]);
+  });
+
+  it("refuses an async cleanup under a sync using, after running the rest", () => {
+    let rest = false;
+    expect(() => {
+      using scope = tmpScope();
+      scope.defer(() => {
+        rest = true;
+      });
+      scope.defer(async () => {
+        throw new Error("never awaited");
+      });
+    }).toThrow("must be released with `await using`");
+    expect(rest).toBe(true);
+  });
 });
 
 describe("missingPath", () => {

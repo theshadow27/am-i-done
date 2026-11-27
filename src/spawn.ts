@@ -78,8 +78,9 @@ export async function spawnCaptured(argv: readonly string[], options: SpawnOptio
 
   const pid = child.pid;
   track(pid);
+  const done = new AbortController();
   try {
-    const aborted = await Promise.race([child.exited.then(() => false), abortion(options.signal)]);
+    const aborted = await Promise.race([child.exited.then(() => false), abortion(options.signal, done.signal)]);
     if (aborted) await endGroups([pid], options.graceMs);
     await child.exited;
     const leftovers = !aborted && groupAlive(pid);
@@ -87,6 +88,7 @@ export async function spawnCaptured(argv: readonly string[], options: SpawnOptio
     const endedBy = child.signalCode === null ? null : String(child.signalCode);
     return { code: child.exitCode, signal: endedBy, output: capture.read(), aborted, leftovers };
   } finally {
+    done.abort();
     untrack(pid);
   }
 }
@@ -134,12 +136,12 @@ async function until(done: () => boolean, ms: number): Promise<void> {
   while (!done() && performance.now() < end) await Bun.sleep(POLL_MS);
 }
 
-/** Resolves `true` when `signal` aborts; never resolves without one. */
-function abortion(signal: AbortSignal | undefined): Promise<boolean> {
+/** Resolves `true` when `signal` aborts; never resolves without one. Its listener goes when `until` aborts. */
+function abortion(signal: AbortSignal | undefined, until: AbortSignal): Promise<boolean> {
   return new Promise((resolve) => {
     if (signal === undefined) return;
     if (signal.aborted) resolve(true);
-    else signal.addEventListener("abort", () => resolve(true), { once: true });
+    else signal.addEventListener("abort", () => resolve(true), { once: true, signal: until });
   });
 }
 

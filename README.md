@@ -165,7 +165,8 @@ typescript-estree) when the project's package.json declares `typescript`, else
 [oxc](https://oxc.rs), which ships with this package; `[rules] parser` picks one. A spec holds the two to the same tree over a
 syntax corpus and this package's own source, so a rule cannot tell which ran. `ctx.ast().raw` is the
 escape hatch: `tsNode(node)` gives the TypeScript compiler node behind a tree node, and under oxc
-`result` is oxc's own output. Runs where no rule sets `ast: true` load neither parser.
+`result` is oxc's own output. Runs where no rule sets `ast: true` load neither parser. `walk` and
+the `TSESTree` types are exported from `am-i-done`.
 
 ```ts
 export default {
@@ -234,7 +235,7 @@ literals and `mktemp`, and points here:
 import { tmpDir, tmpScope } from "am-i-done/tmp";
 
 using dir = tmpDir("cache-"); // removed when the scope ends, even on a throw
-await using scope = tmpScope(); // many things, released together, newest first
+await using scope = tmpScope(); // many things, released together, newest first; every cleanup runs
 const out = scope.dir("out-");
 scope.defer(() => server.stop());
 ```

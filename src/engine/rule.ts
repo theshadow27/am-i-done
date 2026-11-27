@@ -111,8 +111,9 @@ export interface Violation {
 }
 
 /** 1-based line and column of a character offset. */
-/** Extensions (no dot) of the files Bun runs as JS or TS. */
-export const SCRIPT_EXTENSIONS: ReadonlySet<string> = new Set(["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"]);
+/** Extensions (no dot) of the files Bun runs as JS or TS, in the order an import resolves them. */
+export const SCRIPT_EXTENSION_ORDER = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"] as const;
+export const SCRIPT_EXTENSIONS: ReadonlySet<string> = new Set(SCRIPT_EXTENSION_ORDER);
 
 export const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 

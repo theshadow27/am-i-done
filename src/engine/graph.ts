@@ -1,5 +1,5 @@
 import { dirname, join, normalize, relative } from "node:path";
-import type { FileMeta } from "./rule.ts";
+import { type FileMeta, SCRIPT_EXTENSION_ORDER } from "./rule.ts";
 
 /**
  * The project's import graph: which project file imports which.
@@ -23,7 +23,7 @@ export interface ImportGraph {
   cycles(): string[][];
 }
 
-const EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
+const EXTENSIONS = SCRIPT_EXTENSION_ORDER.map((e) => `.${e}`);
 const JS_TO_TS: Record<string, string[]> = {
   ".js": [".ts", ".tsx"],
   ".jsx": [".tsx"],

@@ -81,11 +81,11 @@ describe("runEngine", () => {
     "scripts/rules/fixtures/no-todo__x.ts.fixture": "// @expect 1\nTODO\n",
     "src/a.ts": "const a = 1; // TODO later\nTODO();\n",
     "src/b.md": "TODO in prose\n",
-    "dist/c.ts": "TODO();\n",
+    "gen/c.ts": "TODO();\n",
   };
 
   it("reports violations in the included files, skipping excluded ones and rule fixtures", async () => {
-    const { root, config } = project(files, '[rules]\nrecommended = false\nexclude = ["dist/**"]\n');
+    const { root, config } = project(files, '[rules]\nrecommended = false\nexclude = ["gen/**"]\n');
     using _ = root;
     const result = await runEngine(config, await loadRules(config), { today: TODAY });
     expect(result.violations.map((v) => `${v.file}:${v.line}`)).toEqual(["src/a.ts:2"]);
@@ -115,8 +115,8 @@ describe("runEngine", () => {
       expect.stringContaining('rule "dead" inspected 0 file(s)'),
       'rule "dead" has no fixture',
     ]);
-    const one = await runEngine(config, set, { today: TODAY, only: ["no-todo"], paths: ["dist/"] });
-    expect(one.violations.map((v) => v.file)).toEqual(["dist/c.ts"]);
+    const one = await runEngine(config, set, { today: TODAY, only: ["no-todo"], paths: ["gen/"] });
+    expect(one.violations.map((v) => v.file)).toEqual(["gen/c.ts"]);
     expect(one.problems).toEqual([]);
     await expect(runEngine(config, set, { today: TODAY, only: ["nope"] })).rejects.toThrow('no rule named "nope"');
   });

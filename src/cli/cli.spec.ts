@@ -323,6 +323,19 @@ describe("init", () => {
     await init(["--hooks"], inRepo);
     expect(inRepo.console.text()).toContain("set      git config core.hooksPath .githooks");
   });
+
+  it("leaves another hook manager's hooksPath alone, and keeps package.json's indentation", async () => {
+    using repo = tmpDir();
+    Bun.spawnSync(["git", "init", "-q"], { cwd: repo.path });
+    Bun.spawnSync(["git", "config", "core.hooksPath", ".husky"], { cwd: repo.path });
+    writeFileSync(join(repo.path, "package.json"), '{\n\t"name": "p"\n}\n');
+    const run = io(repo.path);
+    await init(["--hooks"], run);
+    expect(run.console.text()).toContain("kept     git config core.hooksPath .husky");
+    const git = Bun.spawnSync(["git", "config", "core.hooksPath"], { cwd: repo.path });
+    expect(git.stdout.toString().trim()).toBe(".husky");
+    expect(readFileSync(join(repo.path, "package.json"), "utf8")).toStartWith('{\n\t"name": "p",\n\t"scripts": {');
+  });
 });
 
 describe("am-i-done's local skip", () => {
