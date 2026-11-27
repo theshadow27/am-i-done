@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PLAIN } from "./log.ts";
 import { applyFilter, argvOf, type PlannedStage, type RunOptions, runStages } from "./runner.ts";
@@ -245,12 +245,14 @@ describe("runStages", () => {
       const spin = fn(
         dir.path,
         "spin",
-        `Bun.spawn(["sh", "-c", 'echo "$$" > ${dir.join("child")}; exec sleep 30'], { detached: true }); const end = Date.now() + 30_000; while (Date.now() < end) {}`,
+        `Bun.spawn(["sh", "-c", 'echo "$$" > ${dir.join("child")}; exec sleep 30']); const end = Date.now() + 30_000; while (Date.now() < end) {}`,
         { timeoutMs: 1000 },
       );
       const report = await runStages([spin], options);
       expect(report.outcomes[0]).toMatchObject({ status: "fail", reason: "timed out after 1s" });
       expect(report.durationMs).toBeLessThan(10_000);
+      const child = Number(readFileSync(dir.join("child"), "utf8").trim());
+      expect(() => process.kill(child, 0)).toThrow();
     });
 
     it("fails a stage that exits without returning, whatever its exit code", async () => {
