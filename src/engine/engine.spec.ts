@@ -194,3 +194,72 @@ describe("report", () => {
     ]);
   });
 });
+
+describe("rules that use the tree and the graph", () => {
+  const ASTRULE = `export default { id: "no-default-class", type: "check", category: "conventions", ast: true, scold: "s", guidance: ["g"],
+    check(ctx) {
+      for (const node of ctx.ast().program.body) if (node.type === "ExportDefaultDeclaration" && node.declaration.type === "ClassDeclaration") ctx.violated(node.loc.start.line, node.loc.start.column + 1, "class");
+      return ctx.checked();
+    } };\n`;
+
+  it.each(["typescript", "oxc"])("give the same answers with the %s parser", async (parser) => {
+    const { root, config } = project(
+      {
+        "scripts/rules/no-default-class.rule.ts": ASTRULE,
+        "scripts/rules/fixtures/no-default-class__a.ts.fixture": "// @expect 1\nexport default class A {}\n",
+        "src/a.ts": 'import "./b";\nexport default class A {}\n',
+        "src/b.ts": 'import "./a";\n',
+        "src/c.ts": "export default 1;\n",
+      },
+      `[rules]\nrecommended = false\nparser = "${parser}"\n`,
+    );
+    using _ = root;
+    const result = await runEngine(config, await loadRules(config), { today: TODAY });
+    expect(result.violations.map((v) => `${v.file}:${v.line}`)).toEqual(["src/a.ts:2"]);
+    expect(result.problems).toEqual([]);
+  });
+
+  it("reports an import cycle once, at the import in its first file", async () => {
+    const { root, config } = project(
+      { "src/a.ts": 'import "./b";\n', "src/b.ts": 'const x = 1;\nimport "./a";\n', "src/c.ts": "export {};\n" },
+      '[rules]\nrecommended = true\nskip = ["no-raw-temp"]\n',
+    );
+    using _ = root;
+    const set = await loadRules(config);
+    const result = await runEngine(config, set, { today: TODAY, only: ["no-import-cycles"] });
+    expect(result.violations.map((v) => `${v.file}:${v.line}:${v.column} ${v.snippet}`)).toEqual([
+      'src/a.ts:1:8 src/a.ts → src/b.ts → src/a.ts  import "./b";',
+    ]);
+  });
+
+  it("reports a rule that throws, or cannot parse a file, as a problem naming both", async () => {
+    const { root, config } = project({
+      "scripts/rules/no-default-class.rule.ts": ASTRULE,
+      "scripts/rules/fixtures/no-default-class__a.ts.fixture": "// @expect 1\nexport default class A {}\n",
+      "scripts/rules/boom.rule.ts":
+        'export default { id: "boom", type: "check", category: "conventions", scold: "s", guidance: ["g"], check() { throw new Error("kaboom"); } };\n',
+      "scripts/rules/fixtures/boom__a.ts.fixture": "x\n",
+      "src/bad.ts": "const = ;\n",
+    });
+    using _ = root;
+    const result = await runEngine(config, await loadRules(config), { today: TODAY });
+    expect(result.problems).toEqual([
+      'rule "boom" failed on scripts/rules/boom.rule.ts: kaboom (and 2 more file(s))',
+      expect.stringMatching(/^rule "no-default-class" failed on src\/bad\.ts: src\/bad\.ts:1:\d+: /),
+      expect.stringContaining('rule "boom" inspected 0 file(s)'),
+      expect.stringMatching(/boom__a\.ts\.fixture: rule "boom" threw: kaboom$/),
+    ]);
+  });
+
+  it("refuses ctx.ast() from a rule that did not declare ast: true", async () => {
+    const sneaky = ASTRULE.replace("ast: true, ", "");
+    const { root, config } = project({
+      "scripts/rules/no-default-class.rule.ts": sneaky,
+      "scripts/rules/fixtures/no-default-class__a.ts.fixture": "export {};\n",
+      "src/a.ts": "export {};\n",
+    });
+    using _ = root;
+    const result = await runEngine(config, await loadRules(config), { today: TODAY });
+    expect(result.problems[0]).toContain("must set `ast: true`");
+  });
+});

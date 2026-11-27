@@ -1,0 +1,3 @@
+const El = <T,>(props: { x: T }) => <div className="a" {...props} key={1}>{props.x as string}<br/>text — ü<>{[1].map((n) => <span key={n}>{n}</span>)}</></div>;
+const ns = <svg:rect width="1" />;
+const member = <Foo.Bar baz />;

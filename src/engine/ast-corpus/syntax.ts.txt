@@ -1,0 +1,44 @@
+import type { A } from "./a";
+import def, * as ns from "./b";
+import data from "./c.json" with { type: "json" };
+export * from "./d";
+export { x as y } from "./e";
+export default class Base<T> {}
+enum E { X = 1, Y }
+const enum F { Z }
+declare module "m" { export const v: number; }
+namespace N.M { export type Q = string; }
+declare const g: unique symbol;
+abstract class C<T extends object = {}> extends Base<T> implements A, Iterable<T> {
+  private readonly y?: number;
+  static #count = 0;
+  declare z: string;
+  protected abstract m(): void;
+  get value(): number { return this.y ?? 0; }
+  set value(v) {}
+  constructor(public a: string, private b = 2) { super(); }
+  @dec() method<U>(this: C<T>, ...rest: U[]): asserts rest is U[] {}
+  [Symbol.iterator]() { return [][Symbol.iterator](); }
+}
+function over(a: string): string;
+function over(a: number): number;
+function over(a: unknown) { return a; }
+export const f = <T extends A>(x: T, ...rest: unknown[]): x is T => (x as any) satisfies T;
+const opt = a?.b?.[c]?.(d) ?? e!;
+const tpl = `héllo ${name} — ${`nested ${1 + 2}`} 日本`;
+const re = /ab+c/gi.test("ünïcode");
+type U = keyof typeof f | [a: string, b?: number, ...c: boolean[]];
+type Mapped<T> = { readonly [K in keyof T]?: T[K] extends Function ? never : T[K] };
+type Cond<T> = T extends Promise<infer R> ? R : T;
+type Tpl = `prefix-${string}`;
+interface I { (x: number): string; new (x: string): I; [key: string]: unknown; method?(): void }
+let assertion = <number>value;
+label: for (const [k, v] of Object.entries(o)) { if (k) continue label; else break; }
+try { throw new Error("x"); } catch { } finally { }
+async function* gen() { yield* other(); await using res = get(); for await (const x of y) {} }
+switch (n) { case 1: break; default: }
+do { i++; } while (i < 3);
+const { a: aa = 1, ...restObj } = obj;
+function nt() { return new.target; } import.meta.url; void 0; typeof x === "string" && delete o[k];
+x ||= 1; y &&= 2; z ??= 3; w **= 2;
+export type { I as J };

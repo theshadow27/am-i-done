@@ -9,6 +9,9 @@
  * clean.
  */
 
+import type { Ast } from "./ast.ts";
+import type { ImportGraph } from "./graph.ts";
+
 declare const VERDICT: unique symbol;
 export type Verdict = { readonly [VERDICT]: "checked" | "skipped" };
 
@@ -42,6 +45,10 @@ export interface RuleContext {
   checked(): Verdict;
   /** This file is out of scope. Claims no work. */
   skipped(): Verdict;
+  /** The file's syntax tree (TSESTree), parsed once and shared by every rule. Needs `ast: true`. */
+  ast(): Ast;
+  /** The project's import graph, built once per run. */
+  graph(): ImportGraph;
 }
 
 interface RuleBase {
@@ -68,6 +75,8 @@ interface RuleBase {
 
 export interface CheckRule extends RuleBase {
   type: "check";
+  /** The check calls `ctx.ast()`. Declared so a run with no such rule never loads a parser. */
+  ast?: boolean;
   check(ctx: RuleContext): Verdict;
 }
 

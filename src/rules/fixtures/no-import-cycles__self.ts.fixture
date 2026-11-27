@@ -1,0 +1,4 @@
+// @expect 1
+// @path src/self.ts
+import { x } from "./self";
+export const y = x;

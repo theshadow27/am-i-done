@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { evaluate, wantsTests } from "./evaluate.ts";
+import type { Parser } from "./ast.ts";
+import { evaluate, wantsTests, workspace } from "./evaluate.ts";
 import { fileMeta } from "./files.ts";
 import type { Rule } from "./rule.ts";
 
@@ -63,7 +64,7 @@ export function checkFixtures(
   rules: readonly Rule[],
   fixtures: readonly Fixture[],
   known: ReadonlySet<string>,
-  options: { requireIssue: boolean },
+  options: { requireIssue: boolean; parser?: Parser },
 ): string[] {
   const problems: string[] = [];
   const byId = new Map(rules.map((r) => [r.id, r]));
@@ -81,8 +82,13 @@ export function checkFixtures(
       problems.push(`${fixture.source}: rule "${rule.id}" never looks at ${fixture.path} (tests: ${rule.tests})`);
       continue;
     }
-    const { violations } = evaluate(rule, file, new Map([[file.relativePath, file]]), options);
-    if (violations.length !== fixture.expect) {
+    const { violations, error } = evaluate(
+      rule,
+      file,
+      workspace("/fixture", new Map([[file.relativePath, file]]), options),
+    );
+    if (error !== undefined) problems.push(`${fixture.source}: rule "${rule.id}" threw: ${error}`);
+    else if (violations.length !== fixture.expect) {
       const found = violations.map((v) => `\n    ${v.line}:${v.column} ${v.rule.id}  ${v.snippet}`).join("");
       problems.push(`${fixture.source}: expected ${fixture.expect} violation(s), found ${violations.length}${found}`);
     }

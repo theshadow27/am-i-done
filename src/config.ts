@@ -60,6 +60,8 @@ const schema = z.strictObject({
       /** Excluded in addition to everything git ignores. */
       exclude: z.array(z.string().min(1)).default([]),
       categories: z.record(z.string().min(1), z.string()).default(DEFAULT_CATEGORIES),
+      /** The parser behind `ctx.ast()`. `auto`: the project's own typescript, else oxc. */
+      parser: z.enum(["auto", "typescript", "oxc"]).default("auto"),
     })
     .prefault({}),
   suppression: z

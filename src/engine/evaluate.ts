@@ -1,3 +1,5 @@
+import { type Ast, type Parser, parseLoaded } from "./ast.ts";
+import { buildGraph, type ImportGraph } from "./graph.ts";
 import { maskNonCode, maskNonComments } from "./mask.ts";
 import {
   type CheckRule,
@@ -44,18 +46,51 @@ function suppressionRule(rule: Rule, problem: "reason" | "issue"): CheckRule {
   return derived;
 }
 
+/** What every rule in a run shares: the files, and each file's tree and the graph, made once. */
+export interface Workspace {
+  readonly root: string;
+  readonly files: ReadonlyMap<string, FileMeta>;
+  readonly requireIssue: boolean;
+  ast(file: FileMeta): Ast;
+  graph(): ImportGraph;
+}
+
+/** A workspace over `files`. `parser` must already be loaded (`loadParser`) when any rule needs trees. */
+export function workspace(
+  root: string,
+  files: ReadonlyMap<string, FileMeta>,
+  { requireIssue, parser }: { requireIssue: boolean; parser?: Parser },
+): Workspace {
+  const trees = new Map<string, Ast>();
+  let graph: ImportGraph | undefined;
+  return {
+    root,
+    files,
+    requireIssue,
+    ast(file) {
+      if (parser === undefined)
+        throw new Error("no parser was loaded: a rule that calls ctx.ast() must set `ast: true`");
+      const tree = trees.get(file.relativePath) ?? parseLoaded(file.relativePath, file.content, parser);
+      trees.set(file.relativePath, tree);
+      return tree;
+    },
+    graph: () => {
+      graph ??= buildGraph(root, files);
+      return graph;
+    },
+  };
+}
+
 export interface Evaluation {
   violations: Violation[];
   checked: boolean;
+  /** The rule threw: a crash, or a file it could not parse. */
+  error?: string;
 }
 
-/** Run one rule over one file, applying suppression comments. */
-export function evaluate(
-  rule: Rule,
-  file: FileMeta,
-  files: ReadonlyMap<string, FileMeta>,
-  { requireIssue }: { requireIssue: boolean },
-): Evaluation {
+/** Run one rule over one file, applying suppression comments. A throw is caught and reported, not fatal. */
+export function evaluate(rule: Rule, file: FileMeta, ws: Workspace): Evaluation {
+  const { requireIssue } = ws;
   const violations: Violation[] = [];
   let lines: string[] | undefined;
   const violated = (line: number, column: number, snippet: string) => {
@@ -66,8 +101,20 @@ export function evaluate(
     else if (suppression.kind === "missing-reason") violations.push({ rule: suppressionRule(rule, "reason"), ...at });
     else if (suppression.kind === "missing-issue") violations.push({ rule: suppressionRule(rule, "issue"), ...at });
   };
-  const verdict = dispatch(rule, { file, files, violated, checked: mintChecked, skipped: mintSkipped });
-  return { violations, checked: isChecked(verdict) };
+  const ctx = {
+    file,
+    files: ws.files,
+    violated,
+    checked: mintChecked,
+    skipped: mintSkipped,
+    ast: () => ws.ast(file),
+    graph: () => ws.graph(),
+  };
+  try {
+    return { violations, checked: isChecked(dispatch(rule, ctx)) };
+  } catch (error) {
+    return { violations, checked: false, error: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 function dispatch(rule: Rule, ctx: Parameters<CheckRule["check"]>[0]): Verdict {

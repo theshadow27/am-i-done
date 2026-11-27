@@ -1,12 +1,12 @@
 import { describe, expect, it } from "bun:test";
-import { evaluate, wantsTests } from "./evaluate.ts";
+import { evaluate, wantsTests, workspace } from "./evaluate.ts";
 import { fileMeta } from "./files.ts";
 import type { Rule } from "./rule.ts";
 
 const base = { category: "conventions", scold: "no", guidance: ["fix it"] };
 const run = (rule: Rule, path: string, content: string, requireIssue = true) => {
   const file = fileMeta("/r", path, content);
-  const result = evaluate(rule, file, new Map([[path, file]]), { requireIssue });
+  const result = evaluate(rule, file, workspace("/r", new Map([[path, file]]), { requireIssue }));
   return { ...result, found: result.violations.map((v) => `${v.rule.id}@${v.line}:${v.column} ${v.snippet}`) };
 };
 

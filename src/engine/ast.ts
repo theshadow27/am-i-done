@@ -1,0 +1,231 @@
+import type { TSESTree } from "@typescript-eslint/types";
+import type { Node as TsNode } from "typescript";
+
+/**
+ * A syntax tree for rules, the same whichever parser made it.
+ *
+ * Rules see TSESTree: the ESTree dialect typescript-eslint defines for TypeScript, with `range`,
+ * `loc` and `parent` on every node and the file's comments on the program. Two parsers produce it:
+ *
+ * - `typescript`: the project's own TypeScript, through typescript-estree. Chosen when the project
+ *   can resolve `typescript`, so rules parse with the version the project compiles with.
+ * - `oxc`: a native parser shipped with this package, for projects without TypeScript.
+ *
+ * oxc's output differs from typescript-estree's only mechanically: it writes `null` for some absent
+ * children where typescript-estree leaves them undefined, adds `start`/`end` and a `hashbang`, and
+ * has no `loc`. {@link normalizeOxc} removes exactly those differences, and a spec holds both parsers
+ * to the same tree over a syntax corpus and this package's own source, so a rule cannot tell which
+ * parser ran. `raw` is the escape hatch to the parser's own objects.
+ */
+
+export type { TSESTree };
+export type Parser = "typescript" | "oxc";
+
+export type Raw =
+  | {
+      parser: "typescript";
+      /** The TypeScript compiler node a tree node came from. */
+      tsNode(node: TSESTree.Node): TsNode | undefined;
+    }
+  | {
+      parser: "oxc";
+      /** oxc's `parseSync` result: its module record (static imports and exports) and the rest. */
+      result: unknown;
+    };
+
+export interface Ast {
+  program: TSESTree.Program;
+  parser: Parser;
+  raw: Raw;
+}
+
+export class ParseError extends Error {
+  constructor(
+    readonly file: string,
+    readonly line: number,
+    readonly column: number,
+    message: string,
+  ) {
+    super(`${file}:${line}:${column}: ${message}`);
+  }
+}
+
+/** Keys oxc sets to `null` where typescript-estree leaves them undefined, measured over the corpus. */
+const NULL_MEANS_ABSENT = new Set([
+  "typeAnnotation",
+  "typeArguments",
+  "typeParameters",
+  "returnType",
+  "directive",
+  "accessibility",
+  "superTypeArguments",
+  "constraint",
+  "default",
+  "initializer",
+]);
+/** Keys that mean "absent" only on these node types. */
+const NULL_MEANS_ABSENT_ON: Record<string, string> = { value: "RestElement", body: "TSDeclareFunction" };
+/** Where typescript-estree itself writes `null` for one of the keys above. */
+const NULL_KEPT_ON: Record<string, string> = { typeArguments: "TSImportType" };
+
+const SKIP = new Set(["parent", "loc", "range"]);
+const isNode = (value: unknown): value is TSESTree.Node =>
+  typeof value === "object" && value !== null && typeof (value as { type?: unknown }).type === "string";
+
+/** The objects directly under `node` (nodes, comments, and the like), in key order. */
+function children(node: object): object[] {
+  return Object.entries(node).flatMap(([key, value]) => {
+    if (SKIP.has(key) || typeof value !== "object" || value === null) return [];
+    return Array.isArray(value) ? value.filter((v): v is object => typeof v === "object" && v !== null) : [value];
+  });
+}
+
+/** Call `visit` on every node under `root`, depth first, with its parent. */
+export function walk(
+  root: TSESTree.Node,
+  visit: (node: TSESTree.Node, parent: TSESTree.Node | undefined) => void,
+): void {
+  const step = (node: TSESTree.Node, parent: TSESTree.Node | undefined) => {
+    visit(node, parent);
+    for (const child of children(node)) if (isNode(child)) step(child, node);
+  };
+  step(root, undefined);
+}
+
+/** Set every node's `parent`. */
+function linkParents(program: TSESTree.Program): void {
+  walk(program, (node, parent) => {
+    if (parent !== undefined) (node as { parent: TSESTree.Node }).parent = parent;
+  });
+}
+
+/** Line starts of `code`, for turning offsets into `loc`. */
+function lineStarts(code: string): number[] {
+  const starts = [0];
+  for (let i = code.indexOf("\n"); i !== -1; i = code.indexOf("\n", i + 1)) starts.push(i + 1);
+  return starts;
+}
+
+function locator(code: string): (offset: number) => TSESTree.Position {
+  const starts = lineStarts(code);
+  return (offset) => {
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if ((starts[mid] as number) <= offset) lo = mid;
+      else hi = mid - 1;
+    }
+    return { line: lo + 1, column: offset - (starts[lo] as number) };
+  };
+}
+
+const nullMeansAbsent = (type: string | undefined, key: string): boolean =>
+  NULL_MEANS_ABSENT.has(key) ? NULL_KEPT_ON[key] !== type : NULL_MEANS_ABSENT_ON[key] === type;
+
+type Loose = Record<string, unknown> & { type?: string; start?: number; end?: number };
+
+/** Rewrite oxc's tree in place into typescript-estree's shape. */
+export function normalizeOxc(program: Loose, comments: Loose[], code: string): TSESTree.Program {
+  const at = locator(code);
+  const fix = (node: Loose) => {
+    // typescript-estree has no `computed` on an enum member unless it is computed.
+    if (node.type === "TSEnumMember" && node["computed"] === false) delete node["computed"];
+    const { start, end } = node;
+    delete node.start;
+    delete node.end;
+    if (start !== undefined && end !== undefined) {
+      node["range"] = [start, end];
+      node["loc"] = { start: at(start), end: at(end) };
+    }
+    for (const [key, value] of Object.entries(node))
+      if (value === null && nullMeansAbsent(node.type, key)) node[key] = undefined;
+    for (const child of children(node)) fix(child as Loose);
+  };
+  delete program["hashbang"];
+  fix(program);
+  program["comments"] = comments.map((c) => {
+    fix(c);
+    return c;
+  });
+  return program as unknown as TSESTree.Program;
+}
+
+const JSX = /\.[jt]sx$/;
+
+type TypescriptEstree = typeof import("@typescript-eslint/typescript-estree");
+let estree: TypescriptEstree | undefined;
+type Oxc = typeof import("oxc-parser");
+let oxc: Oxc | undefined;
+
+/** Whether `typescript` resolves from `root`: the project has its own. */
+export function projectHasTypescript(root: string): boolean {
+  try {
+    Bun.resolveSync("typescript", root);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Load `parser`'s module. Parsing is synchronous after this, so a rule's check can stay synchronous. */
+export async function loadParser(parser: Parser): Promise<void> {
+  if (parser === "typescript") estree ??= await import("@typescript-eslint/typescript-estree");
+  else oxc ??= await import("oxc-parser");
+}
+
+/** `parser` if the project names one, else typescript when the project has it, else oxc. */
+export function chooseParser(setting: Parser | "auto", root: string): Parser {
+  if (setting !== "auto") return setting;
+  return projectHasTypescript(root) ? "typescript" : "oxc";
+}
+
+/** Parse `code` (from `file`, which picks TS or TSX) with `parser`, loading it first. */
+export async function parse(file: string, code: string, parser: Parser): Promise<Ast> {
+  await loadParser(parser);
+  return parseLoaded(file, code, parser);
+}
+
+/** Parse with a parser {@link loadParser} has loaded. Throws {@link ParseError}. */
+export function parseLoaded(file: string, code: string, parser: Parser): Ast {
+  return parser === "typescript"
+    ? viaTypescript(file, code, estree as TypescriptEstree)
+    : viaOxc(file, code, oxc as Oxc);
+}
+
+function viaTypescript(file: string, code: string, module: TypescriptEstree): Ast {
+  let parsed: ReturnType<TypescriptEstree["parseAndGenerateServices"]>;
+  try {
+    parsed = module.parseAndGenerateServices(code, {
+      filePath: file,
+      jsx: JSX.test(file),
+      range: true,
+      loc: true,
+      comment: true,
+      preserveNodeMaps: true,
+      loggerFn: false,
+    });
+  } catch (error) {
+    const { location, message } = error as { location?: { start: { line: number; column: number } }; message: string };
+    throw new ParseError(file, location?.start.line ?? 1, (location?.start.column ?? 0) + 1, message);
+  }
+  linkParents(parsed.ast);
+  const map = parsed.services.esTreeNodeToTSNodeMap;
+  return {
+    program: parsed.ast,
+    parser: "typescript",
+    raw: { parser: "typescript", tsNode: (node) => map.get(node as never) },
+  };
+}
+
+function viaOxc(file: string, code: string, module: Oxc): Ast {
+  const result = module.parseSync(file, code, { astType: "ts", preserveParens: false, range: true });
+  const error = result.errors[0];
+  if (error !== undefined) {
+    const { line, column } = locator(code)(error.labels[0]?.start ?? 0);
+    throw new ParseError(file, line, column + 1, error.message);
+  }
+  const program = normalizeOxc(result.program as unknown as Loose, result.comments as unknown as Loose[], code);
+  linkParents(program);
+  return { program, parser: "oxc", raw: { parser: "oxc", result } };
+}

@@ -2,7 +2,8 @@ import { join, relative } from "node:path";
 import { z } from "zod";
 import type { Config } from "../config.ts";
 import { ID, loadModules } from "../modules.ts";
-import { evaluate, wantsTests } from "./evaluate.ts";
+import { chooseParser, loadParser } from "./ast.ts";
+import { evaluate, type Workspace, wantsTests, workspace } from "./evaluate.ts";
 import { fileMeta, listFiles, matchesAny } from "./files.ts";
 import { checkFixtures, FIXTURE_DIR, loadFixtures } from "./fixtures.ts";
 import type { FileMeta, Rule, Violation } from "./rule.ts";
@@ -25,7 +26,7 @@ const base = {
   warnUntil: z.iso.date().optional(),
 };
 const ruleSchema = z.discriminatedUnion("type", [
-  z.strictObject({ ...base, type: z.literal("check"), check: fn }),
+  z.strictObject({ ...base, type: z.literal("check"), check: fn, ast: z.boolean().optional() }),
   z.strictObject({
     ...base,
     type: z.literal("pattern"),
@@ -90,33 +91,57 @@ export async function runEngine(config: Config, set: RuleSet, options: EngineOpt
   if (unknown.length > 0) throw new Error(`no rule named ${unknown.map((id) => `"${id}"`).join(", ")}`);
   const rules = options.only ? set.rules.filter((r) => options.only?.includes(r.id)) : set.rules;
   const files = await loadProject(config, set, rules, options.paths);
-
-  const { violations, warnings, counts } = scan(rules, files, config, options.today);
+  const parser = rules.some((r) => r.type === "check" && r.ast)
+    ? chooseParser(config.rules.parser, config.root)
+    : undefined;
+  if (parser !== undefined) await loadParser(parser);
+  const requireIssue = config.suppression.require_issue;
+  const ws = workspace(config.root, files, { requireIssue, ...(parser === undefined ? {} : { parser }) });
+  const { violations, warnings, counts, crashes } = scan(rules, ws, config, options.today);
   const full = options.only === undefined && options.paths === undefined;
   const problems = [
+    ...crashes,
     ...(full ? liveness(rules, counts, files) : []),
-    ...checkFixtures(rules, loadFixtures(set.dirs), set.known, { requireIssue: config.suppression.require_issue }),
+    ...checkFixtures(rules, loadFixtures(set.dirs), set.known, {
+      requireIssue,
+      ...(parser === undefined ? {} : { parser }),
+    }),
   ];
   return { violations, warnings, problems, rules, files: files.size };
 }
 
 /** Every rule over every file it wants: violations, early warnings, and how many files each rule inspected. */
-function scan(rules: readonly Rule[], files: ReadonlyMap<string, FileMeta>, config: Config, today: string) {
-  const requireIssue = config.suppression.require_issue;
+function scan(rules: readonly Rule[], ws: Workspace, config: Config, today: string) {
   const violations: Violation[] = [];
   const warnings: Violation[] = [];
+  const crashes: string[] = [];
   const counts = new Map<string, number>();
   for (const rule of rules) {
-    const patterns = rule.files ?? config.rules.include;
-    const sink = rule.warnUntil !== undefined && today < rule.warnUntil ? warnings : violations;
-    const wanted = [...files.values()].filter((f) => matchesAny(patterns, f.relativePath) && wantsTests(rule, f));
-    for (const file of wanted) {
-      const result = evaluate(rule, file, files, { requireIssue });
-      sink.push(...result.violations);
-      if (result.checked) counts.set(rule.id, (counts.get(rule.id) ?? 0) + 1);
-    }
+    const result = runRule(rule, ws, rule.files ?? config.rules.include);
+    (rule.warnUntil !== undefined && today < rule.warnUntil ? warnings : violations).push(...result.violations);
+    counts.set(rule.id, result.checked);
+    const [first, ...rest] = result.failed;
+    if (first !== undefined)
+      crashes.push(
+        `rule "${rule.id}" failed on ${first}${rest.length > 0 ? ` (and ${rest.length} more file(s))` : ""}`,
+      );
   }
-  return { violations, warnings, counts };
+  return { violations, warnings, counts, crashes };
+}
+
+/** One rule over the files its globs and `tests` setting select. */
+function runRule(rule: Rule, ws: Workspace, patterns: readonly string[]) {
+  const violations: Violation[] = [];
+  const failed: string[] = [];
+  let checked = 0;
+  for (const file of ws.files.values()) {
+    if (!matchesAny(patterns, file.relativePath) || !wantsTests(rule, file)) continue;
+    const result = evaluate(rule, file, ws);
+    violations.push(...result.violations);
+    if (result.error !== undefined) failed.push(`${file.relativePath}: ${result.error}`);
+    if (result.checked) checked++;
+  }
+  return { violations, failed, checked };
 }
 
 /** Rules that inspected fewer files than their floor, and anchors that found nothing. */
