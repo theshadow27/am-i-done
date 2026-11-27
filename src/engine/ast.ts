@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { TSESTree } from "@typescript-eslint/types";
 import type { Node as TsNode } from "typescript";
 
@@ -158,11 +160,19 @@ let estree: TypescriptEstree | undefined;
 type Oxc = typeof import("oxc-parser");
 let oxc: Oxc | undefined;
 
-/** Whether `typescript` resolves from `root`: the project has its own. */
+/**
+ * Whether the project declares `typescript` in its package.json. Resolvability would not do: Bun
+ * installs typescript-estree's peer `typescript` into every project that installs this package.
+ */
 export function projectHasTypescript(root: string): boolean {
   try {
-    Bun.resolveSync("typescript", root);
-    return true;
+    const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as Record<
+      string,
+      Record<string, unknown> | undefined
+    >;
+    return ["dependencies", "devDependencies", "peerDependencies"].some(
+      (field) => pkg[field]?.["typescript"] !== undefined,
+    );
   } catch {
     return false;
   }

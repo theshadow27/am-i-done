@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { tmpDir } from "../tmp.ts";
 import { type Ast, chooseParser, ParseError, parse, projectHasTypescript, type TSESTree, walk } from "./ast.ts";
@@ -95,9 +96,11 @@ describe("walk", () => {
 });
 
 describe("projectHasTypescript / chooseParser", () => {
-  it("prefers the project's own typescript, falls back to oxc, and honours a choice", () => {
+  it("prefers typescript when the project declares it, falls back to oxc, and honours a choice", () => {
     expect(projectHasTypescript(ROOT)).toBe(true);
     using dir = tmpDir();
+    expect(projectHasTypescript(dir.path)).toBe(false);
+    writeFileSync(join(dir.path, "package.json"), JSON.stringify({ dependencies: { zod: "4" } }));
     expect(projectHasTypescript(dir.path)).toBe(false);
     expect([chooseParser("auto", ROOT), chooseParser("auto", dir.path), chooseParser("oxc", ROOT)]).toEqual([
       "typescript",

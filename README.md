@@ -150,9 +150,9 @@ compile.
 **Syntax trees.** A check rule that sets `ast: true` can call `ctx.ast()` for the file's tree, in
 [TSESTree](https://typescript-eslint.io/packages/typescript-estree/) form (the ESTree dialect
 typescript-eslint defines), with `range`, `loc` and `parent` on every node and the comments on the
-program. It is parsed once per file and shared by every rule. The parser is the project's own
-`typescript` (through typescript-estree) when the project has it, else [oxc](https://oxc.rs), which
-ships with this package; `[rules] parser` picks one. A spec holds the two to the same tree over a
+program. It is parsed once per file and shared by every rule. The parser is TypeScript (through
+typescript-estree) when the project's package.json declares `typescript`, else
+[oxc](https://oxc.rs), which ships with this package; `[rules] parser` picks one. A spec holds the two to the same tree over a
 syntax corpus and this package's own source, so a rule cannot tell which ran. `ctx.ast().raw` is the
 escape hatch: `tsNode(node)` gives the TypeScript compiler node behind a tree node, and under oxc
 `result` is oxc's own output. Runs where no rule sets `ast: true` load neither parser.
