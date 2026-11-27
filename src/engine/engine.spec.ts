@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseConfig } from "../config.ts";
 import { PLAIN } from "../log.ts";
-import { tempDir } from "../testing.ts";
+import { tmpDir } from "../tmp.ts";
 import { BUILTIN_RULES, liveness, loadRules, runEngine } from "./engine.ts";
 import { checkFixtures, loadFixtures } from "./fixtures.ts";
 import { formatCatalog, formatResult, SHOWN_PER_RULE } from "./report.ts";
@@ -15,7 +15,7 @@ const RULE = (id: string, extra = "") =>
 
 /** A project with files (`path → content`) and a done.toml. */
 function project(files: Record<string, string>, toml = "[rules]\nrecommended = false\n") {
-  const root = tempDir();
+  const root = tmpDir();
   for (const [path, content] of Object.entries(files)) {
     mkdirSync(join(root.path, path, ".."), { recursive: true });
     writeFileSync(join(root.path, path), content);
@@ -25,7 +25,7 @@ function project(files: Record<string, string>, toml = "[rules]\nrecommended = f
 
 describe("the built-in rules", () => {
   it("each have fixtures, and every fixture holds", async () => {
-    using dir = tempDir();
+    using dir = tmpDir();
     const set = await loadRules(parseConfig("", dir.path), BUILTIN_RULES);
     expect(set.rules.length).toBeGreaterThan(5);
     expect(checkFixtures(set.rules, loadFixtures(set.dirs), set.known, { requireIssue: true })).toEqual([]);

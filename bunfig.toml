@@ -1,4 +1,5 @@
 [test]
+preload = ["./src/tmp-preload.ts"]
 coverageThreshold = { lines = 1.0, functions = 1.0 }
 coverageSkipTestFiles = true
 coveragePathIgnorePatterns = ["**/fixtures/**", "templates/**", "../**"]

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tempDir } from "../testing.ts";
+import { tmpDir } from "../tmp.ts";
 import { checkFixtures, loadFixtures, parseFixture } from "./fixtures.ts";
 import type { Rule } from "./rule.ts";
 
@@ -38,7 +38,7 @@ describe("parseFixture", () => {
 
 describe("loadFixtures", () => {
   it("loads *.fixture files with a rule prefix from each dir's fixtures/", () => {
-    using dir = tempDir();
+    using dir = tmpDir();
     mkdirSync(join(dir.path, "fixtures"));
     for (const name of ["b__x.ts.fixture", "a__y.md.fixture", "README.md", "nounderscore.fixture"]) {
       writeFileSync(join(dir.path, "fixtures", name), "");

@@ -1,0 +1,5 @@
+import { tmpDir, tmpScope } from "am-i-done/tmp";
+// mkdtempSync(tmpdir()) in a comment, and "/tmp/" in one too
+using dir = tmpDir("x-");
+const name = "tmpdir";
+const other = mytmpdir();

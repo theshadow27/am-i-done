@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tempDir } from "../../testing.ts";
+import { tmpDir } from "../../tmp.ts";
 import type { StageOptions } from "../../types.ts";
 import rules from "./rules.stage.ts";
 
@@ -9,7 +9,7 @@ const RULE =
   'export default { id: "no-todo", type: "pattern", category: "conventions", pattern: /TODO/g, scold: "No TODOs.", guidance: ["Do it."] WARN };\n';
 
 function project(source: string, warnUntil?: string) {
-  const dir = tempDir();
+  const dir = tmpDir();
   mkdirSync(join(dir.path, "scripts/rules/fixtures"), { recursive: true });
   mkdirSync(join(dir.path, "src"));
   writeFileSync(join(dir.path, "done.toml"), "[rules]\nrecommended = false\n");

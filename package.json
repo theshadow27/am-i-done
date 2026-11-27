@@ -25,6 +25,8 @@
   },
   "exports": {
     ".": "./src/index.ts",
+    "./tmp": "./src/tmp.ts",
+    "./tmp/preload": "./src/tmp-preload.ts",
     "./package.json": "./package.json"
   },
   "bin": {

@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CONFIG_FILE, findRoot, loadConfig, parseConfig } from "./config.ts";
-import { tempDir } from "./testing.ts";
+import { tmpDir } from "./tmp.ts";
 
 describe("parseConfig", () => {
   it("fills every default from an empty file", () => {
@@ -42,7 +42,7 @@ describe("parseConfig", () => {
 
 describe("findRoot / loadConfig", () => {
   it("walks up to the nearest done.toml", async () => {
-    using dir = tempDir();
+    using dir = tmpDir();
     writeFileSync(join(dir.path, CONFIG_FILE), "[cache]\nskip = false\n");
     const nested = join(dir.path, "a", "b");
     mkdirSync(nested, { recursive: true });
@@ -53,7 +53,7 @@ describe("findRoot / loadConfig", () => {
   });
 
   it("falls back to defaults rooted at cwd", async () => {
-    using dir = tempDir();
+    using dir = tmpDir();
     expect(findRoot(dir.path)).toBeUndefined();
     const config = await loadConfig(dir.path);
     expect(config.root).toBe(dir.path);

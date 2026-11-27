@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { PLAIN } from "./log.ts";
 import { applyFilter, argvOf, describeThrown, type PlannedStage, type RunOptions, runStages } from "./runner.ts";
 import { spawnCaptured } from "./spawn.ts";
-import { recordingLogger, tempDir } from "./testing.ts";
+import { recordingLogger } from "./testing.ts";
+import { tmpDir } from "./tmp.ts";
 import type { Stage, StageOptions } from "./types.ts";
 
 function setup(over: Partial<RunOptions> = {}) {
@@ -104,7 +105,7 @@ describe("runStages", () => {
 
   describe("rerun policy", () => {
     it("diagnose: runs a failure again, reports it does not repeat, and still fails", async () => {
-      using dir = tempDir();
+      using dir = tmpDir();
       const { options } = setup();
       const report = await runStages(chain(sh("t", flaky(dir.path))), options);
       expect(report.outcomes[0]?.status).toBe("fail");
@@ -126,7 +127,7 @@ describe("runStages", () => {
     });
 
     it("pass: a failure that does not repeat passes, with a warning, even in CI", async () => {
-      using dir = tempDir();
+      using dir = tmpDir();
       const { options } = setup({ rerun: "pass", context: "ci" });
       const report = await runStages(chain(sh("t", flaky(dir.path))), options);
       expect(report.success).toBe(true);
@@ -134,7 +135,7 @@ describe("runStages", () => {
     });
 
     it("off: fails at once", async () => {
-      using dir = tempDir();
+      using dir = tmpDir();
       const { options } = setup({ rerun: "off" });
       const report = await runStages(chain(sh("t", flaky(dir.path))), options);
       expect(report.outcomes[0]).toMatchObject({ status: "fail", warnings: [] });

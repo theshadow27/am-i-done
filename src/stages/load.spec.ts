@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseConfig } from "../config.ts";
-import { tempDir } from "../testing.ts";
+import { tmpDir } from "../tmp.ts";
 import type { StageOptions } from "../types.ts";
 import bunVersion, { bunPin } from "./builtin/bun-version.stage.ts";
 import lint from "./builtin/lint.stage.ts";
@@ -11,7 +11,7 @@ import { BUILTIN_DIR, planStages } from "./load.ts";
 
 /** A project at a temp root with `done.toml` text and stage files (`name → body`) in `dir`. */
 function project(toml: string, files: Record<string, string>, dir = "scripts/stages") {
-  const root = tempDir();
+  const root = tmpDir();
   mkdirSync(join(root.path, dir), { recursive: true });
   for (const [name, body] of Object.entries(files)) writeFileSync(join(root.path, dir, name), body);
   return { root, config: parseConfig(toml, root.path) };
@@ -22,7 +22,7 @@ const stageFile = (id: string, extra = "") =>
 
 /** A built-in directory with stages a, b (pre-push only) and c (disabled). */
 function builtins() {
-  const dir = tempDir();
+  const dir = tmpDir();
   writeFileSync(join(dir.path, "a.stage.ts"), stageFile("a"));
   writeFileSync(join(dir.path, "b.stage.ts"), stageFile("b", ', modes: ["pre-push"]'));
   writeFileSync(join(dir.path, "c.stage.ts"), stageFile("c", ", enabled: () => false"));
@@ -94,7 +94,7 @@ describe("planStages", () => {
   });
 
   it("loads the real built-ins", async () => {
-    using dir = tempDir();
+    using dir = tmpDir();
     writeFileSync(join(dir.path, "tsconfig.json"), "{}");
     const { all } = await planStages(parseConfig("", dir.path), "default", BUILTIN_DIR);
     expect(all.map((s) => s.id).sort()).toEqual(["bun-version", "lint", "rules", "test", "typecheck"]);
@@ -105,7 +105,7 @@ describe("built-in stages", () => {
   const options = (root: string) => ({ root }) as StageOptions;
 
   it("bun-version compares the running Bun with an exact pin", async () => {
-    using dir = tempDir();
+    using dir = tmpDir();
     const pin = (value: string) =>
       writeFileSync(join(dir.path, "package.json"), JSON.stringify({ packageManager: value }));
     expect(bunPin(dir.path)).toBeUndefined();
@@ -126,7 +126,7 @@ describe("built-in stages", () => {
   });
 
   it("typecheck and lint run only where their tools are configured; lint only checks in CI", () => {
-    using dir = tempDir();
+    using dir = tmpDir();
     expect(typecheck.enabled(dir.path)).toBe(false);
     expect(lint.enabled(dir.path)).toBe(false);
     writeFileSync(join(dir.path, "tsconfig.json"), "{}");

@@ -1,0 +1,8 @@
+// @expect 7
+import { mkdtempSync } from "node:fs";
+import os, { tmpdir as tmp } from "node:os";
+const a = mkdtempSync(join(os.tmpdir(), "x-"));
+const b = await fs.promises.mkdtemp("y");
+using c = fs.mkdtempDisposableSync(tmp());
+const d = "/tmp/fixed";
+await $`mktemp -d`;

@@ -11,6 +11,15 @@ export function maskNonCode(source: string): string {
   return lex(source).code;
 }
 
+/** The source with only its comments blanked: code and literals survive. */
+export function maskComments(source: string): string {
+  const { comments } = lex(source);
+  return source
+    .split("")
+    .map((c, i) => (comments[i] === " " || c === "\n" ? c : " "))
+    .join("");
+}
+
 /** The inverse view: only comments survive, everything else is spaces. */
 export function maskNonComments(source: string): string {
   return lex(source).comments;

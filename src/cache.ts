@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tempDir } from "./testing.ts";
+import { tmpDir } from "./tmp.ts";
 
 /**
  * The local skip: a run whose whole state matches a recent pass is not run again.
@@ -49,7 +49,7 @@ const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 export function worktreeTree(git: Git): string | undefined {
   const index = git.run(["rev-parse", "--path-format=absolute", "--git-path", "index"]);
   if (index === undefined) return undefined;
-  using dir = tempDir("am-i-done-index-");
+  using dir = tmpDir("index-");
   const scratch = join(dir.path, "index");
   if (existsSync(index)) copyFileSync(index, scratch);
   const env = { GIT_INDEX_FILE: scratch };

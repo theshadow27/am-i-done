@@ -1,7 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { closeSync, fstatSync, mkdtempSync, openSync, readSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+import { tmpDir } from "./tmp.ts";
 
 /**
  * Child processes, run so that a deadline can always end them.
@@ -152,15 +151,9 @@ function abortion(signal: AbortSignal | undefined): Promise<boolean> {
 
 /** Two unlinked temp files, readable through their descriptors until disposed. */
 function captureFiles(): { stdout: number; stderr: number; read(): { stdout: string; stderr: string } } & Disposable {
-  const dir = mkdtempSync(join(tmpdir(), "am-i-done-"));
-  let stdout: number;
-  let stderr: number;
-  try {
-    stdout = openSync(join(dir, "stdout"), "w+");
-    stderr = openSync(join(dir, "stderr"), "w+");
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  using dir = tmpDir("capture-");
+  const stdout = openSync(dir.join("stdout"), "w+");
+  const stderr = openSync(dir.join("stderr"), "w+");
   return {
     stdout,
     stderr,

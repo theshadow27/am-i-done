@@ -11,10 +11,10 @@ import {
   stateKey,
   worktreeTree,
 } from "./cache.ts";
-import { tempDir } from "./testing.ts";
+import { tmpDir } from "./tmp.ts";
 
 function repo() {
-  const dir = tempDir();
+  const dir = tmpDir();
   const git = gitIn(dir.path);
   git.run(["init", "-q"]);
   writeFileSync(join(dir.path, "a.ts"), "1");
@@ -36,7 +36,7 @@ describe("worktreeTree", () => {
   });
 
   it("is undefined outside a repository, or when git cannot add", () => {
-    using dir = tempDir();
+    using dir = tmpDir();
     expect(worktreeTree(gitIn(dir.path))).toBeUndefined();
     expect(
       worktreeTree({ run: (args) => (args[0] === "rev-parse" ? join(dir.path, "index") : undefined) }),
@@ -46,7 +46,7 @@ describe("worktreeTree", () => {
 
 describe("nodeModulesFingerprint", () => {
   it("changes with installs and links, and says when there is nothing installed", () => {
-    using dir = tempDir();
+    using dir = tmpDir();
     expect(nodeModulesFingerprint(dir.path)).toBe("absent");
     mkdirSync(join(dir.path, "node_modules/@scope/pkg"), { recursive: true });
     const scoped = nodeModulesFingerprint(dir.path);
@@ -77,7 +77,7 @@ describe("stateKey", () => {
   });
 
   it("is undefined when the tree cannot be read", () => {
-    using dir = tempDir();
+    using dir = tmpDir();
     expect(stateKey(dir.path, gitIn(dir.path), input)).toBeUndefined();
   });
 });
@@ -107,7 +107,7 @@ describe("findPass / recordPass", () => {
       .split("\n");
     expect(lines).toHaveLength(PASSES_KEPT);
     expect(lines[0]).toStartWith("k5 ");
-    using outside = tempDir();
+    using outside = tmpDir();
     const none = gitIn(outside.path);
     recordPass(none, "k", now);
     expect(findPass(none, "k", now, 1)).toBeUndefined();

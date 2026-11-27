@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { maskNonCode, maskNonComments } from "./mask.ts";
+import { maskComments, maskNonCode, maskNonComments } from "./mask.ts";
 
 /** Mask, then show masked spans as `_` so expectations stay readable. */
 const show = (source: string) =>
@@ -46,5 +46,11 @@ describe("maskNonCode", () => {
 describe("maskNonComments", () => {
   it("keeps only comments", () => {
     expect(maskNonComments('a = "// no"; // yes\n/* b */ c')).toBe(`${" ".repeat(13)}// yes\n/* b */  `);
+  });
+});
+
+describe("maskComments", () => {
+  it("blanks comments and keeps code and literals", () => {
+    expect(maskComments('a = "// no"; // yes\n/* b */ c')).toBe(`a = "// no"; ${" ".repeat(6)}\n${" ".repeat(7)} c`);
   });
 });

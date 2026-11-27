@@ -2,7 +2,8 @@ import { describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { PlannedStage } from "../runner.ts";
-import { recordingLogger, tempDir } from "../testing.ts";
+import { recordingLogger } from "../testing.ts";
+import { tmpDir } from "../tmp.ts";
 import type { Stage } from "../types.ts";
 import { amIDone, type CliProcess, type Io, listPlan, runCli, select, stripEnv } from "./am-i-done.ts";
 import { doingItWrong } from "./doing-it-wrong.ts";
@@ -13,7 +14,7 @@ const STAGE = (id: string, command: string, extra = "") =>
 
 /** A project with no built-ins, two local stages and one local rule. */
 function project(files: Record<string, string> = {}) {
-  const dir = tempDir();
+  const dir = tmpDir();
   const all: Record<string, string> = {
     "done.toml": "[stages]\nrecommended = false\n[rules]\nrecommended = false\n[cache]\nskip = false\n",
     "scripts/stages/first.stage.ts": STAGE("first", "true", ', phase: "setup"'),
@@ -212,7 +213,7 @@ describe("init", () => {
   });
 
   it("sets up a project, and a second run keeps everything", async () => {
-    using dir = tempDir();
+    using dir = tmpDir();
     writeFileSync(join(dir.path, "package.json"), JSON.stringify({ name: "p", scripts: { test: "bun test" } }));
     writeFileSync(join(dir.path, ".gitignore"), "node_modules/");
     const first = io(dir.path);
@@ -232,7 +233,7 @@ describe("init", () => {
   });
 
   it("installs hooks when asked, and copes with no package.json or git", async () => {
-    using dir = tempDir();
+    using dir = tmpDir();
     const run = io(dir.path);
     await init(["--hooks"], run);
     expect(statSync(join(dir.path, ".githooks/pre-commit")).mode & 0o111).toBeTruthy();
@@ -240,7 +241,7 @@ describe("init", () => {
     expect(run.console.text()).toContain("failed   git config core.hooksPath");
     expect(readFileSync(join(dir.path, ".gitignore"), "utf8")).toBe(".am-i-done/\n");
 
-    using repo = tempDir();
+    using repo = tmpDir();
     Bun.spawnSync(["git", "init", "-q"], { cwd: repo.path });
     const inRepo = io(repo.path);
     await init(["--hooks"], inRepo);

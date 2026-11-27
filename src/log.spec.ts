@@ -2,7 +2,8 @@ import { describe, expect, it } from "bun:test";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { bufferedLogger, COLOR, formatDuration, KEPT_LOGS, PLAIN, runOutput, silentLogger, styleFor } from "./log.ts";
-import { recordingLogger, tempDir } from "./testing.ts";
+import { recordingLogger } from "./testing.ts";
+import { tmpDir } from "./tmp.ts";
 
 describe("styleFor", () => {
   it("colours a terminal unless NO_COLOR, and anything under FORCE_COLOR", () => {
@@ -43,7 +44,7 @@ describe("silentLogger", () => {
 
 describe("runOutput", () => {
   it("outside an agent, sends everything to the console and keeps no file", () => {
-    using dir = tempDir();
+    using dir = tmpDir();
     const console = recordingLogger();
     const out = runOutput("sh", join(dir.path, "out"), console);
     out.log.info("detail");
@@ -54,7 +55,7 @@ describe("runOutput", () => {
   });
 
   it("under an agent, files the detail, echoes warnings and errors, and keeps the file only on failure", () => {
-    using dir = tempDir();
+    using dir = tmpDir();
     const console = recordingLogger();
     const out = runOutput("ai", dir.path, console);
     out.log.info("\x1b[31mred detail\x1b[39m", { n: 1 });
@@ -74,7 +75,7 @@ describe("runOutput", () => {
   });
 
   it("keeps only the newest logs", () => {
-    using dir = tempDir();
+    using dir = tmpDir();
     for (let i = 0; i < KEPT_LOGS + 3; i++)
       writeFileSync(join(dir.path, `run-0000-${String(i).padStart(2, "0")}.log`), "");
     writeFileSync(join(dir.path, "other.txt"), "");

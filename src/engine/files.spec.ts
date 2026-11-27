@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tempDir } from "../testing.ts";
+import { tmpDir } from "../tmp.ts";
 import { fileMeta, listFiles, matchesAny } from "./files.ts";
 
 const write = (root: string, files: string[]) => {
@@ -15,7 +15,7 @@ const git = (cwd: string, ...args: string[]) =>
 
 describe("listFiles", () => {
   it("in a git repository, lists tracked and unignored files that exist", () => {
-    using dir = tempDir();
+    using dir = tmpDir();
     git(dir.path, "init", "-q");
     write(dir.path, [".gitignore", "a.ts", "src/b.ts", "dist/out.js", "gone.ts"]);
     writeFileSync(join(dir.path, ".gitignore"), "dist/\n");
@@ -25,7 +25,7 @@ describe("listFiles", () => {
   });
 
   it("elsewhere, lists every file outside node_modules and .git", () => {
-    using dir = tempDir();
+    using dir = tmpDir();
     write(dir.path, ["a.ts", ".hidden", "node_modules/x/index.js", "deep/node_modules/y.js", "src/c.ts"]);
     expect(listFiles(dir.path)).toEqual([".hidden", "a.ts", "src/c.ts"]);
   });
