@@ -30,6 +30,13 @@ const schema = z.strictObject({
        */
       rerun: z.enum(["diagnose", "off", "pass"]).default("diagnose"),
       out_dir: z.string().min(1).default(".am-i-done"),
+      /**
+       * Variables removed from every child's environment; a trailing `*` matches a prefix. `NODE_ENV`
+       * because Bun loads `.env` into this process and a `development` there would reach `bun test`,
+       * which sets `test` only when it is unset. `GIT_*` because a git hook sets `GIT_DIR` and
+       * `GIT_INDEX_FILE`, and a spec that runs git would then act on the hook's repository.
+       */
+      strip_env: z.array(z.string().min(1)).default(["NODE_ENV", "GIT_*"]),
     })
     .prefault({}),
   stages: z

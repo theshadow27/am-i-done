@@ -1,0 +1,366 @@
+import { describe, expect, it } from "bun:test";
+import { join } from "node:path";
+import { PLAIN } from "./log.ts";
+import { applyFilter, argvOf, describeThrown, type PlannedStage, type RunOptions, runStages } from "./runner.ts";
+import { spawnCaptured } from "./spawn.ts";
+import { recordingLogger, tempDir } from "./testing.ts";
+import type { Stage, StageOptions } from "./types.ts";
+
+function setup(over: Partial<RunOptions> = {}) {
+  const log = recordingLogger();
+  const progress: string[] = [];
+  const options: RunOptions = {
+    root: process.cwd(),
+    mode: "default",
+    context: "sh",
+    env: { PATH: process.env["PATH"] },
+    verbose: false,
+    failFast: true,
+    cores: 1,
+    rerun: "diagnose",
+    stageTimeoutMs: 0,
+    deadlineMs: 0,
+    log,
+    progress: (line) => void progress.push(line),
+    style: PLAIN,
+    today: "2026-06-15",
+    invocation: "bun run am-i-done",
+    ...over,
+  };
+  return { options, log, progress };
+}
+
+/** A serial plan: each stage depends on the one before it. */
+const chain = (...stages: Stage[]): PlannedStage[] =>
+  stages.map((stage, i) => ({ stage, deps: i === 0 ? [] : [i - 1] }));
+const sh = (id: string, script: string, over: Partial<Stage> = {}): Stage => ({
+  id,
+  description: `${id} stage`,
+  command: ["sh", "-c", script],
+  ...over,
+});
+
+/** A command that fails the first time it runs in `dir` and passes after. */
+const flaky = (dir: string) => `test -f ${join(dir, "ran")} || { touch ${join(dir, "ran")}; exit 1; }`;
+
+describe("runStages", () => {
+  it("runs every stage and reports success", async () => {
+    const { options, log, progress } = setup();
+    const report = await runStages(chain(sh("one", "echo hi"), { ...sh("two", "true"), command: "true" }), options);
+    expect(report.success).toBe(true);
+    expect(report.timedOut).toBe(false);
+    expect(report.outcomes.map((o) => [o.id, o.status])).toEqual([
+      ["one", "pass"],
+      ["two", "pass"],
+    ]);
+    expect(progress[0]).toMatch(/^\[1\/2\] ✓ one \(\d+ms\)$/);
+    expect(progress.at(-1)).toMatch(/^✅ Done/);
+    expect(log.text()).toContain("info   $ sh -c echo hi");
+    expect(log.text()).not.toContain("info hi");
+  });
+
+  it("shows a passing stage's output under --verbose", async () => {
+    const { options, log } = setup({ verbose: true });
+    await runStages(chain(sh("one", "echo hi")), options);
+    expect(log.lines).toContain("info hi");
+  });
+
+  it("names a failure, its output, its failure lines, the fix and the rerun command", async () => {
+    const { options, log } = setup({ rerun: "off" });
+    const stage = sh("lint", "echo '(fail) a test'; echo 'error: broken' >&2; exit 2", { onFailure: "run the fixer" });
+    const report = await runStages(chain(stage, sh("after", "true")), options);
+    expect(report.success).toBe(false);
+    expect(report.outcomes.map((o) => o.status)).toEqual(["fail", "blocked"]);
+    expect(report.outcomes[0]?.reason).toBe("exit code 2");
+    const text = log.text();
+    expect(text).toContain("error   ✗ lint failed");
+    expect(text).toContain("── failure lines ──");
+    expect(text).toContain("error   (fail) a test");
+    expect(text).toContain("error   → run the fixer");
+    expect(text).toContain("bun run am-i-done --only lint");
+    expect(text).toMatch(/host load [\d.]+ on \d+ cores/);
+    expect(text).toContain("· after");
+    expect(text).toContain("❌ Not done: lint");
+  });
+
+  it("caps the repeated failure lines", async () => {
+    const { options, log } = setup({ rerun: "off" });
+    await runStages(chain(sh("t", "for i in $(seq 40); do echo '(fail) x'; done; exit 1")), options);
+    expect(log.text()).toContain("… and 10 more");
+  });
+
+  it("says when a signal ended the command", async () => {
+    const { options } = setup({ rerun: "off" });
+    const report = await runStages(chain(sh("t", "kill -9 $$")), options);
+    expect(report.outcomes[0]?.reason).toBe("killed by SIGKILL");
+  });
+
+  it("says when the command cannot start, and does not run it again", async () => {
+    const { options, log } = setup();
+    const report = await runStages(chain({ id: "x", description: "x", command: "no-such-binary-am-i-done" }), options);
+    expect(report.outcomes[0]?.reason).toStartWith("could not start");
+    expect(log.text()).not.toContain("second time");
+  });
+
+  describe("rerun policy", () => {
+    it("diagnose: runs a failure again, reports it does not repeat, and still fails", async () => {
+      using dir = tempDir();
+      const { options } = setup();
+      const report = await runStages(chain(sh("t", flaky(dir.path))), options);
+      expect(report.outcomes[0]?.status).toBe("fail");
+      expect(report.outcomes[0]?.warnings).toEqual([
+        "t failed, then passed when run again: the failure is not deterministic",
+      ]);
+    });
+
+    it("diagnose: reports a failure that repeats", async () => {
+      const { options } = setup();
+      const report = await runStages(chain(sh("t", "exit 1")), options);
+      expect(report.outcomes[0]?.warnings).toEqual(["t failed again when run a second time"]);
+    });
+
+    it("diagnose: never runs a failure again in CI", async () => {
+      const { options } = setup({ context: "ci" });
+      const report = await runStages(chain(sh("t", "exit 1")), options);
+      expect(report.outcomes[0]?.warnings).toEqual([]);
+    });
+
+    it("pass: a failure that does not repeat passes, with a warning, even in CI", async () => {
+      using dir = tempDir();
+      const { options } = setup({ rerun: "pass", context: "ci" });
+      const report = await runStages(chain(sh("t", flaky(dir.path))), options);
+      expect(report.success).toBe(true);
+      expect(report.outcomes[0]?.warnings).toHaveLength(1);
+    });
+
+    it("off: fails at once", async () => {
+      using dir = tempDir();
+      const { options } = setup({ rerun: "off" });
+      const report = await runStages(chain(sh("t", flaky(dir.path))), options);
+      expect(report.outcomes[0]).toMatchObject({ status: "fail", warnings: [] });
+    });
+  });
+
+  it("warnUntil: a failure before the date warns and passes; on the date it blocks", async () => {
+    const { options, log } = setup({ rerun: "off" });
+    const early = await runStages(chain(sh("t", "exit 1", { warnUntil: "2026-07-01" })), options);
+    expect(early.success).toBe(true);
+    expect(early.outcomes[0]?.status).toBe("warn");
+    expect(log.text()).toContain("t failed, but does not block until 2026-07-01");
+    const due = await runStages(chain(sh("t", "exit 1", { warnUntil: "2026-06-15" })), options);
+    expect(due.outcomes[0]?.status).toBe("fail");
+  });
+
+  it("failOnOutput: fails a clean exit that printed a forbidden line, without a rerun", async () => {
+    const { options, log } = setup();
+    const stage = sh("t", "echo 'not wrapped in act(...)'", {
+      failOnOutput: [{ pattern: /not wrapped in act/, why: "wrap it" }],
+    });
+    const report = await runStages(chain(stage), options);
+    expect(report.outcomes[0]?.status).toBe("fail");
+    expect(report.outcomes[0]?.reason).toContain("→ wrap it");
+    expect(log.text()).not.toContain("second time");
+    const clean = await runStages(chain({ ...stage, command: ["true"] }), options);
+    expect(clean.success).toBe(true);
+  });
+
+  it("ends a stage at its own timeout and does not run it again", async () => {
+    const { options } = setup({ stageTimeoutMs: 60_000 });
+    const report = await runStages(chain(sh("t", "sleep 30", { timeoutMs: 150 })), options);
+    expect(report.outcomes[0]).toMatchObject({ status: "fail", reason: "timed out after 150ms", warnings: [] });
+    expect(report.timedOut).toBe(false);
+  });
+
+  it("ends everything at the run's deadline", async () => {
+    const { options, log } = setup({ deadlineMs: 150, stageTimeoutMs: 60_000 });
+    const report = await runStages(chain(sh("t", "sleep 30")), options);
+    expect(report.timedOut).toBe(true);
+    expect(report.outcomes[0]?.reason).toBe("the run's 150ms deadline passed");
+    expect(log.text()).toContain("❌ Not done: the run hit its deadline");
+  });
+
+  it("ends everything when interrupted", async () => {
+    const interrupt = new AbortController();
+    const { options } = setup({ interrupt: interrupt.signal });
+    setTimeout(() => interrupt.abort(), 100);
+    const report = await runStages(chain(sh("t", "sleep 30")), options);
+    expect(report.outcomes[0]?.reason).toBe("interrupted");
+    expect(report.timedOut).toBe(false);
+  });
+
+  describe("in-process stages", () => {
+    const fn = (id: string, command: Stage["command"], over: Partial<Stage> = {}): Stage => ({
+      id,
+      description: id,
+      command,
+      ...over,
+    });
+
+    it("reads every kind of result", async () => {
+      const { options } = setup({ failFast: false, rerun: "off" });
+      const plan: PlannedStage[] = [
+        fn("void", async () => undefined),
+        fn("true", async () => true),
+        fn("false", async () => false),
+        fn("ok", async () => ({ success: true, warnings: ["mind this"] })),
+        fn("bad", async () => ({ success: false, error: "it broke" })),
+      ].map((stage) => ({ stage, deps: [] }));
+      const report = await runStages(plan, options);
+      expect(report.outcomes.map((o) => [o.id, o.status, o.reason, o.warnings])).toEqual([
+        ["void", "pass", undefined, []],
+        ["true", "pass", undefined, []],
+        ["false", "fail", undefined, []],
+        ["ok", "pass", undefined, ["mind this"]],
+        ["bad", "fail", "it broke", []],
+      ]);
+    });
+
+    it("holds a stage's log, replaying it only when it fails or under --verbose", async () => {
+      const chatty = (success: boolean) => async (o: StageOptions) => {
+        o.logger.info(`inside ${success}`);
+        return success;
+      };
+      const quiet = setup({ rerun: "off" });
+      await runStages(chain(fn("a", chatty(true)), fn("b", chatty(false))), quiet.options);
+      expect(quiet.log.lines).not.toContain("info inside true");
+      expect(quiet.log.lines).toContain("info inside false");
+      const loud = setup({ verbose: true });
+      await runStages(chain(fn("a", chatty(true))), loud.options);
+      expect(loud.log.lines).toContain("info inside true");
+    });
+
+    it("turns a throw into a failure that says why", async () => {
+      const { options } = setup({ rerun: "off" });
+      const report = await runStages(
+        chain(
+          fn("t", async () => {
+            throw new Error("nope");
+          }),
+        ),
+        options,
+      );
+      expect(report.outcomes[0]?.reason).toBe("nope");
+    });
+
+    it("ends the children of a stage that runs past its timeout", async () => {
+      const { options } = setup();
+      let child: Promise<{ signal: string | null }> | undefined;
+      const stage = fn(
+        "t",
+        (o) => {
+          child = spawnCaptured(["sleep", "30"], { cwd: o.root, env: o.env });
+          return new Promise(() => {});
+        },
+        { timeoutMs: 150 },
+      );
+      const report = await runStages(chain(stage), options);
+      expect(report.outcomes[0]?.reason).toBe("timed out after 150ms");
+      expect((await child)?.signal).toBe("SIGTERM");
+    });
+
+    it("does not start when the run was interrupted before it", async () => {
+      const { options } = setup({ interrupt: AbortSignal.abort() });
+      const report = await runStages(chain(fn("t", async () => true)), options);
+      expect(report.outcomes[0]?.reason).toBe("interrupted");
+    });
+  });
+
+  it("skips a stage its context filter rules out, and lets its dependents run", async () => {
+    const { options, log } = setup({ context: "ci" });
+    const report = await runStages(chain(sh("t", "exit 1", { ci: false }), sh("u", "true")), options);
+    expect(report.outcomes.map((o) => o.status)).toEqual(["skipped", "pass"]);
+    expect(log.text()).toContain("skipped in ci");
+  });
+
+  it("side by side, prints each stage's log whole", async () => {
+    const { options, log } = setup({ cores: 4 });
+    const plan = ["a", "b"].map((id) => ({ stage: sh(id, `echo ${id}1; sleep 0.1; echo ${id}2`), deps: [] }));
+    const report = await runStages(plan, { ...options, verbose: true });
+    expect(report.success).toBe(true);
+    // Both ran at once, yet each stage's lines arrive as one unbroken block: header, command, output, verdict.
+    const block = (id: string) => {
+      const start = log.lines.findIndex((l) => l.includes(`] ${id} `));
+      return log.lines.slice(start, start + 4).map((l) => l.replace(/\(\d+ms\)/, "(t)"));
+    };
+    expect(block("a")).toEqual([
+      "info \n[1/2] a a stage",
+      "info   $ sh -c echo a1; sleep 0.1; echo a2",
+      "info a1\na2",
+      "info   ✓ a (t)",
+    ]);
+    expect(block("b")[2]).toBe("info b1\nb2");
+  });
+
+  it("reports a stop with no failed stage (the dependency of a stage failed to start)", async () => {
+    const { options, log } = setup({ rerun: "off", failFast: false });
+    const plan: PlannedStage[] = [{ stage: sh("a", "exit 1", { warnUntil: "2027-01-01" }), deps: [] }];
+    const blocked: PlannedStage = { stage: sh("b", "true"), deps: [2] };
+    const report = await runStages([...plan, blocked, { stage: sh("c", "exit 1", { ci: false }), deps: [] }], {
+      ...options,
+      context: "sh",
+    });
+    expect(report.outcomes.map((o) => o.status)).toEqual(["warn", "blocked", "fail"]);
+    const none = await runStages(
+      [
+        { stage: sh("b", "true"), deps: [1] },
+        { stage: sh("x", "exit 1"), deps: [0] },
+      ],
+      options,
+    );
+    expect(none.outcomes.map((o) => o.status)).toEqual(["blocked", "blocked"]);
+    expect(log.text()).toContain("stopped before every stage ran");
+  });
+});
+
+describe("applyFilter", () => {
+  const base = { args: ["a"] } as unknown as StageOptions;
+  const stage = (ci: Stage["ci"]): Stage => ({
+    id: "s",
+    description: "",
+    command: "true",
+    ...(ci === undefined ? {} : { ci }),
+  });
+  it("passes, skips or rewrites by context", () => {
+    expect(applyFilter(stage(undefined), base, "ci")).toBe(base);
+    expect(applyFilter(stage(true), base, "ci")).toBe(base);
+    expect(applyFilter(stage(false), base, "ci")).toBeUndefined();
+    expect(
+      applyFilter(
+        stage(() => true),
+        base,
+        "ci",
+      ),
+    ).toBe(base);
+    expect(
+      applyFilter(
+        stage(() => false),
+        base,
+        "ci",
+      ),
+    ).toBeUndefined();
+    expect(
+      applyFilter(
+        stage((o) => ({ ...o, args: [...o.args, "--check"] })),
+        base,
+        "ci",
+      )?.args,
+    ).toEqual(["a", "--check"]);
+    expect(applyFilter(stage(false), base, "sh")).toBe(base);
+  });
+});
+
+describe("argvOf / describeThrown", () => {
+  it("splits strings on whitespace and appends args", () => {
+    expect(argvOf("  bun   test ", ["--bail"])).toEqual(["bun", "test", "--bail"]);
+    expect(argvOf(["a b", "c"])).toEqual(["a b", "c"]);
+  });
+
+  it("prefers a subprocess error's output, then the message, then the name", () => {
+    const shell = Object.assign(new Error("exit 1"), { stderr: Buffer.from(""), stdout: Buffer.from("out\n") });
+    expect(describeThrown(shell)).toBe("exit 1\nout");
+    expect(describeThrown(Object.assign(new Error("m"), { stderr: "err" }))).toBe("m\nerr");
+    expect(describeThrown(new Error("plain"))).toBe("plain");
+    expect(describeThrown(new TypeError(""))).toBe("TypeError");
+    expect(describeThrown("text")).toBe("text");
+  });
+});

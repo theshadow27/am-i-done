@@ -14,6 +14,7 @@ describe("parseConfig", () => {
       cores: 0,
       rerun: "diagnose",
       out_dir: ".am-i-done",
+      strip_env: ["NODE_ENV", "GIT_*"],
     });
     expect(config.stages).toEqual({ recommended: true, load: [], skip: [], dirs: ["scripts/stages"] });
     expect(config.rules.recommended).toBe(true);
