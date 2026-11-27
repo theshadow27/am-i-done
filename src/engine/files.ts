@@ -13,10 +13,13 @@ const SCRIPT_LOADERS: Record<string, Bun.JavaScriptLoader> = {
   jsx: "jsx",
 };
 
+/** Never project source, whatever `.gitignore` says. */
+const NEVER = /(?:^|\/)(?:node_modules|\.git)\//;
+
 /**
  * The project's files, relative to `root`: what git tracks plus untracked files it does not ignore,
- * so `.gitignore` is honoured exactly. Outside a git repository, every file not under
- * `node_modules` or `.git`.
+ * so `.gitignore` is honoured exactly; outside a git repository, every file. Either way, nothing
+ * under `node_modules` or `.git`.
  */
 export function listFiles(root: string): string[] {
   // A git hook's GIT_DIR / GIT_INDEX_FILE would point this at the hook's index, not the tree.
@@ -29,11 +32,9 @@ export function listFiles(root: string): string[] {
   });
   if (git.exitCode === 0) {
     const listed = new Set(git.stdout.toString().split("\0").filter(Boolean));
-    return [...listed].filter((path) => existsSync(join(root, path))).sort();
+    return [...listed].filter((path) => !NEVER.test(path) && existsSync(join(root, path))).sort();
   }
-  return [...new Bun.Glob("**/*").scanSync({ cwd: root, dot: true })]
-    .filter((path) => !/(^|\/)(node_modules|\.git)\//.test(path))
-    .sort();
+  return [...new Bun.Glob("**/*").scanSync({ cwd: root, dot: true })].filter((path) => !NEVER.test(path)).sort();
 }
 
 /** A file as rules see it. Its imports are parsed on first use. */

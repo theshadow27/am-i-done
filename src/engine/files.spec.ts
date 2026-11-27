@@ -14,10 +14,10 @@ const git = (cwd: string, ...args: string[]) =>
   Bun.spawnSync(["git", ...args], { cwd, env: { PATH: process.env["PATH"] } });
 
 describe("listFiles", () => {
-  it("in a git repository, lists tracked and unignored files that exist", () => {
+  it("in a git repository, lists tracked and unignored files that exist, never node_modules", () => {
     using dir = tmpDir();
     git(dir.path, "init", "-q");
-    write(dir.path, [".gitignore", "a.ts", "src/b.ts", "dist/out.js", "gone.ts"]);
+    write(dir.path, [".gitignore", "a.ts", "src/b.ts", "dist/out.js", "gone.ts", "node_modules/x/i.js"]);
     writeFileSync(join(dir.path, ".gitignore"), "dist/\n");
     git(dir.path, "add", "gone.ts");
     rmSync(join(dir.path, "gone.ts"));
