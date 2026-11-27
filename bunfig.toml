@@ -1,4 +1,4 @@
 [test]
 coverageThreshold = { lines = 1.0, functions = 1.0 }
 coverageSkipTestFiles = true
-coveragePathIgnorePatterns = ["**/fixtures/**", "templates/**"]
+coveragePathIgnorePatterns = ["**/fixtures/**", "templates/**", "../**"]

@@ -1,0 +1,3 @@
+execSync("git status");
+execFile("git", ["log", ref]);
+execSync(`git status`);

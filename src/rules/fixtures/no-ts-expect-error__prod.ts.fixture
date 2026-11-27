@@ -1,0 +1,3 @@
+// @expect 1
+// @ts-expect-error wrong on purpose
+const a: number = "x";

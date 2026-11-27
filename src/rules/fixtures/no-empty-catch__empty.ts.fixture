@@ -1,0 +1,7 @@
+// @expect 3
+try { a(); } catch {}
+try { a(); } catch (error) { }
+try {
+  a();
+} catch (e) {
+}

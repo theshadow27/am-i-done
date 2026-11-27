@@ -1,0 +1,4 @@
+// "as any" in a comment or a string is fine
+const s = "never write as any";
+const n = value as unknown as number;
+const company = "Texas Anyway";

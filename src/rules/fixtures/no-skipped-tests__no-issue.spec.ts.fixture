@@ -1,0 +1,7 @@
+// @expect 1
+import { it } from "bun:test";
+const x = 1;
+const y = 2;
+const z = 3;
+// doing-it-wrong-ignore no-skipped-tests: later
+it.skip("later", () => {});

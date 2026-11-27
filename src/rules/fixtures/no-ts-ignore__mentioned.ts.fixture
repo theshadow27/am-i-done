@@ -1,0 +1,2 @@
+const why = "never use @ts-ignore";
+// @ts-expect-error is a different rule

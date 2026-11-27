@@ -1,0 +1,4 @@
+import { it } from "bun:test";
+it("runs", () => {});
+// it.only( in a comment does not count
+const s = "test.only(";

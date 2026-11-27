@@ -1,0 +1,7 @@
+import { it } from "bun:test";
+const x = 1;
+const y = 2;
+const z = 3;
+const w = 4;
+// doing-it-wrong-ignore no-skipped-tests: waits on the upstream fix (#42)
+it.skip("later", () => {});

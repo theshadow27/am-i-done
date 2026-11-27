@@ -334,7 +334,12 @@ async function executeFunction(
   const held = bufferedLogger(options.logger);
   const { result, groups } = withOwnedGroups(() => fn({ ...options, logger: held }));
   const settled = await Promise.race([
-    result.then(normalize, (error: unknown) => ({ success: false, reason: describeThrown(error), warnings: [] })),
+    result.then(normalize, (error: unknown) => ({
+      success: false,
+      output: "",
+      reason: describeThrown(error),
+      warnings: [],
+    })),
     new Promise<undefined>((resolve) => {
       if (signal.aborted) resolve(undefined);
       signal.addEventListener("abort", () => resolve(undefined), { once: true });
@@ -346,14 +351,15 @@ async function executeFunction(
     return { success: false, output: "", reason: reasonOf(signal), warnings: [], final: true };
   }
   if (!settled.success || options.verbose) held.flush();
-  return { ...settled, output: "", final: false };
+  return { ...settled, final: false };
 }
 
-function normalize(value: StageResult | boolean | undefined): Omit<Attempt, "output" | "final"> {
-  if (value === undefined || value === true) return { success: true, warnings: [] };
-  if (value === false) return { success: false, warnings: [] };
+function normalize(value: StageResult | boolean | undefined): Omit<Attempt, "final"> {
+  if (value === undefined || value === true) return { success: true, output: "", warnings: [] };
+  if (value === false) return { success: false, output: "", warnings: [] };
   return {
     success: value.success,
+    output: value.output ?? "",
     warnings: value.warnings ?? [],
     ...(value.error === undefined ? {} : { reason: value.error }),
   };

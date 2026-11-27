@@ -27,6 +27,8 @@ export interface StageResult {
   error?: string;
   /** Printed even when the stage passes, and repeated at the end of the run. */
   warnings?: string[];
+  /** The stage's own output, shown on failure (or under `--verbose`) and checked by `failOnOutput`. */
+  output?: string;
 }
 
 /** An in-process stage. `undefined` (or `true`) means it passed; `false` means it failed. */

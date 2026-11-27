@@ -1,0 +1,57 @@
+import { describe, expect, it } from "bun:test";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tempDir } from "../testing.ts";
+import { fileMeta, listFiles, matchesAny } from "./files.ts";
+
+const write = (root: string, files: string[]) => {
+  for (const file of files) {
+    mkdirSync(join(root, file, ".."), { recursive: true });
+    writeFileSync(join(root, file), "");
+  }
+};
+const git = (cwd: string, ...args: string[]) =>
+  Bun.spawnSync(["git", ...args], { cwd, env: { PATH: process.env["PATH"] } });
+
+describe("listFiles", () => {
+  it("in a git repository, lists tracked and unignored files that exist", () => {
+    using dir = tempDir();
+    git(dir.path, "init", "-q");
+    write(dir.path, [".gitignore", "a.ts", "src/b.ts", "dist/out.js", "gone.ts"]);
+    writeFileSync(join(dir.path, ".gitignore"), "dist/\n");
+    git(dir.path, "add", "gone.ts");
+    rmSync(join(dir.path, "gone.ts"));
+    expect(listFiles(dir.path)).toEqual([".gitignore", "a.ts", "src/b.ts"]);
+  });
+
+  it("elsewhere, lists every file outside node_modules and .git", () => {
+    using dir = tempDir();
+    write(dir.path, ["a.ts", ".hidden", "node_modules/x/index.js", "deep/node_modules/y.js", "src/c.ts"]);
+    expect(listFiles(dir.path)).toEqual([".hidden", "a.ts", "src/c.ts"]);
+  });
+});
+
+describe("fileMeta", () => {
+  it("describes a script, parsing its imports once on demand", () => {
+    const meta = fileMeta("/r", "src/a.spec.ts", 'import x from "./x";\nconst y = require("y");\nexport {};');
+    expect(meta).toMatchObject({ path: "/r/src/a.spec.ts", relativePath: "src/a.spec.ts", ext: "ts", isTest: true });
+    expect(meta.imports).toEqual(["./x", "y"]);
+    expect(meta.imports).toBe(meta.imports);
+  });
+
+  it("has no imports for other files, or for scripts that do not parse", () => {
+    expect(fileMeta("/r", "Dockerfile", "FROM x").imports).toEqual([]);
+    expect(fileMeta("/r", "Dockerfile", "FROM x").ext).toBe("");
+    expect(fileMeta("/r", "a.ts", "import {").imports).toEqual([]);
+    expect(fileMeta("/r", "a.test.tsx", "").isTest).toBe(true);
+    expect(fileMeta("/r", "spec.ts", "").isTest).toBe(false);
+  });
+});
+
+describe("matchesAny", () => {
+  it("matches globs", () => {
+    expect(matchesAny(["**/*.ts"], "src/a.ts")).toBe(true);
+    expect(matchesAny(["**/*.ts"], "src/a.ts")).toBe(true);
+    expect(matchesAny(["src/**", "*.md"], "b/c.ts")).toBe(false);
+  });
+});

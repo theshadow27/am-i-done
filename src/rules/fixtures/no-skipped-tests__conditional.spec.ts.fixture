@@ -1,0 +1,2 @@
+import { it } from "bun:test";
+it.skipIf(process.platform === "win32")("posix only", () => {});

@@ -1,0 +1,165 @@
+import { join, relative } from "node:path";
+import { z } from "zod";
+import type { Config } from "../config.ts";
+import { ID, loadModules } from "../modules.ts";
+import { evaluate, wantsTests } from "./evaluate.ts";
+import { fileMeta, listFiles, matchesAny } from "./files.ts";
+import { checkFixtures, FIXTURE_DIR, loadFixtures } from "./fixtures.ts";
+import type { FileMeta, Rule, Violation } from "./rule.ts";
+
+/** Where the built-in rules live. */
+export const BUILTIN_RULES = join(import.meta.dir, "..", "rules");
+
+const fn = z.custom<() => unknown>((v) => typeof v === "function", "expected a function");
+const globalRegex = z.instanceof(RegExp).refine((re) => re.global, "needs the g flag: matches are found with matchAll");
+const base = {
+  id: z.string().regex(ID, "kebab-case: lowercase letters, digits and single dashes"),
+  category: z.string().min(1),
+  scold: z.string().min(1),
+  guidance: z.array(z.string().min(1)).min(1),
+  documentation: z.string().min(1).optional(),
+  files: z.array(z.string().min(1)).min(1).optional(),
+  tests: z.enum(["include", "exclude", "only"]).optional(),
+  expected: z.number().int().nonnegative().optional(),
+  anchors: z.array(fn).min(1).optional(),
+  warnUntil: z.iso.date().optional(),
+};
+const ruleSchema = z.discriminatedUnion("type", [
+  z.strictObject({ ...base, type: z.literal("check"), check: fn }),
+  z.strictObject({
+    ...base,
+    type: z.literal("pattern"),
+    pattern: globalRegex,
+    scope: z.enum(["code", "comments", "all"]).optional(),
+  }),
+  z.strictObject({ ...base, type: z.literal("import"), pattern: z.instanceof(RegExp) }),
+]) as unknown as z.ZodType<Rule>;
+
+export interface RuleSet {
+  rules: Rule[];
+  /** The directories the rules came from; their `fixtures/` hold the fixtures. */
+  dirs: string[];
+  /** Every rule id defined, including skipped ones. */
+  known: Set<string>;
+}
+
+/** The built-in rules (when recommended) and the project's, minus `[rules] skip`. A project rule may not reuse a built-in's id. */
+export async function loadRules(config: Config, builtinDir: string = BUILTIN_RULES): Promise<RuleSet> {
+  const { recommended, dirs, skip, categories } = config.rules;
+  const roots = [...(recommended ? [builtinDir] : []), ...dirs.map((d) => join(config.root, d))];
+  const loaded = await loadModules(roots, "rule", ruleSchema, config.root);
+  const known = new Set(loaded.map((m) => m.value.id));
+  const problems = [
+    ...skip.filter((id) => !known.has(id)).map((id) => `[rules] skip names unknown rule "${id}"`),
+    ...loaded
+      .filter((m) => !(m.value.category in categories))
+      .map((m) => `${m.file}: category "${m.value.category}" is not one of ${Object.keys(categories).join(", ")}`),
+  ];
+  if (problems.length > 0) throw new Error(problems.join("\n"));
+  const rules = loaded.map((m) => m.value).filter((r) => !skip.includes(r.id));
+  return { rules: rules.sort((a, b) => a.id.localeCompare(b.id)), dirs: roots, known };
+}
+
+export interface EngineOptions {
+  /** Only these rules. */
+  only?: readonly string[];
+  /** Only files under these path prefixes. */
+  paths?: readonly string[];
+  /** Today, `YYYY-MM-DD`, for `warnUntil`. */
+  today: string;
+}
+
+export interface EngineResult {
+  violations: Violation[];
+  /** Violations of rules whose `warnUntil` date has not come. */
+  warnings: Violation[];
+  /** Dead rules, drifted anchors, and broken fixtures: each fails the run. */
+  problems: string[];
+  rules: Rule[];
+  files: number;
+}
+
+/**
+ * Run the rules over the project. A filtered run (by rule or by path) checks what it was asked to
+ * and skips the liveness floor, which only means something over the whole tree. Fixtures are
+ * checked on every run, for every rule run: they are fast, and a rule whose fixtures fail cannot be
+ * trusted to have passed the tree.
+ */
+export async function runEngine(config: Config, set: RuleSet, options: EngineOptions): Promise<EngineResult> {
+  const unknown = (options.only ?? []).filter((id) => !set.rules.some((r) => r.id === id));
+  if (unknown.length > 0) throw new Error(`no rule named ${unknown.map((id) => `"${id}"`).join(", ")}`);
+  const rules = options.only ? set.rules.filter((r) => options.only?.includes(r.id)) : set.rules;
+  const files = await loadProject(config, set, rules, options.paths);
+
+  const { violations, warnings, counts } = scan(rules, files, config, options.today);
+  const full = options.only === undefined && options.paths === undefined;
+  const problems = [
+    ...(full ? liveness(rules, counts, files) : []),
+    ...checkFixtures(rules, loadFixtures(set.dirs), set.known, { requireIssue: config.suppression.require_issue }),
+  ];
+  return { violations, warnings, problems, rules, files: files.size };
+}
+
+/** Every rule over every file it wants: violations, early warnings, and how many files each rule inspected. */
+function scan(rules: readonly Rule[], files: ReadonlyMap<string, FileMeta>, config: Config, today: string) {
+  const requireIssue = config.suppression.require_issue;
+  const violations: Violation[] = [];
+  const warnings: Violation[] = [];
+  const counts = new Map<string, number>();
+  for (const rule of rules) {
+    const patterns = rule.files ?? config.rules.include;
+    const sink = rule.warnUntil !== undefined && today < rule.warnUntil ? warnings : violations;
+    const wanted = [...files.values()].filter((f) => matchesAny(patterns, f.relativePath) && wantsTests(rule, f));
+    for (const file of wanted) {
+      const result = evaluate(rule, file, files, { requireIssue });
+      sink.push(...result.violations);
+      if (result.checked) counts.set(rule.id, (counts.get(rule.id) ?? 0) + 1);
+    }
+  }
+  return { violations, warnings, counts };
+}
+
+/** Rules that inspected fewer files than their floor, and anchors that found nothing. */
+export function liveness(
+  rules: readonly Rule[],
+  counts: ReadonlyMap<string, number>,
+  files: ReadonlyMap<string, FileMeta>,
+): string[] {
+  return rules.flatMap((rule) => {
+    const floor = rule.expected ?? 1;
+    const count = counts.get(rule.id) ?? 0;
+    const dead =
+      count < floor
+        ? [
+            `rule "${rule.id}" inspected ${count} file(s), fewer than its floor of ${floor}: its scope or marker may have moved. ` +
+              "A rule with nothing to inspect yet sets `expected: 0`.",
+          ]
+        : [];
+    const drifted = (rule.anchors ?? []).flatMap((anchor, i) =>
+      anchor(files)
+        ? []
+        : [`rule "${rule.id}" anchor ${i + 1} matched nothing: what it guards has moved or been renamed`],
+    );
+    return [...dead, ...drifted];
+  });
+}
+
+/** Every file some rule wants, read once. Rule fixtures and `[rules] exclude` are left out. */
+async function loadProject(
+  config: Config,
+  set: RuleSet,
+  rules: readonly Rule[],
+  paths: readonly string[] | undefined,
+): Promise<Map<string, FileMeta>> {
+  const wanted = [...new Set([...config.rules.include, ...rules.flatMap((r) => r.files ?? [])])];
+  const fixtureDirs = set.dirs.map((d) => `${relative(config.root, join(d, FIXTURE_DIR))}/`);
+  const selected = listFiles(config.root).filter(
+    (path) =>
+      matchesAny(wanted, path) &&
+      !matchesAny(config.rules.exclude, path) &&
+      !fixtureDirs.some((dir) => path.startsWith(dir)) &&
+      (paths === undefined || paths.some((p) => path.startsWith(p))),
+  );
+  const contents = await Promise.all(selected.map((path) => Bun.file(join(config.root, path)).text()));
+  return new Map(selected.map((path, i) => [path, fileMeta(config.root, path, contents[i] ?? "")]));
+}
