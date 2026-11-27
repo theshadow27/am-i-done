@@ -1,0 +1,277 @@
+# am-i-done
+
+One command that says whether the work is finished.
+
+```
+$ bun run am-i-done
+[1/5] ✓ bun-version (0ms)
+[2/5] ✓ lint (36ms)
+[3/5] ✓ rules (32ms)
+[4/5] ✓ typecheck (44ms)
+[5/5] ✓ test (1s)
+✅ Done (1s)
+```
+
+`am-i-done` is a definition of done for projects where agents write much of the code. It runs every
+check the project has (types, lint, its own architecture rules, tests, anything else) in one gate
+that a person, a git hook, an agent and CI all run the same way, and it is built to make passing
+dishonestly hard: a check that silently stops checking fails, a test that only passes the second
+time fails, and an exception to a rule has to say why and cite the issue that tracks it.
+
+It grew out of the gate in [mcp-cli](https://github.com/theshadow27/mcp-cli), and has since been
+copied into, and hardened in, more than half a dozen other projects. This package is those copies
+merged into one, so they stop drifting apart, and in case it helps someone else.
+
+Bun only (1.4.5 or later). It ships TypeScript source, so you can read it in `node_modules`.
+
+## Quick start
+
+```sh
+bun add -d am-i-done
+bunx am-i-done init --hooks
+bun run am-i-done
+```
+
+`init` writes `done.toml`, an example rule with its fixtures, a `scripts/stages/` folder, two
+package.json scripts, a `.gitignore` entry and (with `--hooks`) git hooks. It never overwrites a file
+that exists.
+
+The `am-i-done` script it adds is `bun install --frozen-lockfile --silent && am-i-done`. A fresh
+checkout or worktree has no `node_modules`, so it has no `am-i-done` binary until it installs. With
+nothing to install, that install returns in milliseconds.
+
+## What it runs
+
+Stages, in an order derived from what each declares. The built-ins load where their tool is set up:
+
+| Stage         | Runs                                                         | When                          |
+| ------------- | ------------------------------------------------------------ | ----------------------------- |
+| `bun-version` | the running Bun equals `packageManager`                      | package.json pins `bun@x.y.z` |
+| `lint`        | `biome check --write --error-on-warnings` (check only in CI) | there is a `biome.json`       |
+| `typecheck`   | `bun check --no-script`                                      | there is a `tsconfig.json`    |
+| `rules`       | the rule engine (below)                                      | always                        |
+| `test`        | `bun test`                                                   | not in `pre-commit`           |
+
+`bun run am-i-done --list` prints the plan. Modes pick stages: `--pre-commit`, `--pre-push`,
+`--ci` (the default under CI), or `--mode <name>` for your own. `--only <stage>` and `--from <stage>`
+rerun part of it; the failure message prints the exact command.
+
+### What makes it strict
+
+- **Deadlines.** Each stage has a time limit (`timeout_seconds`, default 300) and so does the run
+  (`deadline_seconds`, default 1200). When one passes, the stage's whole process tree is killed,
+  grandchildren included, and the failure says which stage was running.
+- **No flakes.** A failing stage is run once more to see whether the failure repeats, and fails
+  either way: a test that passes only the second time is a bug, and the message says so.
+  `[run] rerun = "pass"` loosens this; `"off"` skips the second run.
+- **Clean output.** A stage can declare lines that fail it even when it exits 0 (`failOnOutput`).
+  `test` fails on React's act() warnings; `lint` fails on Biome diagnostics `--write` left behind.
+- **No silent passes.** Every rule must actually inspect something on a full run (below).
+- **Nothing that does not block.** A failing stage or rule fails the run. The one exception is
+  `warnUntil: "YYYY-MM-DD"`: until that date it reports a warning, then it blocks.
+
+### Agents
+
+Under an agent harness (Claude Code sets `CLAUDECODE`; any other can set `AM_I_DONE_AI=1`) the console gets one line per stage
+and the detail goes to `.am-i-done/run-*.log`, which is deleted when the run passes and named when it
+fails. A passing run costs a few lines of context.
+
+### The local skip
+
+A local rerun of a state that passed in the last hour is skipped. The state is the working tree
+(untracked files included) plus Bun's version, the OS and time zone, HEAD, what `bun install`
+resolved, every `.env*` file, the environment and the date, so any change runs the gate again. It
+never applies in CI. `--no-cache` runs anyway; `[cache] skip = false` turns it off.
+
+## Stages
+
+Each `*.stage.ts` in `scripts/stages/` default-exports one stage:
+
+```ts
+import type { Stage } from "am-i-done";
+
+export default {
+  id: "build",
+  description: "The bundle builds",
+  command: "bun run build", // a string (split on spaces, no shell), an argv array, or an async function
+  phase: "test", // setup | check (default) | test | report
+  modes: ["default", "ci"], // absent: every mode
+  after: ["typecheck"], // within a phase; `before` works too
+  timeoutMs: 120_000,
+} satisfies Stage;
+```
+
+Phases run in order, and stages within a phase run side by side within the core budget unless
+`after`/`before` or a `writes` conflict orders them (a fixer such as `lint --write` declares
+`writes: ["*"]`). A project stage with a built-in's id replaces the built-in. Per-context behaviour
+uses `ci`, `ai` and `sh`: `false` skips the stage there, and a function can rewrite its arguments.
+
+An in-process stage is an `async` function that returns `true`, `false`, or
+`{ success, error?, warnings?, output? }`. It receives `{ root, args, env, logger, signal, context,
+mode, verbose }`. `signal` aborts at its deadline, and `spawnCaptured` (exported) starts child
+processes the deadline can kill.
+
+## Rules
+
+`bun run doing-it-wrong` runs the rule engine on its own: the built-in rules plus every
+`*.rule.ts` in `scripts/rules/`. `--list` shows them by category, `--rule <id>` runs one, and paths
+narrow the files.
+
+```ts
+import type { Rule } from "am-i-done";
+
+export default {
+  id: "no-lodash",
+  type: "import", // or "pattern" (a global regex over code), or "check" (a function)
+  category: "architecture",
+  pattern: /^lodash/,
+  scold: "Use the standard library; lodash is not a dependency here.",
+  guidance: ["Array and Object methods cover most of it.", "Ask before adding a dependency."],
+} satisfies Rule;
+```
+
+A `pattern` rule ignores matches in comments and string literals unless it sets `scope: "all"`
+(or `"comments"`, for directives). `files` globs widen what a rule sees beyond source, so a rule over
+`Dockerfile` or YAML is an ordinary rule. `tests: "exclude"` or `"only"` scope by test files.
+
+A `check` rule returns `ctx.checked()` when it inspected the file and `ctx.skipped()` when the file
+was out of scope. Its return type is a brand only the engine can mint, so a bare `return` does not
+compile.
+
+**Liveness.** On a full run every rule must `checked()` at least `expected` files (default 1), and
+every `anchors` predicate must find its marker somewhere in the tree. A rule whose target moved
+fails loudly instead of passing as if the tree were clean. A rule with nothing to inspect yet sets
+`expected: 0`.
+
+**Fixtures.** Every rule needs at least one, in `scripts/rules/fixtures/<rule-id>__<scenario>.<ext>.fixture`,
+with `@expect <n>` (default 0) and optionally `@path <path>` in its first lines. They run on every
+run, so a rule that no longer catches what it was written for fails. The `.fixture` suffix keeps
+the type checker, linter and test runner away from code that is wrong on purpose.
+
+**Suppression.** An exception says why, and where its removal is tracked:
+
+```ts
+// doing-it-wrong-ignore no-skipped-tests: waits on the upstream fix (#123)
+it.skip("parses the new format", () => {});
+```
+
+It applies to its own line and the two below, or to the whole file from its first five lines, in any
+comment syntax. A missing reason, or (with `[suppression] require_issue`, the default) a reason
+without an issue, is a violation of its own.
+
+### Built-in rules
+
+`no-as-any`, `no-ts-ignore`, `no-ts-expect-error` (outside tests), `no-empty-catch`,
+`shell-injection`, `no-focused-tests`, `no-skipped-tests`, `test-uses-bun-test`, `no-raw-temp`.
+Turn them all off with `[rules] recommended = false`, or one with `skip = ["id"]`.
+
+## Temp files: `am-i-done/tmp`
+
+Temp directories made by hand leak: a spec that throws before its cleanup, or a run that is killed,
+leaves them behind, and they pile up unnoticed. `no-raw-temp` flags `mkdtemp`, `tmpdir()`, `/tmp/`
+literals and `mktemp`, and points here:
+
+```ts
+import { tmpDir, tmpScope } from "am-i-done/tmp";
+
+using dir = tmpDir("cache-"); // removed when the scope ends, even on a throw
+await using scope = tmpScope(); // many things, released together, newest first
+const out = scope.dir("out-");
+scope.defer(() => server.stop());
+```
+
+`tmpFile(name)` gives a file path in a directory of its own, and `missingPath()` a path that must
+still not exist when its scope ends. Everything lives under one root per process,
+`$TMPDIR/amid-<pid>-XXXXXX`. The root is removed at exit, and a killed process's root is removed by
+the next process that sees its pid is dead.
+
+Add the preload so every test run sweeps first and cleans up after, naming any directory a spec
+forgot to dispose (`AM_I_DONE_TMP_STRICT=1` makes that a failure):
+
+```toml
+# bunfig.toml
+[test]
+preload = ["am-i-done/tmp/preload"]
+```
+
+## Configuration
+
+`done.toml` at the project root. Every key is optional; these are the defaults.
+
+```toml
+[run]
+deadline_seconds = 1200            # the whole run; 0 disables
+timeout_seconds = 300              # each stage, unless it sets timeoutMs; 0 disables
+cores = 0                          # 0: every available core
+rerun = "diagnose"                 # "off" | "pass"
+out_dir = ".am-i-done"
+strip_env = ["NODE_ENV", "GIT_*"]  # removed from every stage's environment
+
+[stages]
+recommended = true
+load = []                          # exactly these built-ins, instead of all
+skip = []
+dirs = ["scripts/stages"]
+
+[rules]
+recommended = true
+skip = []
+dirs = ["scripts/rules"]
+include = ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"]
+exclude = []                       # in addition to .gitignore; node_modules is never scanned
+categories = { architecture = "…", conventions = "…", testing = "…", config = "…" }
+
+[suppression]
+require_issue = true
+
+[cache]
+skip = true
+max_age_minutes = 60
+```
+
+`strip_env` exists because Bun loads `.env` into the gate's own process, so a `NODE_ENV=development`
+there would reach `bun test`, which sets `test` only when the variable is unset. It also strips a git
+hook's `GIT_DIR` and `GIT_INDEX_FILE`, which would otherwise point any git command a spec runs at the
+hook's repository.
+
+## Wiring it in
+
+**Git hooks.** `am-i-done init --hooks` writes `.githooks/pre-commit` (`bun run am-i-done --pre-commit`)
+and `pre-push` (`--pre-push`), and runs `git config core.hooksPath .githooks`. Teammates run that
+same `git config` once after cloning, or add `"prepare": "git config core.hooksPath .githooks"` to
+package.json.
+
+**CLAUDE.md** (or AGENTS.md). Tell agents the one command, and what not to do with it:
+
+```md
+## Definition of done
+
+`bun run am-i-done` is the definition of done: run it before saying work is finished, and before
+every commit. It runs typecheck, lint, the architecture rules and the tests.
+
+- A failure prints the fix and a rerun command (`--only <stage>`); the full log path is printed too.
+- Never loosen the gate to get past it: no `.skip`, no suppression without a reason and an issue,
+  no raised timeouts. If a rule is wrong, say so and propose changing the rule.
+- `bun run doing-it-wrong --list` shows every rule; each failure explains itself.
+- Temp files come from `am-i-done/tmp` (`using dir = tmpDir("x-")`), never `mkdtemp` or `/tmp`.
+```
+
+**CI.**
+
+```yaml
+- uses: oven-sh/setup-bun@v2
+  with: { bun-version-file: package.json }
+- run: bun install --frozen-lockfile
+- run: bun run am-i-done # --ci is implied when CI is set
+```
+
+## Status
+
+0.1: the runner, stage autoloading, the rule engine, the local skip, the temp-file helper. Planned:
+a host-wide lease so parallel worktrees do not overload a machine, a CI skip for trees that passed
+before push, a per-spec cache keyed on each spec's import closure, an AST helper and import graph for
+rules, and more built-in rules.
+
+## License
+
+MIT
