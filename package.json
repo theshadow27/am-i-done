@@ -1,0 +1,57 @@
+{
+  "name": "am-i-done",
+  "version": "0.1.0",
+  "description": "A definition of done for agentic projects: one command that says whether the work is finished.",
+  "license": "MIT",
+  "author": "theshadow27 (https://github.com/theshadow27)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/theshadow27/am-i-done.git"
+  },
+  "homepage": "https://github.com/theshadow27/am-i-done#readme",
+  "bugs": "https://github.com/theshadow27/am-i-done/issues",
+  "keywords": [
+    "bun",
+    "ci",
+    "quality-gate",
+    "lint",
+    "agents",
+    "definition-of-done"
+  ],
+  "type": "module",
+  "packageManager": "bun@1.4.5",
+  "engines": {
+    "bun": ">=1.4.5"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "am-i-done": "./bin/am-i-done.ts",
+    "doing-it-wrong": "./bin/doing-it-wrong.ts"
+  },
+  "files": [
+    "src",
+    "!src/**/*.spec.ts",
+    "bin",
+    "templates",
+    "README.md",
+    "CLAUDE.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "am-i-done": "bun bin/am-i-done.ts",
+    "doing-it-wrong": "bun bin/doing-it-wrong.ts",
+    "typecheck": "bun check --no-script",
+    "lint": "biome check --write --error-on-warnings .",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9",
+    "@types/bun": "latest"
+  }
+}

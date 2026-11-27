@@ -1,0 +1,104 @@
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { z } from "zod";
+
+export const CONFIG_FILE = "done.toml";
+
+const seconds = z.number().int().nonnegative();
+const ids = z.array(z.string().min(1));
+
+const DEFAULT_CATEGORIES = {
+  architecture: "where code lives and what it may import",
+  conventions: "house style and banned escape hatches",
+  testing: "how specs are written and what they may touch",
+  config: "files that are not source: manifests, CI, Dockerfiles",
+};
+
+const schema = z.strictObject({
+  run: z
+    .strictObject({
+      /** The whole run's wall-clock limit. 0 disables it. */
+      deadline_seconds: seconds.default(1200),
+      /** Each stage's default wall-clock limit. 0 disables it. */
+      timeout_seconds: seconds.default(300),
+      /** Core budget for running stages side by side. 0 means every available core. */
+      cores: z.number().int().nonnegative().default(0),
+      /**
+       * What happens when a stage fails. `diagnose`: run it again once, report whether the failure
+       * repeats, and fail either way. `off`: fail at once. `pass`: a failure that does not repeat
+       * passes with a warning.
+       */
+      rerun: z.enum(["diagnose", "off", "pass"]).default("diagnose"),
+      out_dir: z.string().min(1).default(".am-i-done"),
+    })
+    .prefault({}),
+  stages: z
+    .strictObject({
+      /** Load every built-in stage whose tools the project has. */
+      recommended: z.boolean().default(true),
+      /** Built-in stages to load. Non-empty: exactly these, whatever `recommended` says. */
+      load: ids.default([]),
+      /** Stages to leave out, built-in or local. */
+      skip: ids.default([]),
+      dirs: z.array(z.string().min(1)).default(["scripts/stages"]),
+    })
+    .prefault({}),
+  rules: z
+    .strictObject({
+      recommended: z.boolean().default(true),
+      skip: ids.default([]),
+      dirs: z.array(z.string().min(1)).default(["scripts/rules"]),
+      /** Files every rule sees unless it names its own `files`. */
+      include: z.array(z.string().min(1)).default(["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"]),
+      /** Excluded in addition to everything git ignores. */
+      exclude: z.array(z.string().min(1)).default([]),
+      categories: z.record(z.string().min(1), z.string()).default(DEFAULT_CATEGORIES),
+    })
+    .prefault({}),
+  suppression: z
+    .strictObject({
+      /** A suppression comment must cite an issue (`#123` or an issues URL). */
+      require_issue: z.boolean().default(true),
+    })
+    .prefault({}),
+  cache: z
+    .strictObject({
+      /** Skip a local run whose state matches a recent pass. Never applies in CI. */
+      skip: z.boolean().default(true),
+      max_age_minutes: z.number().int().positive().default(60),
+    })
+    .prefault({}),
+});
+
+export type Config = z.output<typeof schema> & { root: string };
+
+/** The nearest directory at or above `from` that holds `done.toml`, else `undefined`. */
+export function findRoot(from: string): string | undefined {
+  for (let dir = resolve(from); ; dir = dirname(dir)) {
+    if (existsSync(join(dir, CONFIG_FILE))) return dir;
+    if (dirname(dir) === dir) return undefined;
+  }
+}
+
+/** Parse and validate `done.toml` text. Throws with every problem named. */
+export function parseConfig(text: string, root: string): Config {
+  let raw: unknown;
+  try {
+    raw = Bun.TOML.parse(text);
+  } catch (error) {
+    throw new Error(`${CONFIG_FILE} is not valid TOML: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) {
+    const problems = parsed.error.issues.map((i) => `  ${i.path.join(".") || "(root)"}: ${i.message}`);
+    throw new Error(`${CONFIG_FILE} is invalid:\n${problems.join("\n")}`);
+  }
+  return { ...parsed.data, root };
+}
+
+/** Load the config governing `cwd`. A project with no `done.toml` gets the defaults, rooted at `cwd`. */
+export async function loadConfig(cwd: string): Promise<Config> {
+  const root = findRoot(cwd);
+  if (root === undefined) return parseConfig("", resolve(cwd));
+  return parseConfig(await Bun.file(join(root, CONFIG_FILE)).text(), root);
+}

@@ -1,0 +1,5 @@
+node_modules/
+.am-i-done/
+coverage/
+*.log
+.DS_Store

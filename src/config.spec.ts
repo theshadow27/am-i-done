@@ -1,0 +1,61 @@
+import { describe, expect, it } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { CONFIG_FILE, findRoot, loadConfig, parseConfig } from "./config.ts";
+import { tempDir } from "./testing.ts";
+
+describe("parseConfig", () => {
+  it("fills every default from an empty file", () => {
+    const config = parseConfig("", "/repo");
+    expect(config.root).toBe("/repo");
+    expect(config.run).toEqual({
+      deadline_seconds: 1200,
+      timeout_seconds: 300,
+      cores: 0,
+      rerun: "diagnose",
+      out_dir: ".am-i-done",
+    });
+    expect(config.stages).toEqual({ recommended: true, load: [], skip: [], dirs: ["scripts/stages"] });
+    expect(config.rules.recommended).toBe(true);
+    expect(Object.keys(config.rules.categories)).toContain("architecture");
+    expect(config.suppression.require_issue).toBe(true);
+    expect(config.cache).toEqual({ skip: true, max_age_minutes: 60 });
+  });
+
+  it("reads values", () => {
+    const config = parseConfig('[run]\nrerun = "off"\ncores = 2\n[stages]\nload = ["typecheck"]\n', "/r");
+    expect(config.run.rerun).toBe("off");
+    expect(config.run.cores).toBe(2);
+    expect(config.stages.load).toEqual(["typecheck"]);
+  });
+
+  it("rejects unknown keys and bad values, naming each", () => {
+    expect(() => parseConfig('[run]\nrerun = "sometimes"\ntypo = 1\n', "/r")).toThrow(/run\.rerun[\s\S]*run/);
+    expect(() => parseConfig("nonsense = true\n", "/r")).toThrow(/\(root\)/);
+  });
+
+  it("rejects text that is not TOML", () => {
+    expect(() => parseConfig("[run\n", "/r")).toThrow(/not valid TOML/);
+  });
+});
+
+describe("findRoot / loadConfig", () => {
+  it("walks up to the nearest done.toml", async () => {
+    using dir = tempDir();
+    writeFileSync(join(dir.path, CONFIG_FILE), "[cache]\nskip = false\n");
+    const nested = join(dir.path, "a", "b");
+    mkdirSync(nested, { recursive: true });
+    expect(findRoot(nested)).toBe(dir.path);
+    const config = await loadConfig(nested);
+    expect(config.root).toBe(dir.path);
+    expect(config.cache.skip).toBe(false);
+  });
+
+  it("falls back to defaults rooted at cwd", async () => {
+    using dir = tempDir();
+    expect(findRoot(dir.path)).toBeUndefined();
+    const config = await loadConfig(dir.path);
+    expect(config.root).toBe(dir.path);
+    expect(config.run.rerun).toBe("diagnose");
+  });
+});
