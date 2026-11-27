@@ -1,9 +1,10 @@
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { findPass, gitIn, recordPass, stateKey } from "../cache.ts";
+import { findPass, recordPass, stateKey } from "../cache.ts";
 import { type Config, loadConfig } from "../config.ts";
 import { detectContext } from "../context.ts";
+import { gitIn } from "../fingerprint.ts";
 import { consoleLogger, PLAIN, runOutput, styleFor } from "../log.ts";
 import { type PlannedStage, type RunOptions, runStages } from "../runner.ts";
 import { planStages } from "../stages/load.ts";
@@ -37,6 +38,9 @@ export interface Io {
   interrupt?: AbortSignal;
 }
 
+/** Modes the flags and hooks use, valid whether or not a stage names them. */
+const BUILT_IN_MODES = ["default", "pre-commit", "pre-push", "ci"];
+
 const OPTIONS = {
   "pre-commit": { type: "boolean" },
   "pre-push": { type: "boolean" },
@@ -64,9 +68,15 @@ export async function amIDone(argv: string[], io: Io): Promise<number> {
   }
   const config = await loadConfig(io.cwd);
   const context = detectContext(io.env);
-  const flagged = (["pre-commit", "pre-push", "ci"] as const).filter((m) => values[m]);
-  const mode = values.mode ?? flagged[0] ?? (context === "ci" ? "ci" : "default");
-  const { plan } = await planStages(config, mode);
+  const named = [
+    ...(["pre-commit", "pre-push", "ci"] as const).filter((m) => values[m]),
+    ...(values.mode ? [values.mode] : []),
+  ];
+  if (named.length > 1) throw new Error(`one mode at a time: ${named.join(", ")}`);
+  const mode = named[0] ?? (context === "ci" ? "ci" : "default");
+  const { plan, all } = await planStages(config, mode);
+  const modes = new Set([...BUILT_IN_MODES, ...all.flatMap((s) => s.modes ?? [])]);
+  if (!modes.has(mode)) throw new Error(`no stage declares mode "${mode}". Modes: ${[...modes].sort().join(", ")}`);
   if (values.list) {
     io.console.info(listPlan(plan, mode));
     return 0;
@@ -105,7 +115,7 @@ function runOptions(
     env: stripEnv(io.env, config.run.strip_env),
     verbose: flags.verbose ?? false,
     failFast: !flags["no-fail-fast"],
-    cores: flags.serial ? 1 : Number(flags.cores ?? (config.run.cores || availableParallelism())),
+    cores: flags.serial ? 1 : (coresFlag(flags.cores) ?? (config.run.cores || availableParallelism())),
     rerun: config.run.rerun,
     stageTimeoutMs: config.run.timeout_seconds * 1000,
     deadlineMs: config.run.deadline_seconds * 1000,
@@ -114,6 +124,14 @@ function runOptions(
     invocation: "bun run am-i-done",
     ...(io.interrupt === undefined ? {} : { interrupt: io.interrupt }),
   };
+}
+
+/** `--cores`: a positive whole number. */
+function coresFlag(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1) throw new Error(`--cores takes a whole number of cores, not "${value}"`);
+  return n;
 }
 
 /**
@@ -177,21 +195,34 @@ export interface CliProcess {
   argv: string[];
   env: Record<string, string | undefined>;
   stdout: { isTTY?: boolean };
+  exitCode?: number | string | null | undefined;
   cwd(): string;
-  once(signal: "SIGINT" | "SIGTERM", listener: () => void): unknown;
+  on(event: "SIGINT" | "SIGTERM" | "SIGHUP" | "exit", listener: () => void): unknown;
   exit(code: number): void;
 }
 
-/** Run `command` as a process: wire Ctrl-C to an abort, print a thrown error plainly, and exit with the code. */
+/**
+ * Run `command` as a process: print a thrown error plainly and exit with the code.
+ *
+ * Stage and rule modules load in this process, and any of them can call `process.exit(0)`; an exit
+ * before the command has returned is therefore a failure, whatever code it asked for. The first
+ * Ctrl-C (or SIGTERM, or a closed terminal's SIGHUP) aborts the run, which ends its stages; a second
+ * exits at once, and the watchdog in `spawn.ts` ends whatever is still running.
+ */
 export async function runCli(
   command: (argv: string[], io: Io) => Promise<number>,
   proc: CliProcess = process,
   console: Logger = consoleLogger,
 ): Promise<void> {
+  let finished = false;
+  proc.on("exit", () => {
+    if (finished) return;
+    console.error("exited before the run finished (something called process.exit): not done");
+    proc.exitCode = 1;
+  });
   const interrupt = new AbortController();
-  const stop = () => interrupt.abort();
-  proc.once("SIGINT", stop);
-  proc.once("SIGTERM", stop);
+  const stop = () => (interrupt.signal.aborted ? proc.exit(130) : interrupt.abort());
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) proc.on(signal, stop);
   let code: number;
   try {
     const io = {
@@ -206,5 +237,6 @@ export async function runCli(
     console.error(error instanceof Error ? error.message : String(error));
     code = 2;
   }
+  finished = true;
   proc.exit(interrupt.signal.aborted ? 130 : code);
 }

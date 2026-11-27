@@ -9,6 +9,8 @@ export interface Loaded<T> {
   value: T;
   /** The file it came from, relative to the root it was loaded under. */
   file: string;
+  /** The same file, absolute. */
+  path: string;
 }
 
 /**
@@ -40,7 +42,7 @@ export async function loadModules<T extends { id: string }>(
       if (prior !== undefined)
         throw new Error(`${suffix} id "${parsed.data.id}" is defined twice: ${prior} and ${file}`);
       seen.set(parsed.data.id, file);
-      loaded.push({ value: parsed.data, file });
+      loaded.push({ value: parsed.data, file, path });
     }
   }
   return loaded;

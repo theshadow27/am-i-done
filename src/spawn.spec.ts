@@ -1,5 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { endAll, endOwned, liveGroups, spawnCaptured, withOwnedGroups } from "./spawn.ts";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { endAll, liveGroups, spawnCaptured } from "./spawn.ts";
+import { tmpDir } from "./tmp.ts";
 
 const env = { PATH: process.env["PATH"], DROPPED: undefined };
 const opts = { cwd: process.cwd(), env, graceMs: 200 };
@@ -13,13 +16,26 @@ const groupAlive = (pid: number): boolean => {
   }
 };
 
-/** A shell whose whole tree ignores SIGTERM and prints the pid of a backgrounded grandchild. */
-const STUBBORN = ["sh", "-c", 'trap "" TERM; sleep 30 & echo "$!"; wait'];
+async function until(done: () => boolean | Promise<boolean>, ms = 5000): Promise<void> {
+  const end = performance.now() + ms;
+  while (!(await done()) && performance.now() < end) await Bun.sleep(20);
+}
+
+/**
+ * A shell whose whole tree ignores SIGTERM. Once the trap is set it writes the pid of a backgrounded
+ * grandchild to `ready`, so a spec can wait for that instead of guessing how long a busy host takes.
+ */
+const stubborn = (ready: string) => ["sh", "-c", `trap "" TERM; sleep 30 & echo "$!" > ${ready}; wait`];
+const readyPid = async (path: string): Promise<number> => {
+  const text = () => (existsSync(path) ? readFileSync(path, "utf8") : "");
+  await until(() => text().endsWith("\n"));
+  return Number(text().trim());
+};
 
 describe("spawnCaptured", () => {
-  it("captures both streams and the exit code", async () => {
-    const r = await spawnCaptured(["sh", "-c", "echo out; echo err >&2; exit 3"], opts);
-    expect(r).toEqual({ code: 3, signal: null, stdout: "out\n", stderr: "err\n", aborted: false });
+  it("captures both streams, in the order written, and the exit code", async () => {
+    const r = await spawnCaptured(["sh", "-c", "echo out; echo err >&2; echo out2; exit 3"], opts);
+    expect(r).toEqual({ code: 3, signal: null, output: "out\nerr\nout2\n", aborted: false, leftovers: false });
   });
 
   it("passes the environment through, leaving out undefined values", async () => {
@@ -27,12 +43,12 @@ describe("spawnCaptured", () => {
       ...opts,
       env: { ...env, KEPT: "k" },
     });
-    expect(r.stdout).toBe("k\nunset\n");
+    expect(r.output).toBe("k\nunset\n");
   });
 
   it("captures output far larger than a pipe buffer", async () => {
     const r = await spawnCaptured(["sh", "-c", "head -c 1000000 /dev/zero | tr '\\0' x"], opts);
-    expect(r.stdout.length).toBe(1_000_000);
+    expect(r.output.length).toBe(1_000_000);
   });
 
   it("reports a command that cannot start", async () => {
@@ -42,14 +58,14 @@ describe("spawnCaptured", () => {
   });
 
   it("ends the whole group, grandchildren included, when the signal aborts", async () => {
+    using dir = tmpDir();
     const controller = new AbortController();
-    const running = spawnCaptured(STUBBORN, { ...opts, signal: controller.signal });
-    await Bun.sleep(100);
+    const running = spawnCaptured(stubborn(dir.join("ready")), { ...opts, signal: controller.signal });
+    const grandchild = await readyPid(dir.join("ready"));
     controller.abort();
     const r = await running;
     expect(r.aborted).toBe(true);
     expect(r.signal).toBe("SIGKILL");
-    const grandchild = Number(r.stdout.trim());
     expect(() => process.kill(grandchild, 0)).toThrow();
     expect(liveGroups()).toEqual([]);
   });
@@ -58,23 +74,41 @@ describe("spawnCaptured", () => {
     const r = await spawnCaptured(["sleep", "30"], { ...opts, signal: AbortSignal.abort() });
     expect(r.aborted).toBe(true);
   });
+
+  it("ends what a child left running when it exited, and says so", async () => {
+    const r = await spawnCaptured(["sh", "-c", 'sleep 30 & echo "$!"'], opts);
+    expect(r).toMatchObject({ code: 0, leftovers: true });
+    expect(() => process.kill(Number(r.output.trim()), 0)).toThrow();
+    expect(liveGroups()).toEqual([]);
+  });
 });
 
-describe("withOwnedGroups / endOwned / endAll", () => {
-  it("ends exactly the groups a piece of work started", async () => {
-    const outside = spawnCaptured(["sleep", "30"], opts);
-    const { result, groups } = withOwnedGroups(() => spawnCaptured(STUBBORN, opts));
-    await Bun.sleep(100);
-    expect(groups.size).toBe(1);
-    const [pid] = [...groups] as [number];
-    expect(await endOwned(groups, 200)).toEqual([]);
-    expect((await result).signal).toBe("SIGKILL");
-    expect(groupAlive(pid)).toBe(false);
-    expect(groups.size).toBe(0);
+describe("endAll", () => {
+  it("ends every group still running", async () => {
+    const running = spawnCaptured(["sleep", "30"], opts);
+    await Bun.sleep(50);
     expect(liveGroups()).toHaveLength(1);
-
     expect(await endAll(200)).toEqual([]);
-    expect((await outside).signal).toBe("SIGTERM");
+    expect((await running).signal).toBe("SIGTERM");
     expect(liveGroups()).toEqual([]);
+  });
+});
+
+describe("the watchdog", () => {
+  it("ends the groups of a process that was killed before it could", async () => {
+    using dir = tmpDir();
+    const script = dir.join("gate.ts");
+    await Bun.write(
+      script,
+      `import { spawnCaptured } from ${JSON.stringify(join(import.meta.dir, "spawn.ts"))};
+void spawnCaptured(["sh", "-c", 'echo "$$" > ${dir.join("pid")}; exec sleep 30'], { cwd: "/", env: {} });
+await Bun.sleep(30_000);`,
+    );
+    const gate = Bun.spawn(["bun", script], { stdout: "ignore", stderr: "ignore" });
+    const pid = await readyPid(dir.join("pid"));
+    gate.kill("SIGKILL");
+    await gate.exited;
+    await until(() => !groupAlive(pid));
+    expect(groupAlive(pid)).toBe(false);
   });
 });

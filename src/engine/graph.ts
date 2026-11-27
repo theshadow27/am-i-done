@@ -44,8 +44,15 @@ export function resolveRelative(from: string, specifier: string, files: Readonly
   return candidates.find((path) => files.has(path));
 }
 
-export function buildGraph(root: string, files: ReadonlyMap<string, FileMeta>): ImportGraph {
-  const known = new Set(files.keys());
+/**
+ * The graph over `files`. An import may land on any path in `known` (default: the files), so a
+ * caller can make imported data (`./data.json`) a node without parsing it.
+ */
+export function buildGraph(
+  root: string,
+  files: ReadonlyMap<string, FileMeta>,
+  known: ReadonlySet<string> = new Set(files.keys()),
+): ImportGraph {
   const resolveBare = (file: FileMeta, specifier: string): string | undefined => {
     try {
       const path = relative(root, Bun.resolveSync(specifier, dirname(file.path)));

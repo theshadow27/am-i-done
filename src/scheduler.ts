@@ -57,13 +57,14 @@ export interface ScheduleResult {
 
 /**
  * Run every task it can. With `failFast`, a failure starts nothing new; tasks already running
- * finish. A task whose dependency failed never starts. A throw from `run` counts as a failure.
+ * finish. Once `signal` aborts, nothing new starts either. A task whose dependency failed never
+ * starts. A throw from `run` counts as a failure.
  */
 export async function schedule(
   tasks: readonly Task[],
   budget: number,
   run: (index: number) => Promise<boolean>,
-  { failFast }: { failFast: boolean },
+  { failFast, signal }: { failFast: boolean; signal?: AbortSignal },
 ): Promise<ScheduleResult> {
   const outcomes: Array<boolean | undefined> = tasks.map(() => undefined);
   const spans: Array<Span | undefined> = tasks.map(() => undefined);
@@ -97,7 +98,7 @@ export async function schedule(
   };
 
   for (;;) {
-    for (const [i, task] of tasks.entries()) if (!stopped && startable(i, task)) start(i, task);
+    for (const [i, task] of tasks.entries()) if (!stopped && !signal?.aborted && startable(i, task)) start(i, task);
     if (running.size === 0) break;
     await Promise.race(running.values());
   }

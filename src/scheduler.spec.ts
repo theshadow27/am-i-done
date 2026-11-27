@@ -109,6 +109,17 @@ describe("schedule", () => {
     expect(result.outcomes).toEqual([false, undefined, true]);
     expect(result.spans[1]).toBeUndefined();
   });
+
+  it("starts nothing once the signal aborts, and lets running tasks finish", async () => {
+    const c = controlled({});
+    const stop = new AbortController();
+    const done = schedule([task(), task()], 1, c.run, { failFast: false, signal: stop.signal });
+    await Bun.sleep(0);
+    stop.abort();
+    await c.finish(0);
+    expect(c.started).toEqual([0]);
+    expect((await done).outcomes).toEqual([true, undefined]);
+  });
 });
 
 describe("coreSlack", () => {

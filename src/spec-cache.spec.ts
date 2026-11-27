@@ -1,12 +1,18 @@
 import { describe, expect, it } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { localPreloads, planSpecs, specHashes } from "./spec-cache.ts";
+import { PLAIN } from "./log.ts";
+import { REACT_ACT } from "./output-guard.ts";
+import { runStages } from "./runner.ts";
+import { localPreloads, measuresCoverage, planSpecs, specHashes } from "./spec-cache.ts";
 import test from "./stages/builtin/test.stage.ts";
+import { BUILTIN_DIR } from "./stages/load.ts";
+import { recordingLogger } from "./testing.ts";
 import { tmpDir } from "./tmp.ts";
 import type { StageOptions } from "./types.ts";
 
-function project(files: Record<string, string>) {
+/** A project; a `null` file is left out. */
+function project(files: Record<string, string | null>) {
   const dir = tmpDir("specs-");
   const all = {
     "package.json": '{ "name": "p" }',
@@ -18,6 +24,7 @@ function project(files: Record<string, string>) {
     ...files,
   };
   for (const [path, content] of Object.entries(all)) {
+    if (content === null) continue;
     mkdirSync(join(dir.path, path, ".."), { recursive: true });
     writeFileSync(join(dir.path, path), content);
   }
@@ -34,6 +41,15 @@ describe("localPreloads", () => {
     expect(localPreloads(one.path)).toEqual(["setup.ts"]);
     using many = project({ "bunfig.toml": '[test]\npreload = ["./a/s.ts", "am-i-done/tmp/preload", 3]\n' });
     expect(localPreloads(many.path)).toEqual(["a/s.ts"]);
+  });
+});
+
+describe("measuresCoverage", () => {
+  it("sees coverage turned on, or a threshold set, in bunfig.toml", () => {
+    using none = project({ "bunfig.toml": "[test]\n" });
+    using on = project({ "bunfig.toml": "[test]\ncoverage = true\n" });
+    using threshold = project({ "bunfig.toml": "[test]\ncoverageThreshold = 0.9\n" });
+    expect([none, on, threshold].map((d) => measuresCoverage(d.path))).toEqual([false, true, true]);
   });
 });
 
@@ -58,6 +74,21 @@ describe("specHashes", () => {
     );
     expect(specHashes(dir.path, { ...env, PWD: "/" }).get("src/b.spec.ts")).toBe(afterPreload.get("src/b.spec.ts"));
   });
+
+  it("covers imported data and every root .env file", () => {
+    using dir = project({
+      "src/data.json": '{ "n": 1 }',
+      "src/a.spec.ts":
+        'import { expect, it } from "bun:test";\nimport data from "./data.json";\nit("a", () => expect(data.n).toBe(1));\n',
+    });
+    const before = specHashes(dir.path, env);
+    writeFileSync(join(dir.path, "src/data.json"), '{ "n": 2 }');
+    const afterData = specHashes(dir.path, env);
+    expect(afterData.get("src/a.spec.ts")).not.toBe(before.get("src/a.spec.ts"));
+    expect(afterData.get("src/b.spec.ts")).toBe(before.get("src/b.spec.ts"));
+    writeFileSync(join(dir.path, ".env.test"), "N=1\n");
+    expect(specHashes(dir.path, env).get("src/b.spec.ts")).not.toBe(afterData.get("src/b.spec.ts"));
+  });
 });
 
 describe("planSpecs", () => {
@@ -74,7 +105,15 @@ describe("planSpecs", () => {
 
 describe("the test stage", () => {
   const run = (root: string, over: Partial<StageOptions> = {}) =>
-    test.command({ root, args: [], env, context: "sh", signal: new AbortController().signal, ...over } as StageOptions);
+    test.command({
+      root,
+      args: [],
+      env,
+      context: "sh",
+      signal: new AbortController().signal,
+      failOnOutput: REACT_ACT,
+      ...over,
+    } as StageOptions);
 
   it("runs only the specs whose inputs changed since they passed", async () => {
     using dir = project({});
@@ -87,12 +126,56 @@ describe("the test stage", () => {
     expect(third.output).not.toContain("b.spec.ts");
   });
 
-  it("runs everything in CI, with arguments of its own, or with the cache off", async () => {
+  it("runs everything in CI, with arguments of its own, under coverage, or with the cache off", async () => {
     using dir = project({});
-    for (const over of [{ context: "ci" as const }, { args: ["--bail"] }])
-      expect((await run(dir.path, over)).output).not.toContain("changed spec");
+    expect((await run(dir.path, { context: "ci" })).output).toEndWith("spec cache never used in CI");
+    expect((await run(dir.path, { args: ["--bail"] })).output).toEndWith(
+      "spec cache off for a run with arguments of its own",
+    );
+    using covered = project({ "bunfig.toml": "[test]\ncoverageThreshold = 0.1\n" });
+    expect((await run(covered.path)).output).toEndWith(
+      "spec cache off: bunfig.toml measures coverage, which needs every spec",
+    );
     using off = project({ "done.toml": "" });
-    expect((await run(off.path)).output).toContain("2 pass");
+    const plain = await run(off.path);
+    expect(plain.output).toContain("2 pass");
+    expect(plain.output).not.toContain("spec cache");
+  });
+
+  it("fails when there are no specs at all", async () => {
+    using dir = project({ "src/a.spec.ts": null, "src/b.spec.ts": null });
+    expect(await run(dir.path)).toEqual({ success: false, error: "no specs found" });
+  });
+
+  it("under the runner, does not remember a pass its output rules fail", async () => {
+    using dir = project({
+      "src/b.spec.ts":
+        'import { it } from "bun:test";\nit("b", () => console.error("Warning: not wrapped in act(...)"));\n',
+    });
+    const stage = { stage: test, deps: [], module: join(BUILTIN_DIR, "test.stage.ts") };
+    const options = {
+      root: dir.path,
+      mode: "default",
+      context: "sh" as const,
+      env,
+      verbose: false,
+      failFast: true,
+      cores: 1,
+      rerun: "off" as const,
+      stageTimeoutMs: 0,
+      deadlineMs: 0,
+      log: recordingLogger(),
+      progress: () => {},
+      style: PLAIN,
+      today: "2026-06-15",
+      invocation: "am-i-done",
+    };
+    for (const _ of [1, 2])
+      expect((await runStages([stage], options)).outcomes[0]).toMatchObject({
+        status: "fail",
+        reason: expect.stringContaining("act("),
+      });
+    expect(planSpecs(dir.path, ".am-i-done", env).stale).toEqual(["src/a.spec.ts", "src/b.spec.ts"]);
   });
 
   it("records nothing when a spec fails", async () => {

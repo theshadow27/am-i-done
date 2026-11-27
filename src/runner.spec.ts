@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PLAIN } from "./log.ts";
-import { applyFilter, argvOf, describeThrown, type PlannedStage, type RunOptions, runStages } from "./runner.ts";
-import { spawnCaptured } from "./spawn.ts";
+import { applyFilter, argvOf, type PlannedStage, type RunOptions, runStages } from "./runner.ts";
 import { recordingLogger } from "./testing.ts";
 import { tmpDir } from "./tmp.ts";
 import type { Stage, StageOptions } from "./types.ts";
@@ -189,80 +189,124 @@ describe("runStages", () => {
     expect(report.timedOut).toBe(false);
   });
 
-  describe("in-process stages", () => {
-    const fn = (id: string, command: Stage["command"], over: Partial<Stage> = {}): Stage => ({
-      id,
-      description: id,
-      command,
-      ...over,
-    });
+  describe("function stages", () => {
+    /** A planned function stage: `body` is the function's, written to a module of its own in `dir`. */
+    const fn = (dir: string, id: string, body: string, over: Partial<Stage> = {}): PlannedStage => {
+      const module = join(dir, `${id}.stage.ts`);
+      writeFileSync(
+        module,
+        `export default { id: "${id}", description: "${id}", command: async (o) => { ${body} } };\n`,
+      );
+      return { stage: { id, description: id, command: async () => true, ...over }, deps: [], module };
+    };
 
-    it("reads every kind of result", async () => {
+    it("reads every kind of result, and fails anything else", async () => {
+      using dir = tmpDir();
       const { options } = setup({ failFast: false, rerun: "off" });
-      const plan: PlannedStage[] = [
-        fn("void", async () => undefined),
-        fn("true", async () => true),
-        fn("false", async () => false),
-        fn("ok", async () => ({ success: true, warnings: ["mind this"], output: "said" })),
-        fn("bad", async () => ({ success: false, error: "it broke" })),
-      ].map((stage) => ({ stage, deps: [] }));
+      const plan = [
+        fn(dir.path, "true", "return true;"),
+        fn(dir.path, "false", "return false;"),
+        fn(dir.path, "ok", 'return { success: true, warnings: ["mind this"], output: "said" };'),
+        fn(dir.path, "bad", 'return { success: false, error: "it broke" };'),
+        fn(dir.path, "void", "return;"),
+        fn(dir.path, "throws", 'throw new Error("nope");'),
+      ];
       const report = await runStages(plan, options);
       expect(report.outcomes.map((o) => [o.id, o.status, o.reason, o.warnings])).toEqual([
-        ["void", "pass", undefined, []],
         ["true", "pass", undefined, []],
         ["false", "fail", undefined, []],
         ["ok", "pass", undefined, ["mind this"]],
         ["bad", "fail", "it broke", []],
+        ["void", "fail", "returned undefined: return true, false, or { success }", []],
+        ["throws", "fail", "nope", []],
       ]);
     });
 
-    it("holds a stage's log, replaying it only when it fails or under --verbose", async () => {
-      const chatty = (success: boolean) => async (o: StageOptions) => {
-        o.logger.info(`inside ${success}`);
-        return success;
-      };
-      const quiet = setup({ rerun: "off" });
-      await runStages(chain(fn("a", chatty(true)), fn("b", chatty(false))), quiet.options);
-      expect(quiet.log.lines).not.toContain("info inside true");
-      expect(quiet.log.lines).toContain("info inside false");
-      const loud = setup({ verbose: true });
-      await runStages(chain(fn("a", chatty(true))), loud.options);
-      expect(loud.log.lines).toContain("info inside true");
+    it("gets the options the runner chose, and shows its log only when it fails or under --verbose", async () => {
+      using dir = tmpDir();
+      const body = (ok: boolean) =>
+        `o.logger.info("inside", o.args.join(), o.context, o.mode, o.env.STAGE_ENV, o.root, o.failOnOutput.length); return ${ok};`;
+      const stage = { args: ["x"], env: { STAGE_ENV: "e" } };
+      const quiet = setup({ rerun: "off", root: dir.path });
+      await runStages(chain(fn(dir.path, "a", body(true), stage).stage), quiet.options);
+      expect(quiet.log.text()).not.toContain("inside");
+      const failing = fn(dir.path, "b", body(false), stage);
+      await runStages([failing], quiet.options);
+      expect(quiet.log.text()).toContain(`inside x sh default e ${dir.path} 0`);
+      const loud = setup({ verbose: true, root: dir.path });
+      await runStages([fn(dir.path, "c", body(true), stage)], loud.options);
+      expect(loud.log.text()).toContain("inside x");
     });
 
-    it("turns a throw into a failure that says why", async () => {
-      const { options } = setup({ rerun: "off" });
-      const report = await runStages(
-        chain(
-          fn("t", async () => {
-            throw new Error("nope");
-          }),
-        ),
-        options,
-      );
-      expect(report.outcomes[0]?.reason).toBe("nope");
-    });
-
-    it("ends the children of a stage that runs past its timeout", async () => {
+    it("ends a stage that blocks past its timeout, and everything it started", async () => {
+      using dir = tmpDir();
       const { options } = setup();
-      let child: Promise<{ signal: string | null }> | undefined;
-      const stage = fn(
-        "t",
-        (o) => {
-          child = spawnCaptured(["sleep", "30"], { cwd: o.root, env: o.env });
-          return new Promise(() => {});
-        },
-        { timeoutMs: 150 },
+      const spin = fn(
+        dir.path,
+        "spin",
+        `Bun.spawn(["sh", "-c", 'echo "$$" > ${dir.join("child")}; exec sleep 30'], { detached: true }); const end = Date.now() + 30_000; while (Date.now() < end) {}`,
+        { timeoutMs: 1000 },
       );
-      const report = await runStages(chain(stage), options);
-      expect(report.outcomes[0]?.reason).toBe("timed out after 150ms");
-      expect((await child)?.signal).toBe("SIGTERM");
+      const report = await runStages([spin], options);
+      expect(report.outcomes[0]).toMatchObject({ status: "fail", reason: "timed out after 1s" });
+      expect(report.durationMs).toBeLessThan(10_000);
+    });
+
+    it("fails a stage that exits without returning, whatever its exit code", async () => {
+      using dir = tmpDir();
+      const { options } = setup({ rerun: "off" });
+      const report = await runStages([fn(dir.path, "quits", "process.exit(0);")], options);
+      expect(report.outcomes[0]).toMatchObject({
+        status: "fail",
+        reason: "exited (exit code 0) without returning a result",
+      });
+    });
+
+    it("fails a function stage with no module, and a module without the stage", async () => {
+      using dir = tmpDir();
+      const { options } = setup({ rerun: "off", failFast: false });
+      const loose = { stage: { id: "loose", description: "", command: async () => true }, deps: [] };
+      const wrong = {
+        ...fn(dir.path, "real", "return true;"),
+        stage: { id: "other", description: "", command: async () => true },
+      };
+      const report = await runStages([loose, wrong], options);
+      expect(report.outcomes[0]?.reason).toBe("a function stage must be the default export of a *.stage.ts module");
+      expect(report.outcomes[1]?.reason).toBe("exited (exit code 1) without returning a result");
     });
 
     it("does not start when the run was interrupted before it", async () => {
-      const { options } = setup({ interrupt: AbortSignal.abort() });
-      const report = await runStages(chain(fn("t", async () => true)), options);
-      expect(report.outcomes[0]?.reason).toBe("interrupted");
+      using dir = tmpDir();
+      const { options, log } = setup({ interrupt: AbortSignal.abort() });
+      const report = await runStages(
+        [fn(dir.path, "t", `require("node:fs").writeFileSync("${dir.join("ran")}", "");`)],
+        options,
+      );
+      expect(report.outcomes[0]?.status).toBe("blocked");
+      expect(report.interrupted).toBe(true);
+      expect(existsSync(dir.join("ran"))).toBe(false);
+      expect(log.text()).toContain("❌ Not done: interrupted");
+    });
+  });
+
+  it("does not start a stage still waiting when the deadline passed", async () => {
+    using dir = tmpDir();
+    const { options } = setup({ deadlineMs: 200, failFast: false, stageTimeoutMs: 60_000 });
+    const plan = [
+      { stage: sh("slow", "sleep 30"), deps: [] },
+      { stage: sh("next", `touch ${dir.join("ran")}`), deps: [] },
+    ];
+    const report = await runStages(plan, options);
+    expect(report.outcomes.map((o) => o.status)).toEqual(["fail", "blocked"]);
+    expect(existsSync(dir.join("ran"))).toBe(false);
+  });
+
+  it("ends what a command left running, with a warning", async () => {
+    const { options } = setup();
+    const report = await runStages(chain(sh("t", "sleep 30 &")), options);
+    expect(report.outcomes[0]).toMatchObject({
+      status: "pass",
+      warnings: ["t left processes running when it exited; they were ended"],
     });
   });
 
@@ -350,18 +394,9 @@ describe("applyFilter", () => {
   });
 });
 
-describe("argvOf / describeThrown", () => {
+describe("argvOf", () => {
   it("splits strings on whitespace and appends args", () => {
     expect(argvOf("  bun   test ", ["--bail"])).toEqual(["bun", "test", "--bail"]);
     expect(argvOf(["a b", "c"])).toEqual(["a b", "c"]);
-  });
-
-  it("prefers a subprocess error's output, then the message, then the name", () => {
-    const shell = Object.assign(new Error("exit 1"), { stderr: Buffer.from(""), stdout: Buffer.from("out\n") });
-    expect(describeThrown(shell)).toBe("exit 1\nout");
-    expect(describeThrown(Object.assign(new Error("m"), { stderr: "err" }))).toBe("m\nerr");
-    expect(describeThrown(new Error("plain"))).toBe("plain");
-    expect(describeThrown(new TypeError(""))).toBe("TypeError");
-    expect(describeThrown("text")).toBe("text");
   });
 });

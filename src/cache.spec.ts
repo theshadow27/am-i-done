@@ -1,16 +1,16 @@
 import { describe, expect, it } from "bun:test";
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   findPass,
-  gitIn,
   nodeModulesFingerprint,
   PASSES_FILE,
   PASSES_KEPT,
   recordPass,
   stateKey,
-  worktreeTree,
+  worktreeState,
 } from "./cache.ts";
+import { gitIn } from "./fingerprint.ts";
 import { tmpDir } from "./tmp.ts";
 
 function repo() {
@@ -23,24 +23,48 @@ function repo() {
 
 const input = { context: "sh", mode: "default", env: { A: "1", PWD: "/x" }, today: "2026-06-15" };
 
-describe("worktreeTree", () => {
-  it("covers untracked files without touching the real index", () => {
+describe("worktreeState", () => {
+  const objects = (dir: string) => [...new Bun.Glob("**/*").scanSync({ cwd: join(dir, ".git/objects") })].length;
+
+  it("changes with tracked, untracked and deleted files, and writes nothing to git", () => {
     const { dir, git } = repo();
     using _ = dir;
-    const before = worktreeTree(git);
-    writeFileSync(join(dir.path, "b.ts"), "2");
-    expect(worktreeTree(git)).not.toBe(before);
-    expect(git.run(["status", "--porcelain"])).toBe("?? a.ts\n?? b.ts");
     git.run(["add", "a.ts"]);
-    expect(worktreeTree(git)).toMatch(/^[0-9a-f]{40}$/);
+    git.run(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "a"]);
+    const stored = objects(dir.path);
+    const seen = [worktreeState(git, dir.path)];
+    writeFileSync(join(dir.path, "b.ts"), "x".repeat(100_000));
+    seen.push(worktreeState(git, dir.path));
+    writeFileSync(join(dir.path, "b.ts"), "y".repeat(100_000));
+    seen.push(worktreeState(git, dir.path));
+    writeFileSync(join(dir.path, "a.ts"), "2");
+    seen.push(worktreeState(git, dir.path));
+    rmSync(join(dir.path, "a.ts"));
+    seen.push(worktreeState(git, dir.path));
+    expect(new Set(seen).size).toBe(5);
+    expect(objects(dir.path)).toBe(stored);
+    expect(git.run(["diff", "--cached", "--name-only"])).toBe("");
   });
 
-  it("is undefined outside a repository, or when git cannot add", () => {
+  it("looks inside a changed submodule", () => {
+    const { dir, git } = repo();
+    using _ = dir;
+    const sub = join(dir.path, "sub");
+    mkdirSync(sub);
+    const inner = gitIn(sub);
+    inner.run(["init", "-q"]);
+    writeFileSync(join(sub, "s.ts"), "1");
+    inner.run(["add", "."]);
+    inner.run(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "s"]);
+    git.run(["add", "sub"]);
+    const before = worktreeState(git, dir.path);
+    writeFileSync(join(sub, "s.ts"), "2");
+    expect(worktreeState(git, dir.path)).not.toBe(before);
+  });
+
+  it("is undefined outside a repository", () => {
     using dir = tmpDir();
-    expect(worktreeTree(gitIn(dir.path))).toBeUndefined();
-    expect(
-      worktreeTree({ run: (args) => (args[0] === "rev-parse" ? join(dir.path, "index") : undefined) }),
-    ).toBeUndefined();
+    expect(worktreeState(gitIn(dir.path), dir.path)).toBeUndefined();
   });
 });
 

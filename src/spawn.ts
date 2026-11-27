@@ -1,19 +1,23 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { tmpDir } from "./tmp.ts";
 
 /**
- * Child processes, run so that a deadline can always end them.
+ * Child processes, run so that nothing they start can outlive them.
  *
  * Each child starts `detached`: it leads a new process group, and its descendants inherit that
  * group unless they leave it themselves. Signalling `-pid` therefore reaches the whole tree at
  * once, including the grandchild that outlives a killed parent. Only groups this process started
- * are ever signalled.
+ * are ever signalled. A group still alive when its leader exits (a server a test forgot to stop) is
+ * ended then, and the result says so.
  *
- * Output goes to two temp files, unlinked before the child starts, rather than to pipes. A pipe
- * fills when the reader is busy, and the runner's thread is shared with in-process stages; a child
- * blocked writing to a full pipe can stall long enough to trip its own timeouts. A file never pushes
- * back, and an unlinked one leaves nothing behind if this process is killed.
+ * Detached children get neither the terminal's signals nor this process's death, so a watchdog
+ * holds the list of live groups on a pipe from this process: when the pipe closes, however this
+ * process ended (SIGKILL included), it ends every group still listed.
+ *
+ * Output goes to one temp file, unlinked before the child starts, rather than to pipes. A pipe fills
+ * when the reader is busy, and a child blocked writing to a full pipe can stall long enough to trip
+ * its own timeouts. A file never pushes back, and an unlinked one leaves nothing behind if this
+ * process is killed. stdout and stderr share it, so their lines stay in the order they were written.
  *
  * Exits are awaited as promises, never listened for as events, so an exit that happens before the
  * caller is ready is still seen.
@@ -24,8 +28,6 @@ export const TERM_GRACE_MS = 2000;
 const POLL_MS = 20;
 
 const live = new Set<number>();
-/** The groups started inside the current stage, so its deadline can end exactly those. */
-const owner = new AsyncLocalStorage<Set<number>>();
 
 export interface SpawnOptions {
   cwd: string;
@@ -42,10 +44,12 @@ export interface SpawnResult {
   code: number | null;
   /** The signal that ended the child, if one did. */
   signal: string | null;
-  stdout: string;
-  stderr: string;
+  /** stdout and stderr, interleaved as written. */
+  output: string;
   /** The abort signal fired before the child finished on its own. */
   aborted: boolean;
+  /** Processes the child started were still running when it exited, and were ended. */
+  leftovers: boolean;
   /** The child could not be started (not found, not executable). */
   error?: string;
 }
@@ -54,7 +58,7 @@ export interface SpawnResult {
 export async function spawnCaptured(argv: readonly string[], options: SpawnOptions): Promise<SpawnResult> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(options.env)) if (value !== undefined) env[key] = value;
-  using capture = captureFiles();
+  using capture = captureFile();
 
   let child: Bun.Subprocess;
   try {
@@ -63,41 +67,31 @@ export async function spawnCaptured(argv: readonly string[], options: SpawnOptio
       cwd: options.cwd,
       env,
       stdin: "ignore",
-      stdout: capture.stdout,
-      stderr: capture.stderr,
+      stdout: capture.fd,
+      stderr: capture.fd,
       detached: true,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return { code: null, signal: null, stdout: "", stderr: "", aborted: false, error: message };
+    return { code: null, signal: null, output: "", aborted: false, leftovers: false, error: message };
   }
 
   const pid = child.pid;
-  const mine = owner.getStore();
-  live.add(pid);
-  mine?.add(pid);
+  track(pid);
   try {
     const aborted = await Promise.race([child.exited.then(() => false), abortion(options.signal)]);
     if (aborted) await endGroups([pid], options.graceMs);
     await child.exited;
+    const leftovers = !aborted && groupAlive(pid);
+    if (leftovers) await endGroups([pid], options.graceMs);
     const endedBy = child.signalCode === null ? null : String(child.signalCode);
-    return { code: child.exitCode, signal: endedBy, ...capture.read(), aborted };
+    return { code: child.exitCode, signal: endedBy, output: capture.read(), aborted, leftovers };
   } finally {
-    live.delete(pid);
-    mine?.delete(pid);
+    untrack(pid);
   }
 }
 
-/** Run `work` so that every child it spawns can be ended together with {@link endOwned}. */
-export function withOwnedGroups<T>(work: () => Promise<T>): { result: Promise<T>; groups: Set<number> } {
-  const groups = new Set<number>();
-  return { result: owner.run(groups, work), groups };
-}
-
-/** End the groups in `groups` (a stage's), returning any that survived SIGKILL. */
-export const endOwned = (groups: Set<number>, graceMs?: number): Promise<number[]> => endGroups([...groups], graceMs);
-
-/** End every group this process started and has not seen exit. For the run's deadline and Ctrl-C. */
+/** End every group this process started and has not seen end. For the run's deadline and Ctrl-C. */
 export const endAll = (graceMs?: number): Promise<number[]> => endGroups([...live], graceMs);
 
 /** Groups still running. */
@@ -149,20 +143,55 @@ function abortion(signal: AbortSignal | undefined): Promise<boolean> {
   });
 }
 
-/** Two unlinked temp files, readable through their descriptors until disposed. */
-function captureFiles(): { stdout: number; stderr: number; read(): { stdout: string; stderr: string } } & Disposable {
+/**
+ * Reads `+ <pid>` and `- <pid>` lines until its stdin closes, then ends the groups still listed. A
+ * group is listed only while this process knows it is running, so a reused pid is never signalled.
+ */
+const WATCHDOG = `live=" "
+while read -r op pid; do
+  case $op in
+    +) live="$live$pid " ;;
+    -) case $live in *" $pid "*) live="\${live%% $pid *} \${live#* $pid }" ;; esac ;;
+  esac
+done
+[ "$live" = " " ] && exit 0
+for p in $live; do kill -TERM -"$p" 2>/dev/null; done
+sleep ${TERM_GRACE_MS / 1000}
+for p in $live; do kill -KILL -"$p" 2>/dev/null; done`;
+
+let watchdog: Bun.FileSink | undefined;
+
+function tell(line: string): void {
+  if (watchdog === undefined) {
+    const dog = Bun.spawn({
+      cmd: ["sh", "-c", WATCHDOG],
+      stdin: "pipe",
+      stdout: "ignore",
+      stderr: "ignore",
+      detached: true,
+    });
+    dog.unref();
+    watchdog = dog.stdin;
+  }
+  watchdog.write(`${line}\n`);
+  watchdog.flush();
+}
+
+function track(pid: number): void {
+  live.add(pid);
+  tell(`+ ${pid}`);
+}
+
+function untrack(pid: number): void {
+  live.delete(pid);
+  tell(`- ${pid}`);
+}
+
+/** One unlinked temp file, readable through its descriptor until disposed. */
+function captureFile(): { fd: number; read(): string } & Disposable {
   using dir = tmpDir("capture-");
-  const stdout = openSync(dir.join("stdout"), "w+");
-  const stderr = openSync(dir.join("stderr"), "w+");
-  return {
-    stdout,
-    stderr,
-    read: () => ({ stdout: readAll(stdout), stderr: readAll(stderr) }),
-    [Symbol.dispose]: () => {
-      closeSync(stdout);
-      closeSync(stderr);
-    },
-  };
+  const fd = openSync(dir.join("output"), "w+");
+  return { fd, read: () => readAll(fd), [Symbol.dispose]: () => closeSync(fd) };
 }
 
 /** The file's whole content, by positional reads, so the shared offset the child writes at never moves. */

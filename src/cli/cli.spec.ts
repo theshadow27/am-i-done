@@ -69,6 +69,22 @@ describe("am-i-done", () => {
     }
   });
 
+  it("refuses a mode no stage declares, two modes at once, and a core count that is not one", async () => {
+    using dir = project();
+    await expect(amIDone(["--mode", "pre-psuh"], io(dir.path))).rejects.toThrow(
+      'no stage declares mode "pre-psuh". Modes: ci, default, pre-commit, pre-push',
+    );
+    await expect(amIDone(["--pre-push", "--pre-commit"], io(dir.path))).rejects.toThrow(
+      "one mode at a time: pre-commit, pre-push",
+    );
+    for (const cores of ["banana", "0", "1.5"])
+      await expect(amIDone(["--cores", cores], io(dir.path))).rejects.toThrow(
+        `--cores takes a whole number of cores, not "${cores}"`,
+      );
+    using custom = project({ "scripts/stages/second.stage.ts": STAGE("second", "true", ', modes: ["nightly"]') });
+    expect(await amIDone(["--mode", "nightly", "--list"], io(custom.path))).toBe(0);
+  });
+
   it("lists the plan without running it", async () => {
     using dir = project();
     const run = io(dir.path);
@@ -129,14 +145,14 @@ describe("stripEnv", () => {
 
 describe("runCli", () => {
   const fake = (argv: string[]) => {
-    const handlers: Array<() => void> = [];
+    const handlers = new Map<string, () => void>();
     const exits: number[] = [];
     const proc: CliProcess = {
       argv: ["bun", "cli", ...argv],
       env: {},
       stdout: {},
       cwd: () => "/",
-      once: (_signal, listener) => handlers.push(listener),
+      on: (event, listener) => handlers.set(event, listener),
       exit: (code) => void exits.push(code),
     };
     return { proc, handlers, exits };
@@ -169,17 +185,50 @@ describe("runCli", () => {
     expect(console.lines).toEqual(["error bad config", "error plain"]);
   });
 
-  it("aborts on a signal and exits 130", async () => {
-    const { proc, handlers, exits } = fake([]);
+  it("aborts on the first signal and exits 130; exits at once on the second", async () => {
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+      const { proc, handlers, exits } = fake([]);
+      await runCli(
+        async (_argv, cliIo) => {
+          handlers.get(signal)?.();
+          const aborted = cliIo.interrupt?.aborted;
+          handlers.get(signal)?.();
+          return aborted ? 1 : 0;
+        },
+        proc,
+        recordingLogger(),
+      );
+      expect(exits).toEqual([130, 130]);
+    }
+  });
+
+  it("fails an exit that comes before the command returns, whatever its code", async () => {
+    const { proc, handlers } = fake([]);
+    const console = recordingLogger();
     await runCli(
-      async (_argv, cliIo) => {
-        handlers[0]?.();
-        return cliIo.interrupt?.aborted ? 1 : 0;
+      async () => {
+        handlers.get("exit")?.();
+        return 0;
       },
       proc,
-      recordingLogger(),
+      console,
     );
-    expect(exits).toEqual([130]);
+    expect(proc.exitCode).toBe(1);
+    expect(console.text()).toContain("something called process.exit");
+    proc.exitCode = 0;
+    handlers.get("exit")?.();
+    expect(proc.exitCode).toBe(0);
+  });
+
+  it("as a real process, a stage module calling process.exit(0) cannot pass the gate", async () => {
+    using dir = project({ "scripts/stages/quit.stage.ts": "process.exit(0);\nexport default {};\n" });
+    const gate = Bun.spawn(["bun", join(import.meta.dir, "../../bin/am-i-done.ts")], {
+      cwd: dir.path,
+      env: { PATH: process.env["PATH"] },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(await gate.exited).toBe(1);
   });
 });
 
@@ -202,6 +251,24 @@ describe("doing-it-wrong", () => {
     expect(await doingItWrong(["--all"], run)).toBe(1);
     expect(run.console.lines[0]).toStartWith("error ✗ no-todo (1)");
     expect(await doingItWrong(["--rule", "no-todo", "src/a.ts"], io(dirty.path))).toBe(0);
+  });
+
+  it("reads paths against the working directory, and fails one that matches nothing", async () => {
+    using dirty = project({ "src/b.ts": "TODO();\n", "srcb/c.ts": "TODO();\n" });
+    for (const [cwd, path] of [
+      [dirty.path, "./src"],
+      [dirty.path, "src/"],
+      [join(dirty.path, "src"), "."],
+      [join(dirty.path, "src"), "b.ts"],
+    ] as const) {
+      const run = io(cwd);
+      expect(await doingItWrong([path], run)).toBe(1);
+      expect(run.console.text()).toContain("src/b.ts:1:1");
+      expect(run.console.text()).not.toContain("srcb/");
+    }
+    const typo = io(dirty.path);
+    expect(await doingItWrong(["scr"], typo)).toBe(1);
+    expect(typo.console.text()).toContain('"scr" matches no file the rules check');
   });
 });
 

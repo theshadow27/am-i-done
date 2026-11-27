@@ -1,3 +1,4 @@
+import { relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { loadConfig } from "../config.ts";
 import { loadRules, runEngine } from "../engine/engine.ts";
@@ -43,7 +44,7 @@ export async function doingItWrong(argv: string[], io: Io): Promise<number> {
   const result = await runEngine(config, set, {
     today: today(),
     ...(values.rule === undefined ? {} : { only: values.rule }),
-    ...(positionals.length === 0 ? {} : { paths: positionals }),
+    ...(positionals.length === 0 ? {} : { paths: positionals.map((p) => relative(config.root, resolve(io.cwd, p))) }),
   });
   const failed = result.violations.length > 0 || result.problems.length > 0;
   (failed ? io.console.error : io.console.info)(formatResult(result, { all: values.all ?? false, style }));

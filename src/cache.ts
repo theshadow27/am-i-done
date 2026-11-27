@@ -1,15 +1,14 @@
-import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpDir } from "./tmp.ts";
+import { dotenvLines, envLines, fileHash, type Git, gitIn, sha } from "./fingerprint.ts";
 
 /**
  * The local skip: a run whose whole state matches a recent pass is not run again.
  *
- * The state is more than the source. A recorded pass is keyed on the working tree (tracked and
- * untracked files git does not ignore), Bun's version, the OS and time zone, the context and mode,
- * HEAD, what `bun install` resolved, every root `.env*` file, the caller's environment, and the
- * date. Any change runs the gate. A pass is reused for at most `max_age_minutes`, never in CI, and
+ * The state is more than the source. A recorded pass is keyed on HEAD and the working tree's
+ * difference from it (tracked and untracked files git does not ignore, submodules too), Bun's
+ * version, the OS and time zone, the context and mode, what `bun install` resolved, every root
+ * `.env*` file, the caller's environment, and the date. Any change runs the gate. A pass is reused for at most `max_age_minutes`, never in CI, and
  * only when the tree did not change while it ran (a fixer rewrote files): that run is not recorded.
  *
  * Not covered, by design: a hand-edited file inside node_modules (names and links are read, not
@@ -19,42 +18,31 @@ import { tmpDir } from "./tmp.ts";
 export const PASSES_FILE = "am-i-done-passes";
 export const PASSES_KEPT = 50;
 
-/** Variables a shell rewrites for every command; hashing them would make every run unique. */
-const VOLATILE_ENV = new Set(["_", "PWD", "OLDPWD", "SHLVL"]);
+/** Fields before the path in a `git status --porcelain=v2` entry, by its kind. */
+const FIELDS_BEFORE_PATH: Record<string, number> = { "1": 8, u: 10, "?": 1 };
 
-export interface Git {
-  /** Trimmed stdout, or `undefined` on a non-zero exit. */
-  run(args: string[], env?: Record<string, string>): string | undefined;
-}
-
-/** git in `root`, ignoring a hook's GIT_* variables. */
-export function gitIn(root: string): Git {
-  const base = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
-  return {
-    run(args, env = {}) {
-      const r = Bun.spawnSync(["git", ...args], {
-        cwd: root,
-        env: { ...base, ...env },
-        stdout: "pipe",
-        stderr: "ignore",
-      });
-      return r.exitCode === 0 ? r.stdout.toString().trim() : undefined;
-    },
-  };
-}
-
-const sha = (text: string) => createHash("sha256").update(text).digest("hex");
-
-/** The working tree as a git tree id, untracked files included, without touching the real index. */
-export function worktreeTree(git: Git): string | undefined {
-  const index = git.run(["rev-parse", "--path-format=absolute", "--git-path", "index"]);
-  if (index === undefined) return undefined;
-  using dir = tmpDir("index-");
-  const scratch = join(dir.path, "index");
-  if (existsSync(index)) copyFileSync(index, scratch);
-  const env = { GIT_INDEX_FILE: scratch };
-  if (git.run(["add", "-A"], env) === undefined) return undefined;
-  return git.run(["write-tree"], env);
+/**
+ * The working tree's difference from HEAD: every changed, deleted or untracked file git does not
+ * ignore, with a hash of what is on disk now, and the same for each changed submodule. Read from
+ * `git status`, which writes nothing (a scratch-index `git add` would put every untracked file into
+ * the object store on every run).
+ */
+export function worktreeState(git: Git, root: string): string | undefined {
+  const status = git.run(["status", "--porcelain=v2", "-z", "--untracked-files=all", "--no-renames"], {
+    GIT_OPTIONAL_LOCKS: "0",
+  });
+  if (status === undefined) return undefined;
+  const lines = status
+    .split("\0")
+    .filter(Boolean)
+    .map((entry) => {
+      const fields = entry.split(" ");
+      const path = fields.slice(FIELDS_BEFORE_PATH[fields[0] as string] ?? 1).join(" ");
+      const submodule = fields[0] !== "?" && fields[2]?.startsWith("S") === true;
+      const inner = submodule ? (worktreeState(gitIn(join(root, path)), join(root, path)) ?? "unreadable") : "";
+      return `${fields.slice(0, 2).join(" ")} ${path}=${submodule ? inner : fileHash(join(root, path))}`;
+    });
+  return sha([`head=${git.run(["rev-parse", "--verify", "-q", "HEAD"]) ?? "none"}`, ...lines.sort()].join("\n"));
 }
 
 const listing = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir).sort() : []);
@@ -89,26 +77,18 @@ export interface StateInput {
 
 /** The key a pass is recorded under, or `undefined` when the tree cannot be read (so the run goes ahead). */
 export function stateKey(root: string, git: Git, input: StateInput): string | undefined {
-  const tree = worktreeTree(git);
+  const tree = worktreeState(git, root);
   if (tree === undefined) return undefined;
-  const dotenv = listing(root)
-    .filter((name) => name.startsWith(".env"))
-    .map((name) => `${name}=${sha(readFileSync(join(root, name), "utf8"))}`);
-  const env = Object.keys(input.env)
-    .filter((name) => !VOLATILE_ENV.has(name))
-    .sort()
-    .map((name) => `${name}=${input.env[name]}`);
   const parts = [
     `tree=${tree}`,
-    `head=${git.run(["rev-parse", "--verify", "-q", "HEAD"]) ?? "none"}`,
     `bun=${Bun.version}`,
     `os=${process.platform}`,
     `tz=${Intl.DateTimeFormat().resolvedOptions().timeZone}`,
     `context=${input.context}`,
     `mode=${input.mode}`,
     `node_modules=${nodeModulesFingerprint(root)}`,
-    `dotenv=${sha(dotenv.join("\n"))}`,
-    `env=${sha(env.join("\0"))}`,
+    `dotenv=${sha(dotenvLines(root).join("\n"))}`,
+    `env=${sha(envLines(input.env).join("\0"))}`,
     `date=${input.today}`,
   ];
   return sha(parts.join("\n")).slice(0, 32);

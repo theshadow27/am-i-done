@@ -64,7 +64,7 @@ export async function loadRules(config: Config, builtinDir: string = BUILTIN_RUL
 export interface EngineOptions {
   /** Only these rules. */
   only?: readonly string[];
-  /** Only files under these path prefixes. */
+  /** Only files at or under these paths, relative to the root (`""` is the root). Each must match a file. */
   paths?: readonly string[];
   /** Today, `YYYY-MM-DD`, for `warnUntil`. */
   today: string;
@@ -90,7 +90,8 @@ export async function runEngine(config: Config, set: RuleSet, options: EngineOpt
   const unknown = (options.only ?? []).filter((id) => !set.rules.some((r) => r.id === id));
   if (unknown.length > 0) throw new Error(`no rule named ${unknown.map((id) => `"${id}"`).join(", ")}`);
   const rules = options.only ? set.rules.filter((r) => options.only?.includes(r.id)) : set.rules;
-  const files = await loadProject(config, set, rules, options.paths);
+  const paths = options.paths?.map((p) => p.replace(/\/+$/, ""));
+  const files = await loadProject(config, set, rules, paths);
   const parser = rules.some((r) => r.type === "check" && r.ast)
     ? chooseParser(config.rules.parser, config.root)
     : undefined;
@@ -99,7 +100,9 @@ export async function runEngine(config: Config, set: RuleSet, options: EngineOpt
   const ws = workspace(config.root, files, { requireIssue, ...(parser === undefined ? {} : { parser }) });
   const { violations, warnings, counts, crashes } = scan(rules, ws, config, options.today);
   const full = options.only === undefined && options.paths === undefined;
+  const unmatched = (paths ?? []).filter((p) => ![...files.keys()].some((path) => under(path, p)));
   const problems = [
+    ...unmatched.map((p) => `"${p || "."}" matches no file the rules check`),
     ...crashes,
     ...(full ? liveness(rules, counts, files) : []),
     ...checkFixtures(rules, loadFixtures(set.dirs), set.known, {
@@ -169,6 +172,9 @@ export function liveness(
   });
 }
 
+/** `path` is `dir` or inside it. */
+const under = (path: string, dir: string): boolean => dir === "" || path === dir || path.startsWith(`${dir}/`);
+
 /** Every file some rule wants, read once. Rule fixtures and `[rules] exclude` are left out. */
 async function loadProject(
   config: Config,
@@ -183,7 +189,7 @@ async function loadProject(
       matchesAny(wanted, path) &&
       !matchesAny(config.rules.exclude, path) &&
       !fixtureDirs.some((dir) => path.startsWith(dir)) &&
-      (paths === undefined || paths.some((p) => path.startsWith(p))),
+      (paths === undefined || paths.some((p) => under(path, p))),
   );
   const contents = await Promise.all(selected.map((path) => Bun.file(join(config.root, path)).text()));
   return new Map(selected.map((path, i) => [path, fileMeta(config.root, path, contents[i] ?? "")]));

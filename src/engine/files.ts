@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { extname, join } from "node:path";
+import { gitIn } from "../fingerprint.ts";
 import type { FileMeta } from "./rule.ts";
 
 const SCRIPT_LOADERS: Record<string, Bun.JavaScriptLoader> = {
@@ -22,16 +23,9 @@ const NEVER = /(?:^|\/)(?:node_modules|\.git)\//;
  * under `node_modules` or `.git`.
  */
 export function listFiles(root: string): string[] {
-  // A git hook's GIT_DIR / GIT_INDEX_FILE would point this at the hook's index, not the tree.
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
-  const git = Bun.spawnSync(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
-    cwd: root,
-    env,
-    stdout: "pipe",
-    stderr: "ignore",
-  });
-  if (git.exitCode === 0) {
-    const listed = new Set(git.stdout.toString().split("\0").filter(Boolean));
+  const git = gitIn(root).run(["ls-files", "-z", "--cached", "--others", "--exclude-standard"]);
+  if (git !== undefined) {
+    const listed = new Set(git.split("\0").filter(Boolean));
     return [...listed].filter((path) => !NEVER.test(path) && existsSync(join(root, path))).sort();
   }
   return [...new Bun.Glob("**/*").scanSync({ cwd: root, dot: true })].filter((path) => !NEVER.test(path)).sort();

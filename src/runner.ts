@@ -1,8 +1,11 @@
+import { existsSync, readFileSync } from "node:fs";
 import { availableParallelism, loadavg } from "node:os";
-import { bufferedLogger, formatDuration, type Style, silentLogger } from "./log.ts";
+import { bufferedLogger, formatDuration, type Style } from "./log.ts";
 import { describeFindings, scanOutput } from "./output-guard.ts";
 import { schedule } from "./scheduler.ts";
-import { endAll, endOwned, spawnCaptured, withOwnedGroups } from "./spawn.ts";
+import { endAll, spawnCaptured } from "./spawn.ts";
+import { stageArgv } from "./stage-process.ts";
+import { tmpDir } from "./tmp.ts";
 import type { Context, Logger, Stage, StageOptions, StageResult } from "./types.ts";
 
 export type Rerun = "diagnose" | "off" | "pass";
@@ -13,6 +16,8 @@ export interface PlannedStage {
   stage: Stage;
   /** Indexes, into the plan, of the stages that must pass first. */
   deps: readonly number[];
+  /** The module the stage came from: where a function stage's process finds it. */
+  module?: string;
 }
 
 export interface RunOptions {
@@ -55,6 +60,8 @@ export interface RunReport {
   durationMs: number;
   /** The run's own deadline ended it. */
   timedOut: boolean;
+  /** Ctrl-C (or a signal) ended it. */
+  interrupted: boolean;
 }
 
 /** One execution of a stage's command. `final`: running it again cannot change the answer. */
@@ -111,21 +118,22 @@ export async function runStages(plan: readonly PlannedStage[], options: RunOptio
         // Side by side, each stage's log is held and printed whole when it ends, so none interleave.
         const held = budget > 1 ? bufferedLogger(options.log) : undefined;
         try {
-          const stage = plan[i]?.stage as Stage;
-          const outcome = await runStage(stage, i + 1, plan.length, run.signal, held ?? options.log, options);
+          const planned = plan[i] as PlannedStage;
+          const outcome = await runStage(planned, i + 1, plan.length, run.signal, held ?? options.log, options);
           outcomes[i] = outcome;
           return outcome.status !== "fail";
         } finally {
           held?.flush();
         }
       },
-      { failFast: options.failFast },
+      { failFast: options.failFast, signal: run.signal },
     );
   } finally {
     clearTimeout(deadline);
     options.interrupt?.removeEventListener("abort", onInterrupt);
+    ending ??= endAll();
   }
-  for (const pid of (await ending) ?? []) options.log.error(`process group ${pid} survived SIGKILL`);
+  for (const pid of await ending) options.log.error(`process group ${pid} survived SIGKILL`);
 
   const final = plan.map(
     ({ stage }, i): StageOutcome => outcomes[i] ?? { id: stage.id, status: "blocked", durationMs: 0, warnings: [] },
@@ -135,13 +143,14 @@ export async function runStages(plan: readonly PlannedStage[], options: RunOptio
     outcomes: final,
     durationMs: performance.now() - started,
     timedOut: run.signal.aborted && run.signal.reason !== "interrupted",
+    interrupted: run.signal.reason === "interrupted",
   };
   summarize(report, options);
   return report;
 }
 
 async function runStage(
-  stage: Stage,
+  { stage, module }: PlannedStage,
   n: number,
   total: number,
   runSignal: AbortSignal,
@@ -160,9 +169,9 @@ async function runStage(
   }
 
   const timeoutMs = stage.timeoutMs ?? options.stageTimeoutMs;
-  const attempt = (logger: Logger) => execute(stage, { ...opts, logger }, withTimeout(runSignal, timeoutMs));
-  const first = await attempt(log);
-  const { success, warnings } = await rerunIfAllowed(stage.id, first, () => attempt(silentLogger), options);
+  const attempt = () => execute(stage, module, opts, withTimeout(runSignal, timeoutMs));
+  const first = await attempt();
+  const { success, warnings } = await rerunIfAllowed(stage.id, first, attempt, options);
 
   const durationMs = performance.now() - begun;
   const blocking = stage.warnUntil === undefined || options.today >= stage.warnUntil;
@@ -253,9 +262,14 @@ function summarize(report: RunReport, options: RunOptions): void {
     return;
   }
   const failed = report.outcomes.filter((o) => o.status === "fail").map((o) => o.id);
-  const line = report.timedOut
-    ? `❌ Not done: the run hit its deadline (${time})`
-    : `❌ Not done: ${failed.length > 0 ? failed.join(", ") : "stopped before every stage ran"} (${time})`;
+  const why = report.timedOut
+    ? "the run hit its deadline"
+    : report.interrupted
+      ? "interrupted"
+      : failed.length > 0
+        ? failed.join(", ")
+        : "stopped before every stage ran";
+  const line = `❌ Not done: ${why} (${time})`;
   log.error(style.bold(style.red(line)));
 }
 
@@ -269,6 +283,7 @@ function baseOptions(stage: Stage, signal: AbortSignal, logger: Logger, options:
     context: options.context,
     mode: options.mode,
     verbose: options.verbose,
+    failOnOutput: stage.failOnOutput ?? [],
   };
 }
 
@@ -300,76 +315,71 @@ function withTimeout(signal: AbortSignal, ms: number): AbortSignal {
 
 const reasonOf = (signal: AbortSignal): string => String(signal.reason);
 
-async function execute(stage: Stage, options: StageOptions, signal: AbortSignal): Promise<Attempt> {
+async function execute(
+  stage: Stage,
+  module: string | undefined,
+  options: StageOptions,
+  signal: AbortSignal,
+): Promise<Attempt> {
+  // A stage already waiting when the run ended must not start: it would run unwatched.
+  if (signal.aborted) return { success: false, output: "", reason: reasonOf(signal), warnings: [], final: true };
   const attempt =
     typeof stage.command === "function"
-      ? await executeFunction(stage.command, { ...options, signal }, signal)
-      : await executeCommand(argvOf(stage.command, options.args), options, signal);
+      ? await executeFunction(stage.id, module, options, signal)
+      : await executeCommand(stage.id, argvOf(stage.command, options.args), options, signal);
   if (!attempt.success || stage.failOnOutput === undefined) return attempt;
   const findings = scanOutput(attempt.output, stage.failOnOutput);
   if (findings.length === 0) return attempt;
   return { ...attempt, success: false, final: true, reason: describeFindings(findings) };
 }
 
-async function executeCommand(argv: string[], options: StageOptions, signal: AbortSignal): Promise<Attempt> {
-  const r = await spawnCaptured(argv, { cwd: options.root, env: options.env, signal });
-  const output = [r.stdout, r.stderr].filter((s) => s.length > 0).join("\n");
-  if (r.error !== undefined)
-    return { success: false, output, reason: `could not start: ${r.error}`, warnings: [], final: true };
-  if (r.aborted) return { success: false, output, reason: reasonOf(signal), warnings: [], final: true };
-  if (r.code === 0) return { success: true, output, warnings: [], final: false };
-  const reason = r.code === null ? `killed by ${r.signal}` : `exit code ${r.code}`;
-  return { success: false, output, reason, warnings: [], final: false };
-}
-
-/**
- * Run an in-process stage. Its log is held and replayed only if it fails (or under `--verbose`),
- * and a deadline ends every child it started, since the function itself cannot be stopped.
- */
-async function executeFunction(
-  fn: (options: StageOptions) => Promise<StageResult | boolean | undefined>,
+async function executeCommand(
+  id: string,
+  argv: string[],
   options: StageOptions,
   signal: AbortSignal,
 ): Promise<Attempt> {
-  const held = bufferedLogger(options.logger);
-  const { result, groups } = withOwnedGroups(() => fn({ ...options, logger: held }));
-  const settled = await Promise.race([
-    result.then(normalize, (error: unknown) => ({
-      success: false,
-      output: "",
-      reason: describeThrown(error),
-      warnings: [],
-    })),
-    new Promise<undefined>((resolve) => {
-      if (signal.aborted) resolve(undefined);
-      signal.addEventListener("abort", () => resolve(undefined), { once: true });
-    }),
-  ]);
-  if (settled === undefined) {
-    await endOwned(groups);
-    held.flush();
-    return { success: false, output: "", reason: reasonOf(signal), warnings: [], final: true };
+  const r = await spawnCaptured(argv, { cwd: options.root, env: options.env, signal });
+  const { output } = r;
+  const warnings = r.leftovers ? [`${id} left processes running when it exited; they were ended`] : [];
+  if (r.error !== undefined)
+    return { success: false, output, reason: `could not start: ${r.error}`, warnings, final: true };
+  if (r.aborted) return { success: false, output, reason: reasonOf(signal), warnings, final: true };
+  if (r.code === 0) return { success: true, output, warnings, final: false };
+  const reason = r.code === null ? `killed by ${r.signal}` : `exit code ${r.code}`;
+  return { success: false, output, reason, warnings, final: false };
+}
+
+/**
+ * Run a function stage in its own process (see `stage-process.ts`), so its deadline ends it like a
+ * command. Its log is that process's output: shown when it fails, or under `--verbose`.
+ */
+async function executeFunction(
+  id: string,
+  module: string | undefined,
+  options: StageOptions,
+  signal: AbortSignal,
+): Promise<Attempt> {
+  if (module === undefined) {
+    const reason = "a function stage must be the default export of a *.stage.ts module";
+    return { success: false, output: "", reason, warnings: [], final: true };
   }
-  if (!settled.success || options.verbose) held.flush();
-  return { ...settled, final: false };
-}
-
-function normalize(value: StageResult | boolean | undefined): Omit<Attempt, "final"> {
-  if (value === undefined || value === true) return { success: true, output: "", warnings: [] };
-  if (value === false) return { success: false, output: "", warnings: [] };
+  using dir = tmpDir("stage-");
+  const resultPath = dir.join("result.json");
+  const { args, root, context, mode, verbose } = options;
+  const argv = stageArgv({ module, id, args, root, context, mode, verbose, result: resultPath });
+  const ran = await executeCommand(id, argv, options, signal);
+  if (ran.final) return ran;
+  if (!existsSync(resultPath)) {
+    const reason = `exited (${ran.reason ?? "exit code 0"}) without returning a result`;
+    return { ...ran, success: false, reason };
+  }
+  const result = JSON.parse(readFileSync(resultPath, "utf8")) as StageResult;
   return {
-    success: value.success,
-    output: value.output ?? "",
-    warnings: value.warnings ?? [],
-    ...(value.error === undefined ? {} : { reason: value.error }),
+    success: result.success,
+    output: [ran.output.trimEnd(), result.output ?? ""].filter(Boolean).join("\n"),
+    warnings: [...ran.warnings, ...(result.warnings ?? [])],
+    final: false,
+    ...(result.error === undefined ? {} : { reason: result.error }),
   };
-}
-
-/** What a throw says: a subprocess error's own output when it has some, else the message, else the value. */
-export function describeThrown(error: unknown): string {
-  if (!(error instanceof Error)) return String(error);
-  const { stderr, stdout } = error as Error & { stderr?: unknown; stdout?: unknown };
-  const text = (v: unknown) => (typeof v === "string" || v instanceof Uint8Array ? v.toString().trim() : "");
-  const output = text(stderr) || text(stdout);
-  return output ? `${error.message}\n${output}` : error.message || error.name;
 }

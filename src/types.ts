@@ -15,11 +15,19 @@ export interface StageOptions {
   logger: Logger;
   /** The project root: the directory holding `done.toml`. */
   root: string;
-  /** Aborted when the stage's deadline or the run's deadline passes, or the run is interrupted. */
+  /**
+   * Aborted when the stage should stop. A function stage runs in a process of its own, which its
+   * deadline ends outright, so there this never fires; pass it on to what the stage starts anyway.
+   */
   signal: AbortSignal;
   context: Context;
   mode: string;
   verbose: boolean;
+  /**
+   * The output rules the runner applies once the stage returns. A stage that records a pass of its
+   * own (a cache) must apply them first, or a run they fail is remembered as a pass.
+   */
+  failOnOutput: readonly OutputRule[];
 }
 
 export interface StageResult {
@@ -31,8 +39,11 @@ export interface StageResult {
   output?: string;
 }
 
-/** An in-process stage. `undefined` (or `true`) means it passed; `false` means it failed. */
-export type StageFunction = (options: StageOptions) => Promise<StageResult | boolean | undefined>;
+/**
+ * A stage written as a function. `true` means it passed, `false` that it failed. It runs in a `bun`
+ * process of its own, so a deadline can end it and a `process.exit` in it ends only it.
+ */
+export type StageFunction = (options: StageOptions) => Promise<StageResult | boolean>;
 
 /**
  * Per-context override. `false` skips the stage in that context; a function may rewrite the options
@@ -58,7 +69,7 @@ export interface Stage {
   /** Stable kebab-case id: what `--only`, `after`, `before` and `[stages] skip` name. */
   id: string;
   description: string;
-  /** A string is split on whitespace and run without a shell; an array is the argv itself. */
+  /** The argv, run without a shell; a string is split on whitespace. Or a {@link StageFunction}. */
   command: string | readonly string[] | StageFunction;
   /** Default `"check"`. */
   phase?: Phase;

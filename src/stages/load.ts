@@ -49,8 +49,11 @@ export interface StagePlan {
  */
 export async function planStages(config: Config, mode: string, builtinDir: string = BUILTIN_DIR): Promise<StagePlan> {
   const { load, recommended, skip, dirs } = config.stages;
-  const builtins = (await loadModules([builtinDir], "stage", stageSchema, builtinDir)).map((m) => m.value);
-  const local = (await loadModules(dirs, "stage", stageSchema, config.root)).map((m) => m.value);
+  const builtinModules = await loadModules([builtinDir], "stage", stageSchema, builtinDir);
+  const localModules = await loadModules(dirs, "stage", stageSchema, config.root);
+  const modules = new Map([...builtinModules, ...localModules].map((m) => [m.value, m.path]));
+  const builtins = builtinModules.map((m) => m.value);
+  const local = localModules.map((m) => m.value);
   const builtinIds = new Set(builtins.map((s) => s.id));
   const localIds = new Set(local.map((s) => s.id));
   const typos = [
@@ -65,5 +68,6 @@ export async function planStages(config: Config, mode: string, builtinDir: strin
   const capable = await Promise.all(inMode.map(async (s) => (s.enabled ? s.enabled(config.root) : true)));
   const stages = inMode.filter((_, i) => capable[i]);
   if (stages.length === 0) throw new Error(`no stages to run in mode "${mode}"`);
-  return { plan: order(stages, new Set([...builtinIds, ...localIds])), all };
+  const plan = order(stages, new Set([...builtinIds, ...localIds]));
+  return { plan: plan.map((p) => ({ ...p, module: modules.get(p.stage) as string })), all };
 }

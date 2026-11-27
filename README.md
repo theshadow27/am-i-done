@@ -60,7 +60,10 @@ rerun part of it; the failure message prints the exact command.
 
 - **Deadlines.** Each stage has a time limit (`timeout_seconds`, default 300) and so does the run
   (`deadline_seconds`, default 1200). When one passes, the stage's whole process tree is killed,
-  grandchildren included, and the failure says which stage was running.
+  grandchildren included, and the failure says which stage was running. A function stage runs in a
+  process of its own, so the same holds for one that blocks.
+- **Nothing left running.** Processes a stage leaves behind are ended when it exits, with a warning.
+  If the gate itself is killed (a closed terminal, SIGKILL), a watchdog ends what it started.
 - **No flakes.** A failing stage is run once more to see whether the failure repeats, and fails
   either way: a test that passes only the second time is a bug, and the message says so.
   `[run] rerun = "pass"` loosens this; `"off"` skips the second run.
@@ -78,19 +81,20 @@ fails. A passing run costs a few lines of context.
 
 ### The local skip
 
-A local rerun of a state that passed in the last hour is skipped. The state is the working tree
-(untracked files included) plus Bun's version, the OS and time zone, HEAD, what `bun install`
-resolved, every `.env*` file, the environment and the date, so any change runs the gate again. It
+A local rerun of a state that passed in the last hour is skipped. The state is HEAD and every
+changed or untracked file git does not ignore (read from `git status`, so nothing is written to the
+repository), plus Bun's version, the OS and time zone, what `bun install` resolved, every `.env*` file, the environment and the date, so any change runs the gate again. It
 never applies in CI. `--no-cache` runs anyway; `[cache] skip = false` turns it off.
 
 ### The spec cache (opt-in)
 
 With `[cache] specs = true`, the `test` stage runs only the specs whose inputs changed since they
-last passed. A spec's inputs are every project file it imports, transitively, plus any project-local
-test preload, Bun's version, the lockfile, `bunfig.toml`, `package.json`, `tsconfig.json`,
-`done.toml` and the environment. It cannot see a file a spec reads without importing it (a fixture
-opened with `fs`), which is why it is off by default. It never applies in CI, nor when the stage has
-arguments of its own, such as `--coverage`, which needs the whole suite.
+last passed. A spec's inputs are every project file it imports, transitively (JSON and other data
+included), plus any project-local test preload, Bun's version, the lockfile, `bunfig.toml`,
+`package.json`, `tsconfig.json`, `done.toml`, every `.env*` file and the environment. It cannot see
+a file a spec reads without importing it (a fixture opened with `fs`), which is why it is off by
+default. It never applies in CI, nor when the stage has arguments of its own, nor when
+`bunfig.toml` measures coverage, which needs the whole suite.
 
 ## Stages
 
@@ -115,10 +119,12 @@ Phases run in order, and stages within a phase run side by side within the core 
 `writes: ["*"]`). A project stage with a built-in's id replaces the built-in. Per-context behaviour
 uses `ci`, `ai` and `sh`: `false` skips the stage there, and a function can rewrite its arguments.
 
-An in-process stage is an `async` function that returns `true`, `false`, or
-`{ success, error?, warnings?, output? }`. It receives `{ root, args, env, logger, signal, context,
-mode, verbose }`. `signal` aborts at its deadline, and `spawnCaptured` (exported) starts child
-processes the deadline can kill.
+A function stage is an `async` function that returns `true`, `false`, or
+`{ success, error?, warnings?, output? }`; anything else fails. It receives `{ root, args, env,
+logger, signal, context, mode, verbose, failOnOutput }`. It runs in a `bun` process of its own, which
+imports its module, so its deadline ends it like any command and a `process.exit` in it ends only
+it (and fails it). Its log is shown when it fails. A stage that remembers a pass of its own (a
+cache) checks `failOnOutput` first. `spawnCaptured` (exported) runs a command with the same care.
 
 ## Rules
 

@@ -13,13 +13,14 @@ Nothing is left uncovered or excluded to reach it; if a line cannot be covered, 
 
 - `src/runner.ts`: runs a plan of stages: deadlines, rerun policy, `warnUntil`, output guard.
 - `src/scheduler.ts`: pure; dependencies, path conflicts, core budget.
-- `src/spawn.ts`: children in their own process groups, output to unlinked files.
+- `src/spawn.ts`: children in their own process groups, output to unlinked files, a watchdog.
+- `src/stage-process.ts`: where a function stage runs, a `bun` process of its own.
 - `src/stages/`: autoload (`load.ts`), derived order (`order.ts`), built-ins (`builtin/*.stage.ts`).
 - `src/engine/`: rule DSL (`rule.ts`), dispatch and suppression (`evaluate.ts`, `suppress.ts`),
   lexer (`mask.ts`), syntax trees (`ast.ts`, held to one shape across parsers by `ast.spec.ts` over
   `ast-corpus/`), import graph (`graph.ts`), fixtures, liveness and the run (`engine.ts`), report.
 - `src/rules/`: built-in rules; `src/rules/fixtures/` their fixtures.
-- `src/cache.ts`: the local skip. `src/spec-cache.ts`: the per-spec cache the `test` stage uses. `src/tmp.ts`, `src/tmp-preload.ts`: the temp-file helper.
+- `src/fingerprint.ts`: hashing and git, shared by the caches. `src/cache.ts`: the local skip. `src/spec-cache.ts`: the per-spec cache the `test` stage uses. `src/tmp.ts`, `src/tmp-preload.ts`: the temp-file helper.
 - `src/cli/`: the commands; `bin/` the two-line entry points.
 - `templates/`: what `am-i-done init` copies.
 
