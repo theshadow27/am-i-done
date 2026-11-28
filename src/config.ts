@@ -71,6 +71,21 @@ const schema = z.strictObject({
     .strictObject({
       /** Every waiver (a suppression comment, a skip entry, a `warnUntil`) must cite an issue (`#123` or a URL). */
       require_issue: z.boolean().default(true),
+      /**
+       * Waivers for files that cannot carry a suppression comment (generated files, JSON, a
+       * published package whose comments are checked). Each waives `rule` in `file` on the lines
+       * whose text contains `match`, and fails the run once it waives nothing.
+       */
+      waive: z
+        .array(
+          z.strictObject({
+            rule: z.string().min(1),
+            file: z.string().min(1),
+            match: z.string().min(1),
+            reason: z.string().min(1),
+          }),
+        )
+        .default([]),
     })
     .prefault({}),
   cache: z
@@ -117,11 +132,15 @@ export function parseConfig(text: string, root: string): Config {
 /** Skip entries whose reason cites no issue, when issues are required. */
 function uncited(config: z.output<typeof schema>): string[] {
   if (!config.suppression.require_issue) return [];
-  return (["stages", "rules"] as const).flatMap((table) =>
+  const skips = (["stages", "rules"] as const).flatMap((table) =>
     config[table].skip
       .filter((s) => !citesIssue(s.reason))
       .map((s) => `  ${table}.skip "${s.id}": the reason must cite an issue (#123 or a URL)`),
   );
+  const waivers = config.suppression.waive
+    .filter((w) => !citesIssue(w.reason))
+    .map((w) => `  suppression.waive "${w.rule}" in ${w.file}: the reason must cite an issue (#123 or a URL)`);
+  return [...skips, ...waivers];
 }
 
 /** Load the config governing `cwd`. A project with no `done.toml` gets the defaults, rooted at `cwd`. */

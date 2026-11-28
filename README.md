@@ -222,6 +222,19 @@ comment, not text in a string. `doing-it-wrong-ignore-file <rule-id>: <reason> (
 its whole file. A missing reason, a reason without an issue (with `[suppression] require_issue`, the
 default), and a suppression that no longer suppresses anything are each a violation of their own.
 
+A file that cannot carry the comment (generated code, JSON, a published package whose comments are
+checked) is waived in done.toml instead, by rule, file and text on the line:
+
+```toml
+[[suppression.waive]]
+rule = "no-reexport-shim"
+file = "packages/client/src/index.ts"
+match = "export type {"
+reason = "the public API re-exports its types until the next major (#123)"
+```
+
+It has the same checks: the reason cites an issue, and a waiver that waives nothing fails the run.
+
 ### Built-in rules
 
 `no-as-any`, `no-ts-ignore`, `no-ts-expect-error` (outside tests), `no-empty-catch`,
@@ -296,6 +309,8 @@ parser = "auto"                    # for ctx.ast(): the project's typescript, el
 
 [suppression]
 require_issue = true               # every waiver (suppression, skip, warnUntil) cites an issue
+# [[suppression.waive]]            # for a file that cannot carry a comment; see Suppression above
+# rule = "<id>", file = "<path>", match = "<text on the line>", reason = "<why> (#123)"
 
 [cache]
 skip = true

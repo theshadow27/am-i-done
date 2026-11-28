@@ -93,6 +93,37 @@ describe("runEngine", () => {
     expect(result.files).toBe(2);
   });
 
+  it("applies [[suppression.waive]] by rule, file and line text, and reports one that waives nothing", async () => {
+    const waive = (match: string, file = "src/a.ts") =>
+      `[[suppression.waive]]\nrule = "no-todo"\nfile = "${file}"\nmatch = "${match}"\nreason = "generated (#1)"\n`;
+    const toml = (...w: string[]) => `[rules]\nrecommended = false\nexclude = ["gen/**"]\n[suppression]\n${w.join("")}`;
+    const used = project(files, toml(waive("TODO();")));
+    using _ = used.root;
+    const result = await runEngine(used.config, await loadRules(used.config), { today: TODAY });
+    expect(result.violations).toEqual([]);
+    expect(result.problems).toEqual([]);
+
+    const stale = project(files, toml(waive("nothing like this"), waive("x", "src/gone.ts")));
+    using __ = stale.root;
+    const staleResult = await runEngine(stale.config, await loadRules(stale.config), { today: TODAY });
+    expect(staleResult.violations).toHaveLength(1);
+    expect(staleResult.problems).toEqual([
+      '[[suppression.waive]] no-todo in src/a.ts ("nothing like this") waives nothing: delete it',
+      "[[suppression.waive]] no-todo: src/gone.ts is not a file the rules check",
+    ]);
+    // A narrowed run cannot tell a missing file from one outside its paths.
+    const narrowed = await runEngine(stale.config, await loadRules(stale.config), { today: TODAY, paths: ["src"] });
+    expect(narrowed.problems).toEqual([
+      '[[suppression.waive]] no-todo in src/a.ts ("nothing like this") waives nothing: delete it',
+    ]);
+  });
+
+  it("refuses a waiver whose reason cites no issue", () => {
+    expect(() =>
+      parseConfig('[[suppression.waive]]\nrule = "r"\nfile = "f"\nmatch = "m"\nreason = "because"\n', "/x"),
+    ).toThrow('suppression.waive "r" in f: the reason must cite an issue');
+  });
+
   it("lets a rule name its own files", async () => {
     const { root, config } = project({
       ...files,

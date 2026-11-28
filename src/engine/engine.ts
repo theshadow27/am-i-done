@@ -103,20 +103,54 @@ export async function runEngine(config: Config, set: RuleSet, options: EngineOpt
   if (parser !== undefined) await loadParser(parser);
   const requireIssue = config.suppression.require_issue;
   const ws = workspace(config.root, files, { requireIssue, ...(parser === undefined ? {} : { parser }) });
-  const { violations, warnings, counts, crashes } = scan(rules, ws, config, options.today);
+  const scanned = scan(rules, ws, config, options.today);
   const full = options.only === undefined && options.paths === undefined;
+  const waived = applyWaivers(config.suppression.waive, scanned, files, rules, full);
   const unmatched = (paths ?? []).filter((p) => ![...files.keys()].some((path) => under(path, p)));
   const problems = [
     ...unmatched.map((p) => `"${p || "."}" matches no file the rules check`),
-    ...crashes,
-    ...(full ? liveness(rules, counts, files) : []),
+    ...scanned.crashes,
+    ...waived.unused,
+    ...(full ? liveness(rules, scanned.counts, files) : []),
     ...checkFixtures(rules, loadFixtures(set.dirs), set.known, {
       requireIssue,
       include: config.rules.include,
       ...(parser === undefined ? {} : { parser }),
     }),
   ];
-  return { violations, warnings, problems, rules, files: files.size };
+  return { violations: waived.violations, warnings: waived.warnings, problems, rules, files: files.size };
+}
+
+type Waiver = Config["suppression"]["waive"][number];
+
+/**
+ * `[[suppression.waive]]` applied: a violation is waived when an entry names its rule and file and
+ * its line contains the entry's `match`. An entry whose rule ran over its file and waived nothing
+ * is stale, a problem as an unused suppression comment is.
+ */
+function applyWaivers(
+  waivers: readonly Waiver[],
+  found: { violations: Violation[]; warnings: Violation[] },
+  files: ReadonlyMap<string, FileMeta>,
+  rules: readonly Rule[],
+  full: boolean,
+) {
+  const used = new Set<Waiver>();
+  const lineOf = (v: Violation) => files.get(v.file)?.content.split("\n")[v.line - 1] ?? "";
+  const keep = (v: Violation) => {
+    const waiver = waivers.find((w) => w.rule === v.rule.id && w.file === v.file && lineOf(v).includes(w.match));
+    if (waiver !== undefined) used.add(waiver);
+    return waiver === undefined;
+  };
+  const violations = found.violations.filter(keep);
+  const warnings = found.warnings.filter(keep);
+  const unused = waivers
+    .filter((w) => !used.has(w) && rules.some((r) => r.id === w.rule) && files.has(w.file))
+    .map((w) => `[[suppression.waive]] ${w.rule} in ${w.file} ("${w.match}") waives nothing: delete it`);
+  const unknown = waivers
+    .filter((w) => full && !files.has(w.file) && rules.some((r) => r.id === w.rule))
+    .map((w) => `[[suppression.waive]] ${w.rule}: ${w.file} is not a file the rules check`);
+  return { violations, warnings, unused: [...unused, ...unknown] };
 }
 
 /** Every rule over every file it wants: violations, early warnings, and how many files each rule inspected. */

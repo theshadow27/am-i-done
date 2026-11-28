@@ -18,6 +18,12 @@ dirs = ["scripts/rules"]  # this project's *.rule.ts, with fixtures in scripts/r
 
 [suppression]
 require_issue = true      # every waiver cites an issue: // doing-it-wrong-ignore <rule>: <reason> (#123)
+# A file that cannot carry that comment (generated, JSON) is waived here instead:
+# [[suppression.waive]]
+# rule = "<id>"
+# file = "<path>"
+# match = "<text on the line>"
+# reason = "<why> (#123)"
 
 [cache]
 skip = true               # a local rerun of an unchanged tree is skipped; never in CI
