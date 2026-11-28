@@ -134,6 +134,24 @@ why.
 Give a long stage an explicit `timeoutMs`, sized from real CI runs. The default 300 s is far below
 a monorepo's suite under load.
 
+**Each function stage runs in a process of its own.** That is what lets a deadline end it, but
+nothing it loads is shared with the next stage. Checks that each load the same expensive thing (the
+whole monorepo's file model, an import graph) belong in one stage that loads it once and runs them
+in turn, reporting each by name. In one port, merging six such checks saved a minute of CI.
+
+**A stage that records something about the run** (a pass stamp, a ledger handed from one stage to
+the next) reads `AM_I_DONE_RUN_ID`, the same for every stage of a run, and `AM_I_DONE_WHOLE`, `1`
+only when every stage of the mode runs. A partial run (`--only`, `--skip`) must not record a pass.
+
+A custom mode (`--mode sync` for a "make the repo consistent" subset) gets every built-in whose
+`modes` allow it. To keep a built-in out, set its modes in done.toml:
+`[stages] modes = { lint = ["default", "pre-commit", "pre-push", "ci"] }`.
+
+**Measure CI on the runner it runs on.** On a shared self-hosted runner the load average belongs to
+every job on the machine, so a suite that sizes its workers from it, or a timing stage with a budget,
+is at the mercy of the other jobs. Compare against the old gate on the same runner, on the same day,
+before blaming the port.
+
 ## 5. Moving from a gate of your own
 
 Most projects that adopt this already have a gate: a script that runs typecheck, lint and tests, a
@@ -161,10 +179,21 @@ few check scripts, maybe a rule engine. Moving it over:
    - Rules written on the TypeScript compiler API move to `ctx.ast()` (TSESTree). The move is
      mechanical: `ts.isCallExpression(n)` becomes `n.type === "CallExpression"`.
    - A rule that follows an import into another file uses `ctx.ast(path)`.
+   - The engine runs one rule over every file, then the next rule. An old engine that ran file by
+     file could keep a "last file" memo; under the package that memo is rebuilt for every rule. Key
+     anything derived per file (a parse, a classification, a comment-stripped copy) by path for the
+     whole run. One port went from 7 s to under 5 s that way.
+   - A rule's own spec that ran the old engine directly uses `testRule(rule, files)` (exported),
+     or becomes fixtures.
+   - Diff the old and new lists of scanned files before anything else. When they differ, you are
+     changing what the rules see, not just how they run. Scope with `exclude`; `include` narrowing
+     works too, and the built-in rules' fixtures keep passing either way.
 4. **Sweep the old suppression syntax** to `doing-it-wrong-ignore <rule>: <reason> (#issue)`. Use a
    tool that knows what a comment is: a plain search and replace also rewrites guidance strings that
    mention the syntax. Expect the engine to report suppressions that no longer suppress anything:
    every port found some.
+   - Port rules in parallel by area, each agent owning its rules' files. A rule file that fails to
+     load is reported and left out, so the rest keep running.
 5. **Wire hooks and CI.**
    - Hooks call `bun run am-i-done --pre-commit` and `--pre-push`. Keep any classification the old
      hooks did, such as skipping a docs-only commit.
@@ -185,7 +214,14 @@ few check scripts, maybe a rule engine. Moving it over:
   `[[suppression.waive]]`. The waiver names the rule, the file, and text on the line, or no text
   for the whole file. Like a comment, it fails the run once it waives nothing.
 - **Code another team or another PR owns:** exclude it by exact path, never a glob, with a comment
-  that cites the issue for the follow-up.
+  that cites the issue for the follow-up. Where a project gates some paths behind an owner's review,
+  hold their exceptions as `[[suppression.waive]]` entries in done.toml and leave the files
+  untouched, so the port does not need that review. The edits that move the waivers back into the
+  files go in a follow-up the owner reviews.
+- **A file that already waives the same thing its own way:** a `biome-ignore` with a reason for
+  Biome's `noExplicitAny` already waives an `as any`, and `no-as-any` honours it. Where a built-in
+  rule disagrees with a waiver the project already has, report it to the package rather than add
+  a second one on the same line.
 - **A project whose waivers are permanent, reasoned exceptions,** not debt:
   `[suppression] require_issue = false` keeps the reason and drops the issue. Every other check
   stays (missing reason, unused suppression). Choose it deliberately and write down why.
