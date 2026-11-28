@@ -50,12 +50,11 @@ export const tmpBase = (): string => realpathSync(process.env["TMPDIR"] || tmpdi
  */
 export function sweepDeadTmpRoots(
   base: string = tmpBase(),
-  {
-    alive = pidAlive,
-    self = process.pid,
-    namespace = NAMESPACE,
-  }: { alive?: (pid: number) => boolean; self?: number; namespace?: string | undefined } = {},
+  options: { alive?: (pid: number) => boolean; self?: number; namespace?: string | undefined } = {},
 ): string[] {
+  const { alive = pidAlive, self = process.pid } = options;
+  // Not a destructuring default: that would replace an explicit `undefined` (no namespace) with this one.
+  const namespace = "namespace" in options ? options.namespace : NAMESPACE;
   const removed: string[] = [];
   const names = existsSync(base) ? readdirSync(base) : [];
   for (const name of names) {

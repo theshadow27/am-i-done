@@ -5,6 +5,7 @@ on:
 jobs:
   gate:
     strategy:
+      fail-fast: false # a failure on one OS must not hide the other
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
