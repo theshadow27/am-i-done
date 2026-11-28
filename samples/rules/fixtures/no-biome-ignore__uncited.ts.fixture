@@ -1,0 +1,10 @@
+// @expect 5
+// biome-ignore lint/suspicious/noExplicitAny: legacy
+const a: any = 1;
+/* biome-ignore lint/style/useConst: reassigned later */
+let b = 2;
+// biome-ignore-all lint/suspicious/noConsole: a CLI
+// biome-ignore-start lint/style/noNonNullAssertion: checked above
+// biome-ignore-end lint/style/noNonNullAssertion
+// biome-ignore lint/complexity/noForEach: see https://example.com
+export { a, b };

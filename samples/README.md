@@ -52,13 +52,15 @@ parsers, and every line of every sample is covered. More ideas, not yet written,
 
 ### The machine, the repo, and agents
 
-| Rule                                             | Catches                                                                                                                             |
-| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
-| [no-home-paths](rules/no-home-paths.rule.ts)     | `homedir()`, `process.env.HOME`, and literal `~/`, `/Users/<name>` or `/home/<name>` paths.                                         |
-| [no-process-kill](rules/no-process-kill.rule.ts) | `pkill`, `killall` and `kill -9` in code, scripts and docs, which end processes that are not yours. Warnings against them are fine. |
-| [no-org-names](rules/no-org-names.rule.ts)       | Names of real organisations or customers, from a list you edit. Tests and docs use `example.com` and "Example Corp".                |
-| [no-tsc](rules/no-tsc.rule.ts)                   | `tsc` in package.json scripts or CI workflows, where `bun check` does the job.                                                      |
-| [claude-md-size](rules/claude-md-size.rule.ts)   | A CLAUDE.md over a byte cap, since every agent turn loads it.                                                                       |
+| Rule                                               | Catches                                                                                                                             |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| [no-home-paths](rules/no-home-paths.rule.ts)       | `homedir()`, `process.env.HOME`, and literal `~/`, `/Users/<name>` or `/home/<name>` paths.                                         |
+| [no-process-kill](rules/no-process-kill.rule.ts)   | `pkill`, `killall` and `kill -9` in code, scripts and docs, which end processes that are not yours. Warnings against them are fine. |
+| [no-org-names](rules/no-org-names.rule.ts)         | Names of real organisations or customers, from a list you edit. Tests and docs use `example.com` and "Example Corp".                |
+| [no-biome-ignore](rules/no-biome-ignore.rule.ts)   | A `biome-ignore` (or `-all`, `-start`) whose explanation cites no issue.                                                            |
+| [biome-config-off](rules/biome-config-off.rule.ts) | A Biome rule switched `"off"`, or the linter or a rule group disabled, in biome.json, unless the rule's allow-list names it.        |
+| [no-tsc](rules/no-tsc.rule.ts)                     | `tsc` in package.json scripts or CI workflows, where `bun check` does the job.                                                      |
+| [claude-md-size](rules/claude-md-size.rule.ts)     | A CLAUDE.md over a byte cap, since every agent turn loads it.                                                                       |
 
 ## Stages
 

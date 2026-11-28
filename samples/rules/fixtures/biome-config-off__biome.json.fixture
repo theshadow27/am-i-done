@@ -1,0 +1,11 @@
+// @expect 4
+{
+  "linter": {
+    "rules": {
+      "recommended": false,
+      "style": { "useLiteralKeys": "off", "noNonNullAssertion": "off" },
+      "suspicious": { "noExplicitAny": { "level": "off" } }
+    }
+  },
+  "overrides": [{ "includes": ["scripts/**"], "linter": { "enabled": false } }]
+}

@@ -1,0 +1,12 @@
+// @path packages/app/biome.jsonc
+{
+  // Deliberate: bracket access is how index signatures are read under noPropertyAccessFromIndexSignature.
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "recommended": true,
+      "style": { "useLiteralKeys": "off", "useConst": "error" },
+      "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 15 } } }
+    }
+  }
+}
