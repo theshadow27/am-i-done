@@ -24,11 +24,12 @@ export function maskNonCode(source: string, options: MaskOptions = {}): string {
 
 /** The source with only its comments blanked: code and literals survive. */
 export function maskComments(source: string, options: MaskOptions = {}): string {
-  const { comments } = lex(source, options);
-  return source
+  const lexed = lex(source, options);
+  lexed.withoutComments ??= source
     .split("")
-    .map((c, i) => (comments[i] === " " || c === "\n" ? c : " "))
+    .map((c, i) => (lexed.comments[i] === " " || c === "\n" ? c : " "))
     .join("");
+  return lexed.withoutComments;
 }
 
 /** The inverse view: only comments survive, everything else is spaces. */
@@ -36,7 +37,30 @@ export function maskNonComments(source: string, options: MaskOptions = {}): stri
   return lex(source, options).comments;
 }
 
-function lex(source: string, { jsx = false }: MaskOptions): { code: string; comments: string } {
+interface Lexed {
+  code: string;
+  comments: string;
+  withoutComments?: string;
+}
+
+/**
+ * Every rule of a run masks the same files, so each file is lexed once per JSX setting: the last
+ * few thousand sources are kept. Keyed by the text itself, so an edited file is lexed again.
+ */
+const LEXED: Record<"jsx" | "plain", Map<string, Lexed>> = { jsx: new Map(), plain: new Map() };
+const KEPT = 8192;
+
+function lex(source: string, { jsx = false }: MaskOptions): Lexed {
+  const cache = LEXED[jsx ? "jsx" : "plain"];
+  const hit = cache.get(source);
+  if (hit !== undefined) return hit;
+  if (cache.size >= KEPT) cache.clear();
+  const lexed = lexOnce(source, jsx);
+  cache.set(source, lexed);
+  return lexed;
+}
+
+function lexOnce(source: string, jsx: boolean): Lexed {
   const lexer = new Lexer(source, jsx);
   for (let i = 0; i < source.length; ) i = lexer.step(i);
   return { code: lexer.code.join(""), comments: lexer.comments.join("") };

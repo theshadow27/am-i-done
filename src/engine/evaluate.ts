@@ -139,6 +139,7 @@ export function evaluate(rule: Rule, file: FileMeta, ws: Workspace): Evaluation 
   } catch (error) {
     return { violations, checked: false, error: error instanceof Error ? error.message : String(error) };
   }
+  if (mine.length === 0) return { violations, checked };
   const lines = file.content.split("\n");
   for (const s of mine) {
     const problem = used.has(s) ? s.problem : "unused";

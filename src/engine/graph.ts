@@ -53,13 +53,20 @@ export function buildGraph(
   files: ReadonlyMap<string, FileMeta>,
   known: ReadonlySet<string> = new Set(files.keys()),
 ): ImportGraph {
+  // Resolution depends only on the directory and the specifier, and most files share both.
+  const resolved = new Map<string, string | undefined>();
   const resolveBare = (file: FileMeta, specifier: string): string | undefined => {
+    const key = `${dirname(file.path)}\0${specifier}`;
+    if (resolved.has(key)) return resolved.get(key);
+    let found: string | undefined;
     try {
       const path = relative(root, Bun.resolveSync(specifier, dirname(file.path)));
-      return known.has(path) ? path : undefined;
+      found = known.has(path) ? path : undefined;
     } catch {
-      return undefined;
+      found = undefined;
     }
+    resolved.set(key, found);
+    return found;
   };
   const edges = new Map<string, string[]>();
   const written = new Map<string, string>();
@@ -76,13 +83,34 @@ export function buildGraph(
     }
     edges.set(file.relativePath, [...targets].sort());
   }
+  // A rule asks once per file; the answers do not change within a run.
+  let cycles: string[][] | undefined;
+  let importers: Map<string, string[]> | undefined;
+  const closures = new Map<string, Set<string>>();
   return {
     edges,
     via: (from, to) => written.get(`${from}\0${to}`),
-    importers: (file) => [...edges].filter(([, to]) => to.includes(file)).map(([from]) => from),
-    closure: (file) => reach(edges, file),
-    cycles: () => findCycles(edges),
+    importers: (file) => {
+      importers ??= invert(edges);
+      return [...(importers.get(file) ?? [])];
+    },
+    closure: (file) => {
+      const reached = closures.get(file) ?? reach(edges, file);
+      closures.set(file, reached);
+      return new Set(reached);
+    },
+    cycles: () => {
+      cycles ??= findCycles(edges);
+      return cycles.map((cycle) => [...cycle]);
+    },
   };
+}
+
+/** Who imports each file, in the order the files were read. */
+function invert(edges: ReadonlyMap<string, readonly string[]>): Map<string, string[]> {
+  const from = new Map<string, string[]>();
+  for (const [importer, targets] of edges) for (const to of targets) from.set(to, [...(from.get(to) ?? []), importer]);
+  return from;
 }
 
 function reach(edges: ReadonlyMap<string, readonly string[]>, start: string): Set<string> {
