@@ -320,6 +320,20 @@ describe("runStages", () => {
     expect(log.text()).toContain("skipped in ci");
   });
 
+  it("shows the argv its context filter chose, not the stage's own", async () => {
+    const { options, log } = setup({ context: "ci" });
+    const stage: Stage = {
+      id: "t",
+      description: "t stage",
+      command: ["echo"],
+      args: ["--write", "x"],
+      ci: (o) => ({ ...o, args: o.args.filter((a) => a !== "--write") }),
+    };
+    await runStages(chain(stage), options);
+    expect(log.text()).toContain("info   $ echo x");
+    expect(log.text()).not.toContain("--write");
+  });
+
   it("side by side, prints each stage's log whole", async () => {
     const { options, log } = setup({ cores: 4 });
     const plan = ["a", "b"].map((id) => ({ stage: sh(id, `echo ${id}1; sleep 0.1; echo ${id}2`), deps: [] }));

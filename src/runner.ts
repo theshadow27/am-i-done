@@ -160,13 +160,13 @@ async function runStage(
   const { style } = options;
   const begun = performance.now();
   log.info(`\n${style.bold(`[${n}/${total}] ${stage.id}`)} ${style.dim(stage.description)}`);
-  if (typeof stage.command !== "function") log.info(style.dim(`  $ ${argvOf(stage.command, stage.args).join(" ")}`));
-
   const opts = applyFilter(stage, baseOptions(stage, runSignal, log, options), options.context);
   if (opts === undefined) {
     log.info(style.dim(`  skipped in ${options.context}`));
     return { id: stage.id, status: "skipped", durationMs: 0, warnings: [] };
   }
+  // After the filter: the argv shown is the one that runs in this context.
+  if (typeof stage.command !== "function") log.info(style.dim(`  $ ${argvOf(stage.command, opts.args).join(" ")}`));
 
   const timeoutMs = stage.timeoutMs ?? options.stageTimeoutMs;
   const attempt = () => execute(stage, module, opts, limit(runSignal, timeoutMs));

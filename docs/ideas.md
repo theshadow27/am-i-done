@@ -106,6 +106,10 @@ is welcome: see [samples/README.md](../samples/README.md) for what a sample must
   whose fix is unstaged (or a partial `git add -p`) passes the hook and fails CI. Checking the index
   means materialising it (a temporary worktree, or `git stash --keep-index` with care) before the
   static stages run.
+- **Cache key extras**: let a project add inputs to the local pass cache's key, such as the
+  `origin/main` commit, so a pass is not reused after the base branch moves under it.
+- **Status on a cache hit**: a cached pass still prints what a run would have warned about outside
+  the stages (uncommitted or unpushed work, a branch behind its base).
 - **A temp-file sweep command** (`am-i-done tmp --sweep`) for roots left by killed processes, which
   today are swept only when the next process makes its own.
 - **A unit-test I/O fence**: a preload that makes unit specs throw on reading committed data or

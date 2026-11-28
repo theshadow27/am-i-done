@@ -46,11 +46,25 @@ describe("runStageCall", () => {
     await expect(runStageCall(JSON.stringify(call(dir, { id: "t" })))).rejects.toThrow('function stage "t"');
   });
 
+  it("gives the stage the runner's env, not one rebuilt from .env", async () => {
+    using dir = tmpDir();
+    writeFileSync(dir.join(".env"), "NODE_ENV=development\nFROM_DOTENV=1\n");
+    writeFileSync(
+      dir.join("s.stage.ts"),
+      `export default { id: "s", command: (o) => ({ success: true, output: JSON.stringify([o.env.NODE_ENV, o.env.FROM_DOTENV]) }) };`,
+    );
+    const { NODE_ENV: _, FROM_DOTENV: __, ...env } = process.env;
+    const child = Bun.spawnSync(stageArgv(call(dir)), { cwd: dir.join("."), env, stdout: "pipe", stderr: "pipe" });
+    expect(child.exitCode).toBe(0);
+    const result = JSON.parse(readFileSync(dir.join("result.json"), "utf8")) as { output: string };
+    expect(JSON.parse(result.output)).toEqual([null, null]);
+  });
+
   it("is what stageArgv runs", () => {
     using dir = tmpDir();
     const argv = stageArgv(call(dir));
-    expect(argv.slice(0, 2)).toEqual([process.execPath, `${import.meta.dir}/stage-process.ts`]);
-    expect(JSON.parse(argv[2] as string)).toEqual(call(dir));
+    expect(argv.slice(0, 3)).toEqual([process.execPath, "--no-env-file", `${import.meta.dir}/stage-process.ts`]);
+    expect(JSON.parse(argv[3] as string)).toEqual(call(dir));
   });
 });
 

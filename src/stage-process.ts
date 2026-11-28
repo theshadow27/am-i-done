@@ -26,8 +26,17 @@ export interface StageCall {
   result: string;
 }
 
-/** The argv that runs `call`. */
-export const stageArgv = (call: StageCall): string[] => [process.execPath, import.meta.path, JSON.stringify(call)];
+/**
+ * The argv that runs `call`. `--no-env-file`: the stage gets the runner's environment as it is,
+ * `.env` already applied and `strip_env` already stripped; a fresh Bun would load `.env` again and
+ * put back what was stripped (a `NODE_ENV` from `.env` then reaches every `bun test` the stage starts).
+ */
+export const stageArgv = (call: StageCall): string[] => [
+  process.execPath,
+  "--no-env-file",
+  import.meta.path,
+  JSON.stringify(call),
+];
 
 /** Run the call `json` describes, in this process. */
 export async function runStageCall(json: string, logger: Logger = consoleLogger): Promise<void> {
