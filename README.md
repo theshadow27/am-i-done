@@ -159,7 +159,8 @@ A `check` rule returns `ctx.checked()` when it inspected the file and `ctx.skipp
 was out of scope. Its return type is a brand only the engine can mint, so a bare `return` does not
 compile.
 
-**Syntax trees.** A check rule that sets `ast: true` can call `ctx.ast()` for the file's tree, in
+**Syntax trees.** A check rule that sets `ast: true` can call `ctx.ast()` for the file's tree (or `ctx.ast(path)` for another loaded file's, to follow an
+import or a re-export), in
 [TSESTree](https://typescript-eslint.io/packages/typescript-estree/) form (the ESTree dialect
 typescript-eslint defines), with `range`, `loc` and `parent` on every node and the comments on the
 program. It is parsed once per file and shared by every rule. The parser is TypeScript (through

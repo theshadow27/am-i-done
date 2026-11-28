@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { loadParser } from "./ast.js";
 import { evaluate, wantsTests, workspace } from "./evaluate.js";
 import { fileMeta } from "./files.js";
 import type { Rule } from "./rule.js";
@@ -115,6 +116,43 @@ describe("evaluate", () => {
       'no-lodash@3:15 import a from "lodash";',
       'no-lodash@4:15 import b from "lodash/fp";',
     ]);
+  });
+});
+
+describe("ctx.ast with a path", () => {
+  it("parses another loaded file once, and refuses one that is not loaded", async () => {
+    await loadParser("oxc");
+    // Fires where a file re-exports from a module that declares no exports of its own.
+    const rule: Rule = {
+      ...base,
+      id: "follows",
+      type: "check",
+      ast: true,
+      check(ctx) {
+        for (const node of ctx.ast().program.body) {
+          if (node.type !== "ExportAllDeclaration") continue;
+          const target = ctx.ast(node.source.value.replace("./", ""));
+          if (!target.program.body.some((n) => n.type.startsWith("Export")))
+            ctx.violated(node.loc.start.line, 1, "empty");
+        }
+        return ctx.checked();
+      },
+    };
+    const files = new Map(
+      [
+        ["index.ts", 'export * from "./a.ts";\nexport * from "./b.ts";'],
+        ["a.ts", "export const a = 1;"],
+        ["b.ts", "const b = 2;"],
+        ["gone.ts", 'export * from "./missing.ts";'],
+      ].map(([path, content]) => [path as string, fileMeta("/r", path as string, content as string)]),
+    );
+    const ws = workspace("/r", files, { requireIssue: true, parser: "oxc" });
+    const index = files.get("index.ts");
+    const gone = files.get("gone.ts");
+    if (index === undefined || gone === undefined) throw new Error("setup");
+    expect(evaluate(rule, index, ws).violations.map((v) => v.line)).toEqual([2]);
+    expect(ws.ast(files.get("b.ts") ?? index)).toBe(ws.ast(files.get("b.ts") ?? index));
+    expect(evaluate(rule, gone, ws).error).toContain('ctx.ast("missing.ts"): not a loaded file');
   });
 });
 

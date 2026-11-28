@@ -125,7 +125,12 @@ export function evaluate(rule: Rule, file: FileMeta, ws: Workspace): Evaluation 
     violated,
     checked: mintChecked,
     skipped: mintSkipped,
-    ast: () => ws.ast(file),
+    ast: (path?: string) => {
+      if (path === undefined) return ws.ast(file);
+      const other = ws.files.get(path);
+      if (other === undefined) throw new Error(`ctx.ast("${path}"): not a loaded file`);
+      return ws.ast(other);
+    },
     graph: () => ws.graph(),
   };
   let checked: boolean;
