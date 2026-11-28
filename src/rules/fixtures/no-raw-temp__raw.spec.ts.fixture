@@ -1,8 +1,11 @@
-// @expect 7
+// @expect 10
 import { mkdtempSync } from "node:fs";
 import os, { tmpdir as tmp } from "node:os";
 const a = mkdtempSync(join(os.tmpdir(), "x-"));
 const b = await fs.promises.mkdtemp("y");
 using c = fs.mkdtempDisposableSync(tmp());
-const d = "/tmp/fixed";
+writeFileSync("/tmp/fixed/out.json", "{}");
+await Bun.write(`/tmp/${name}.txt`, data);
+Bun.spawn(["make"], { cwd: "/tmp/build" });
+Bun.spawn(["make"], { env: { TMPDIR: "/tmp" } });
 await $`mktemp -d`;

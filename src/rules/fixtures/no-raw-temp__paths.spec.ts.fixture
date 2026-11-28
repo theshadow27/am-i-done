@@ -1,0 +1,6 @@
+import { expect, it } from "bun:test";
+it("treats /tmp paths as data", () => {
+  expect(batchRoot("/tmp/x/om-1")).toEqual({ root: "/tmp/x/om-1" });
+  expect(parseArgs(["--out", "/tmp/x"])).toEqual({ out: "/tmp/x" });
+  expect(message).toBe('ENOENT reading "/tmp/x/src/z.spec.ts"');
+});

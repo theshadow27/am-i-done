@@ -6,7 +6,18 @@ import { position, type Rule, snippetAt } from "../engine/rule.ts";
 const OWNER = join(import.meta.dir, "..", "tmp.ts");
 const CALLS = /\b(?:mkdtemp|mkdtempSync|mkdtempDisposable|mkdtempDisposableSync|tmpdir)\s*\(/g;
 const ALIAS = /\btmpdir\s+as\s+([A-Za-z_$][\w$]*)/g;
-const LITERALS = /["'`]\/tmp\/|\bmktemp\b/g;
+/**
+ * A `/tmp/...` literal is a temp file only where something is made there: handed to a call that
+ * writes, or set as a child's working or temp directory. Elsewhere it is just a path (a test input,
+ * an expected value), and nothing is created. A path held in a variable and written later is
+ * beyond a pattern.
+ */
+const SINKS =
+  "mkdir|mkdirSync|writeFile|writeFileSync|appendFile|appendFileSync|open|openSync|createWriteStream|cp|cpSync|copyFile|copyFileSync|rename|renameSync|symlink|symlinkSync|Bun\\.write";
+const LITERALS = new RegExp(
+  `\\b(?:${SINKS})\\s*\\(\\s*["'\`]\\/tmp\\/|\\b(?:cwd|TMPDIR|TMP|TEMP)\\s*:\\s*["'\`]\\/tmp\\b|\\bmktemp\\b`,
+  "g",
+);
 
 /**
  * Temp directories made by hand leak: a spec that throws before its cleanup, or a run that is
@@ -25,6 +36,7 @@ export default {
     "Code that runs outside specs uses the same helper; what a scope misses goes at exit, and a killed process's leftovers on the next run.",
     'Add `preload = ["am-i-done/tmp/preload"]` under [test] in bunfig.toml to sweep at the start and end of every test run.',
     "A child process that needs a temp dir gets one passed in (its TMPDIR set to `dir.path`), not a hard-coded /tmp path.",
+    "A project with a temp helper of its own exempts that one file: // doing-it-wrong-ignore-file no-raw-temp: <why> (#123)",
   ],
   check(ctx) {
     if (ctx.file.path === OWNER) return ctx.skipped();
