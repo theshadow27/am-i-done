@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import type { Parser } from "./ast.ts";
 import { type Evaluation, evaluate, wantsTests, workspace } from "./evaluate.ts";
 import { fileMeta, matchesAny } from "./files.ts";
@@ -83,8 +83,10 @@ export function loadFixtures(dirs: readonly string[]): Fixture[] {
 /** A scenario directory's files, each at its path inside the directory. */
 function loadScenario(dir: string, name: string): Fixture[] {
   const ruleId = name.slice(0, name.indexOf("__"));
-  const scenario = relative(join(dir, "..", ".."), dir);
-  return [...new Bun.Glob(`**/*${FIXTURE_SUFFIX}`).scanSync({ cwd: dir, dot: true })].sort().map((path) => {
+  const scenario = dir;
+  const paths = [...new Bun.Glob(`**/*${FIXTURE_SUFFIX}`).scanSync({ cwd: dir, dot: true })].sort();
+  if (paths.length === 0) throw new Error(`${dir}: a scenario with no *${FIXTURE_SUFFIX} files`);
+  return paths.map((path) => {
     const source = join(dir, path);
     return { ...parseFixture(source, `${ruleId}__${path}`, readFileSync(source, "utf8")), scenario };
   });
@@ -146,10 +148,18 @@ const strayLines = (fixture: Fixture): string[] =>
 /** A scenario's files against its rule, in one workspace. */
 function checkScenario(rule: Rule, name: string, group: readonly Fixture[], options: FixtureOptions): string[] {
   const globs = rule.files ?? options.include;
-  const metas = group.map((fixture) => ({ fixture, file: fileMeta("/fixture", fixture.path, fixture.content) }));
+  // A real run loads only `[rules] include` and the rules' own `files`, so a scenario file outside
+  // both would let the rule see something it never sees in a project.
+  const loadable = [...options.include, ...(rule.files ?? [])];
+  const all = group.map((fixture) => ({ fixture, file: fileMeta("/fixture", fixture.path, fixture.content) }));
+  const metas = all.filter(({ file }) => matchesAny(loadable, file.relativePath));
   const ws = workspace("/fixture", new Map(metas.map(({ file }) => [file.relativePath, file])), options);
   const seen = (file: FileMeta) => wantsTests(rule, file) && matchesAny(globs, file.relativePath);
   const problems = group.flatMap(strayLines);
+  for (const { fixture } of all.filter((m) => !metas.includes(m)))
+    problems.push(
+      `${fixture.source}: a run never loads ${fixture.path} for rule "${rule.id}": it matches neither [rules] include nor the rule's files`,
+    );
   if (!metas.some(({ file }) => seen(file)))
     problems.push(`${name}: rule "${rule.id}" looks at none of its files (files: ${globs.join(", ")})`);
   for (const { fixture, file } of metas) {

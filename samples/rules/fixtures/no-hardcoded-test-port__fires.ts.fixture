@@ -1,4 +1,4 @@
-// @expect 8
+// @expect 12
 // @path src/a.spec.ts
 Bun.serve({ port: 8080, fetch });
 Bun.serve({ "port": 8081, fetch });
@@ -9,3 +9,14 @@ const port = 4000;
 const wsPort = 4001;
 let HTTP_PORT;
 HTTP_PORT = 4002;
+const port1 = 4003;
+const port2 = 4004;
+const apiPort2 = 4005;
+const myHTTPPort = 4006;
+Bun.serve({ port, fetch });
+Bun.serve({ port: wsPort, fetch });
+Bun.serve({ port: port1, fetch });
+server.listen(HTTP_PORT);
+server.listen(port2);
+listen(apiPort2);
+createServer({ port: myHTTPPort });

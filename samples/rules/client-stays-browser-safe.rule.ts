@@ -1,13 +1,41 @@
+import { builtinModules } from "node:module";
 import type { Rule, TSESTree } from "am-i-done";
 import { walk } from "am-i-done";
 
 /**
  * Edit this list: the folders whose code is bundled for the browser.
  */
-const BROWSER_GLOBS = ["packages/web/**", "src/client/**"];
+const BROWSER_FOLDERS = ["packages/web", "src/client"];
 
-/** Modules that only exist on a server: Node's, Bun's, and the bare names Node also answers to. */
-const SERVER_ONLY = /^(?:node:|bun:)|^(?:bun|fs|fs\/promises|child_process|os|net|worker_threads)$/;
+/** Only script files are read: a README or a stylesheet in a browser folder is not code to parse. */
+const SCRIPTS = "*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}";
+const BROWSER_GLOBS = BROWSER_FOLDERS.map((folder) => `${folder}/**/${SCRIPTS}`);
+
+/**
+ * Node's built-in modules by their bare names, minus the ones that are also npm packages bundlers
+ * resolve for the browser (`events`, `url`, `util`, `buffer`, ...), where a bare import is
+ * usually the package. With a `node:` prefix every one of them is flagged.
+ */
+const BROWSER_PACKAGES = new Set([
+  "assert",
+  "buffer",
+  "console",
+  "constants",
+  "events",
+  "process",
+  "punycode",
+  "querystring",
+  "string_decoder",
+  "timers",
+  "url",
+  "util",
+]);
+const SERVER_ONLY = new Set([
+  "bun",
+  ...builtinModules.filter((name) => !name.startsWith("_") && !BROWSER_PACKAGES.has(name.split("/")[0] ?? name)),
+]);
+const isServerOnly = (specifier: string): boolean =>
+  specifier.startsWith("node:") || specifier.startsWith("bun:") || SERVER_ONLY.has(specifier);
 
 /**
  * A bundler treats `import "node:fs"` and `process.env.X` in client code as valid, so the build
@@ -16,7 +44,9 @@ const SERVER_ONLY = /^(?:node:|bun:)|^(?:bun|fs|fs\/promises|child_process|os|ne
  * it, because Bun has both. Client code gets its configuration passed in, or from what the bundler
  * inlines at build time.
  *
- * Deliberately not caught: `import type` (erased, never loaded), `import.meta.env`, a server-only
+ * Deliberately not caught: bare `events`, `url`, `util`, `buffer`, `assert`, `process` and a few
+ * other built-in names that bundlers also resolve to browser packages (spelled `node:events` they are
+ * flagged); only script files (ts, js and their variants) in the folders are read; `import type` (erased, never loaded), `import.meta.env`, a server-only
  * module reached through a shared file that is outside the browser folders (the rule reads each
  * file's own imports, it does not follow the graph), and `process.env` reached through an alias.
  */
@@ -32,7 +62,7 @@ export default {
     "Move the server-only work behind a function or an HTTP call that the server answers, and import that.",
     "Pass configuration into client code as an argument, or use a value the bundler inlines at build time.",
     "A type needed from a server file can come in with `import type`, which is erased.",
-    `If a folder is not bundled for the browser, take it out of BROWSER_GLOBS (${BROWSER_GLOBS.join(", ")}).`,
+    `If a folder is not bundled for the browser, take it out of BROWSER_FOLDERS (${BROWSER_FOLDERS.join(", ")}).`,
   ],
   anchors: [(files) => [...files.keys()].some((path) => BROWSER_GLOBS.some((glob) => new Bun.Glob(glob).match(path)))],
   check(ctx) {
@@ -43,7 +73,7 @@ export default {
     };
     walk(program, (node) => {
       const specifier = loadedSpecifier(node);
-      if (specifier !== undefined && SERVER_ONLY.test(specifier)) report(node, `imports "${specifier}"`);
+      if (specifier !== undefined && isServerOnly(specifier)) report(node, `imports "${specifier}"`);
       if (isProcessEnv(node)) report(node, "reads process.env");
     });
     return ctx.checked();

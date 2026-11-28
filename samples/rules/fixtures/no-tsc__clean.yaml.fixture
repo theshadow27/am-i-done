@@ -5,3 +5,4 @@ jobs:
     steps:
       - run: bun check
       - run: bun test
+      - run: bun run tsc

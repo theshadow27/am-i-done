@@ -137,8 +137,11 @@ describe("scenario fixtures", () => {
     writeFileSync(join(dir.path, "fixtures", "undeclared__single.ts.fixture"), '// @expect 1\nimport "x";');
     return dir;
   };
-  const check = (dir: string, rules: Rule[] = [undeclared], known: string[] = []) =>
-    checkFixtures(rules, loadFixtures([dir]), new Set(known), { requireIssue: true, include: ["**/*.ts"] });
+  const check = (
+    dir: string,
+    rules: Rule[] = [{ ...undeclared, files: ["**/*.ts", "**/package.json"] }],
+    known: string[] = [],
+  ) => checkFixtures(rules, loadFixtures([dir]), new Set(known), { requireIssue: true, include: ["**/*.ts"] });
 
   it("loads each file at its path in the scenario, and checks them in one workspace", () => {
     using dir = scenario({
@@ -148,14 +151,16 @@ describe("scenario fixtures", () => {
       ".config/x.ts": "",
     });
     const fixtures = loadFixtures([dir.path]);
+    const mono = join(dir.path, "fixtures", "undeclared__mono");
     expect(fixtures.map((f) => [f.path, f.scenario ?? "-"])).toEqual([
-      [".config/x.ts", "fixtures/undeclared__mono"],
-      ["packages/a/package.json", "fixtures/undeclared__mono"],
-      ["packages/b/src/index.ts", "fixtures/undeclared__mono"],
-      ["packages/b/src/util.ts", "fixtures/undeclared__mono"],
+      [".config/x.ts", mono],
+      ["packages/a/package.json", mono],
+      ["packages/b/src/index.ts", mono],
+      ["packages/b/src/util.ts", mono],
       ["single.ts", "-"],
     ]);
-    expect(check(dir.path)).toEqual([]);
+    const withJson = { ...undeclared, files: ["**/*.ts", "**/package.json"] };
+    expect(check(dir.path, [withJson])).toEqual([]);
   });
 
   it("reports a wrong count per file, an expectation on a file the rule skips, and stray directives", () => {
@@ -164,20 +169,42 @@ describe("scenario fixtures", () => {
       "src/a.ts": 'import "c";\nimport "d"; // @expect 0',
     });
     const [json, ts] = loadFixtures([dir.path]).map((f) => f.source);
-    expect(check(dir.path)).toEqual([
+    // package.json is loaded (by [rules] include) but outside the rule's own files.
+    const options = { requireIssue: true, include: ["**/*.ts", "**/*.json"] };
+    const tsOnly = { ...undeclared, files: ["**/*.ts"] };
+    expect(checkFixtures([tsOnly], loadFixtures([dir.path]), new Set(), options)).toEqual([
       `${ts}:2: put \`@expect\` and \`@path\` on comment lines of their own`,
       `${json}: rule "undeclared" never looks at package.json, so it can expect nothing`,
       `${ts}: expected 0 violation(s), found 2\n    1:1 undeclared  c\n    1:1 undeclared  d`,
     ]);
   });
 
+  it("leaves a file a real run never loads out of the workspace, and says so", () => {
+    using dir = scenario({
+      "package.json": '{ "name": "a" }',
+      "src/a.ts": '// @expect 1\nimport "a";',
+    });
+    // Without package.json in the workspace, "a" is undeclared.
+    const [json] = loadFixtures([dir.path]).map((f) => f.source);
+    expect(check(dir.path, [undeclared])).toEqual([
+      `${json}: a run never loads package.json for rule "undeclared": it matches neither [rules] include nor the rule's files`,
+    ]);
+  });
+
+  it("refuses a scenario with no fixture files", () => {
+    using dir = tmpDir();
+    mkdirSync(join(dir.path, "fixtures", "undeclared__empty"), { recursive: true });
+    expect(() => loadFixtures([dir.path])).toThrow("a scenario with no *.fixture files");
+  });
+
   it("reports a scenario the rule looks at nothing of, and one for a rule that does not exist", () => {
     using dir = scenario({ "README.md": "# hi" });
-    expect(check(dir.path)).toEqual([
-      'fixtures/undeclared__mono: rule "undeclared" looks at none of its files (files: **/*.ts)',
+    expect(check(dir.path, [undeclared])).toEqual([
+      `${join(dir.path, "fixtures", "undeclared__mono")}/README.md.fixture: a run never loads README.md for rule "undeclared": it matches neither [rules] include nor the rule's files`,
+      `${join(dir.path, "fixtures", "undeclared__mono")}: rule "undeclared" looks at none of its files (files: **/*.ts)`,
     ]);
     using other = scenario({ "a.ts": "" }, "gone__x");
-    expect(check(other.path)).toEqual(['fixtures/gone__x: no rule "gone"']);
+    expect(check(other.path)).toEqual([`${join(other.path, "fixtures", "gone__x")}: no rule "gone"`]);
     expect(check(other.path, [undeclared], ["gone"])).toEqual([]);
   });
 });

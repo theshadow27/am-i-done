@@ -148,6 +148,19 @@ describe("the coverage-ratchet stage, end to end", () => {
     expect(await run(dir.path)).toMatchObject({ success: true, warnings: [] });
   });
 
+  it("is skipped in pre-commit, like the built-in test stage", () => {
+    expect(ratchet.modes).toEqual(["default", "pre-push", "ci"]);
+  });
+
+  it("refuses --update with other arguments and leaves the floor file alone", async () => {
+    using dir = project({ "coverage-floor.json": '{"files":{}}' });
+    expect(await run(dir.path, ["--update", "src/a.spec.ts"])).toEqual({
+      success: false,
+      error: "--update needs the whole suite: run it without other arguments",
+    });
+    expect(readFileSync(join(dir.path, "coverage-floor.json"), "utf8")).toBe('{"files":{}}');
+  });
+
   it("fails when the specs fail", async () => {
     using dir = project({
       "src/a.spec.ts": 'import { expect, it } from "bun:test";\nit("x", () => expect(1).toBe(2));\n',

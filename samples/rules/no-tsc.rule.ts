@@ -4,7 +4,7 @@ import type { Rule, RuleContext } from "am-i-done";
  * A `tsc` command word: not `tsc-alias` or `tsconfig`, and not `tsc.json`. A path such as
  * `node_modules/.bin/tsc` counts, and so does `bunx tsc` or `npx tsc`.
  */
-const TSC = /(?<![\w@-])tsc(?![\w.-])/;
+const TSC = /(?<![\w@-])(?<!\brun\s+)tsc(?![\w.-])/;
 
 /**
  * Once `bun check` is the project's type check, a second checker is a second answer: `tsc` and

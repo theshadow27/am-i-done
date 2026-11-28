@@ -1,0 +1,10 @@
+// @expect 7
+// @path src/client/bare.ts
+import path from "path";
+import { createHash } from "crypto";
+import http from "http";
+import https from "https";
+import { Readable } from "stream";
+import zlib from "zlib";
+import { readFile } from "fs/promises";
+export const all = [path, createHash, http, https, Readable, zlib, readFile];

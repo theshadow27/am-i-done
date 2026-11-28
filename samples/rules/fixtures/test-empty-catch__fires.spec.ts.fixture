@@ -1,4 +1,4 @@
-// @expect 5
+// @expect 9
 // @path src/run.spec.ts
 import { expect, test } from "bun:test";
 import { run } from "./run.ts";
@@ -48,4 +48,28 @@ test("a call that is not expect is no assertion", async () => {
     expect[0](error);
     other.expect(error);
   }
+});
+
+it("it works too", async () => {
+  try {
+    await run();
+  } catch {}
+});
+
+test.only("chained forms", async () => {
+  try {
+    await run();
+  } catch {}
+});
+
+test.each([1, 2])("each %d", async () => {
+  try {
+    await run();
+  } catch {}
+});
+
+test.concurrent.each([1])("each, chained twice %d", async () => {
+  try {
+    await run();
+  } catch {}
 });

@@ -23,6 +23,8 @@ import type { Stage } from "am-i-done";
  * - Type-only imports (`import type`, `export type ... from`) keep a module alive, since its types
  *   are in use. The parser erases them, so they are found by a pattern, which a commented-out
  *   type import also matches.
+ * - A non-script file an import names (`./data.json`, `./style.css`) counts as reached but is never
+ *   scanned, and is never reported itself since only script sources are checked.
  * - Only string-literal dynamic imports are seen. A plug-in loaded by a directory scan is never
  *   imported: add its glob to ENTRY_GLOBS.
  */
@@ -32,6 +34,8 @@ const SOURCE_GLOBS = ["src/**/*.{ts,tsx,mts,cts}"];
 /** Files that run without being imported. */
 const ENTRY_GLOBS = ["scripts/*.ts"];
 
+/** Only these are parsed for imports; a JSON or CSS file an import names is a leaf. */
+const SCRIPT = /\.[cm]?[jt]sx?$/;
 const TEST_FILE = /\.(spec|test)\.[cm]?tsx?$|\.d\.[cm]?ts$|(^|\/)(fixtures|__tests__)\//;
 const EXTENSIONS = [".ts", ".tsx", ".mts", ".cts"];
 // A TypeScript file is imported by the extension it compiles to.
@@ -99,6 +103,7 @@ export function reachable(entries: string[]): Set<string> {
   for (let file = queue.pop(); file !== undefined; file = queue.pop()) {
     if (seen.has(file)) continue;
     seen.add(file);
+    if (!SCRIPT.test(file)) continue;
     for (const path of importsOf(readFileSync(file, "utf8"))) {
       const target = resolveImport(file, path);
       if (target !== undefined) queue.push(target);

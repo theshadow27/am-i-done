@@ -2,5 +2,6 @@
 {
   "name": "@example/api",
   "dependencies": { "@example/db": "workspace:*" },
-  "devDependencies": { "@types/node": "latest" }
+  "devDependencies": { "@types/node": "latest", "vite": "^5.0.0" },
+  "optionalDependencies": { "fsevents": "^2.0.0" }
 }

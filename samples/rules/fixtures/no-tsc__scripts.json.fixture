@@ -8,6 +8,8 @@
     "lint": "biome check && node_modules/.bin/tsc",
     "check:all": "echo start; npx tsc",
     "check": "bun check",
+    "types": "bun run tsc",
+    "ci": "npm run tsc && pnpm run tsc",
     "alias": "tsc-alias -p tsconfig.json",
     "docs": "typedoc --tsconfig tsconfig.json",
     "tsc": "bun check",

@@ -1,0 +1,4 @@
+// @expect 0
+// @path samples/rules/no-process-kill.rule.ts
+// Names pkill, killall and kill -9 in prose, as the rule's own file does.
+export const KILLERS = "pkill killall kill -9";

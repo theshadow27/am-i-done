@@ -1,5 +1,11 @@
-// @expect 2
+// @expect 6
 Bun.spawn(["pkill", "-f", "vite"]);
 exec("killall -SIGKILL node");
 process.kill(child.pid, "SIGKILL");
+process.kill(pid, 9);
+child.kill(9);
+child.kill('SIGKILL');
 child.kill();
+child.kill("SIGTERM");
+process.kill(child.pid, "SIGTERM");
+process.kill(pid, 0);

@@ -2,14 +2,16 @@ import { describe, expect, it } from "bun:test";
 import { join } from "node:path";
 import { parseConfig } from "../src/config.ts";
 import { loadParser, type Parser } from "../src/engine/ast.ts";
-import { loadRules } from "../src/engine/engine.ts";
+import { loadRules, runEngine } from "../src/engine/engine.ts";
 import { checkFixtures, loadFixtures } from "../src/engine/fixtures.ts";
 import { planStages } from "../src/stages/load.ts";
+import { today } from "../src/today.ts";
 
 /**
  * The samples are not this project's rules or stages, so the gate does not run them over this
  * tree. It holds them to the built-ins' bar anyway: every sample rule loads and passes its fixtures
- * (one of which must fire) under both parsers, and every sample stage loads.
+ * (one of which must fire) under both parsers, and every sample stage loads. And since a project
+ * that copies them gets them all in its own tree, no sample rule may flag a sample.
  */
 const config = parseConfig(
   `[rules]\nrecommended = false\ndirs = ["samples/rules"]\n[stages]\nrecommended = false\ndirs = ["samples/stages"]`,
@@ -23,6 +25,17 @@ describe("sample rules", () => {
     expect(set.rules.length).toBeGreaterThan(0);
     const options = { requireIssue: true, include: config.rules.include, parser };
     expect(checkFixtures(set.rules, loadFixtures(set.dirs), set.known, options)).toEqual([]);
+  });
+});
+
+describe("the samples, copied into a project", () => {
+  it("pass every sample rule", async () => {
+    const result = await runEngine(config, await loadRules(config), {
+      today: today(),
+      paths: ["samples/rules", "samples/stages"],
+    });
+    const found = result.violations.map((v) => `${v.file}:${v.line} ${v.rule.id}  ${v.snippet}`);
+    expect({ found, problems: result.problems }).toEqual({ found: [], problems: [] });
   });
 });
 

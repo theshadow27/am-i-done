@@ -37,3 +37,36 @@ test("conditions that are not a member compared to a literal", () => {
   if (3 === parse("3")) expect(result.value).toBe(1);
   if (result.kind === "ok" && result.value > 0) expect(result.value).toBe(1);
 });
+
+test("guards inside loops and iteration callbacks skip elements on purpose", () => {
+  const results = [parse("1"), parse("2")];
+  for (const r of results) {
+    if (r.kind === "ok") {
+      expect(r.value).toBeGreaterThan(0);
+    }
+  }
+  for (let i = 0; i < results.length; i++) if (results[i]?.kind === "ok") expect(i).toBe(i);
+  for (const key in results) if (results[0]?.kind === "ok") expect(key).toBe(key);
+  while (results.length > 5) if (results[0]?.kind === "ok") expect(results.length).toBe(1);
+  do {
+    if (results[0]?.kind === "ok") expect(results.length).toBe(1);
+  } while (results.length > 5);
+  results.forEach((r) => {
+    if (r.kind === "ok") expect(r.value).toBe(1);
+  });
+  results.filter(function (r) {
+    if (r.kind === "ok") expect(r.value).toBe(1);
+    return true;
+  });
+  for (const r of results.map((x) => x)) if (r.kind === "ok") expect(r.value).toBe(1);
+});
+
+test("environment guards are not about the code under test", () => {
+  const result = parse("1");
+  if (process.platform === "darwin") {
+    expect(result.value).toBe(1);
+  }
+  if (import.meta.main === true) expect(result.value).toBe(1);
+  if (Bun.env.CI === "1") expect(result.value).toBe(1);
+  if (process.versions.node === "20") expect(result.value).toBe(1);
+});

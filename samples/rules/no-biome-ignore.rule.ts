@@ -8,15 +8,19 @@ import type { Rule } from "am-i-done";
  *
  * This holds them to the same bar as a `doing-it-wrong-ignore`: the explanation cites the issue
  * that tracks removing it (`#123` or a URL). It does not judge whether the reason is good; review
- * does that, and the issue makes it findable afterwards. `biome-ignore-end` closes a range and
+ * does that, and the issue makes it findable afterwards. Like Biome, it reads a comment as a
+ * suppression only when the comment begins with the word, so prose that mentions one mid-comment is
+ * left alone. `biome-ignore-end` closes a range and
  * needs no reason of its own.
  */
 export default {
   id: "no-biome-ignore",
   type: "pattern",
   category: "conventions",
-  // A suppression comment whose rest of line names no issue (#123) and no URL with a path.
-  pattern: /\bbiome-ignore(?:-all|-start)?(?![\w-])(?![^\n]*(?:#[1-9]\d*\b|https?:\/\/[^\s/]+\/\S))/g,
+  // A suppression comment (Biome reads one only when the comment begins with the word) whose rest
+  // of line names no issue (#123) and no URL with a path.
+  pattern:
+    /(?<=(?:\/\/|\/\*+)[ \t]*)biome-ignore(?:-all|-start)?(?![\w-])(?![^\n]*(?:#[1-9]\d*\b|https?:\/\/[^\s/]+\/\S))/g,
   scope: "comments",
   scold: "A Biome suppression that cites no issue, so nothing says why it is there or when it goes.",
   guidance: [

@@ -1,4 +1,4 @@
-// @expect 4
+// @expect 8
 export const LEVELS = ["debug", "info", "warn", "error"] as const;
 const SPEEDS = ["brisk", "leisurely"] as const;
 
@@ -6,3 +6,12 @@ export type Level = "debug" | "info" | "warn" | "error";
 type Loud = "warn" | "error";
 type Mode = "brisk" | "leisurely" | "auto";
 export type Reordered = "leisurely" | "brisk";
+
+export const CORNERS = ["left", "right"] as const satisfies readonly string[];
+export type Side = "left" | "right";
+export interface Options {
+  level?: "debug" | "info" | "warn" | "error";
+}
+export function paint(side: "left" | "right"): "brisk" | "leisurely" {
+  return side === "left" ? "brisk" : "leisurely";
+}

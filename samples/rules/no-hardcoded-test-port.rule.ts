@@ -7,13 +7,16 @@ import { type Rule, type TSESTree, walk } from "am-i-done";
  *
  * Flags, in test files only: a nonzero literal `port` property in an object passed straight to
  * `serve`, `listen` or `createServer`; a nonzero literal first argument to `.listen(...)`; and a
- * variable whose name has `port` as a whole word (`port`, `wsPort`, `HTTP_PORT`) set to a nonzero
- * literal. `transport = 8080` and `portfolio = 1` do not count, and a `port` field in a plain data
- * object or a mock (`{ host: "example.com", port: 5432 }`) is left alone: that is a value being
- * described, not a socket being bound.
+ * variable set to a nonzero literal that the same file later hands to one of those calls, as a
+ * `port` property value or as the `.listen(...)` argument, when its name has `port` as a whole word
+ * (`port`, `wsPort`, `port2`, `myHTTPPort`, `HTTP_PORT`). `transport = 8080` and `portfolio = 1` do
+ * not count. A `port` field in a plain data object or a mock (`{ host: "example.com", port: 5432 }`),
+ * and a port variable that is only compared or parsed (`expect(parse(url).port).toBe(port)`), are
+ * left alone: that is a value being described, not a socket being bound.
  *
- * Not caught: `new SomeServer({ port: 8080 })`, a port held in a template string or a URL, and a
- * port that arrives through a constant defined in another file.
+ * Not caught: `new SomeServer({ port: 8080 })`, a port held in a template string or a URL, a port
+ * that arrives through a constant defined in another file, and a port variable bound through a
+ * helper this rule does not know as a server call.
  */
 const SERVER_CALLS: ReadonlySet<string> = new Set(["serve", "listen", "createServer"]);
 
@@ -29,10 +32,12 @@ const calleeName = (callee: TSESTree.Node): string | undefined => {
   return undefined;
 };
 
-/** Does `name` contain `port` as a whole word, splitting on case changes, underscores and digits? */
+/** Does `name` contain `port` as a whole word, splitting on case changes (`myHTTPPort`), underscores and digits? */
 const hasPortWord = (name: string): boolean =>
   name
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .replace(/([A-Za-z])([0-9])|([0-9])([A-Za-z])/g, "$1$3 $2$4")
     .split(/[\s_]+/)
     .some((word) => word.toLowerCase() === "port");
 
@@ -41,29 +46,37 @@ const isPortProperty = (node: TSESTree.Node): node is TSESTree.Property =>
   ((node.key.type === "Identifier" && node.key.name === "port") ||
     (node.key.type === "Literal" && node.key.value === "port"));
 
-/** The fixed port, if any, in a server call: its options object or its first argument. */
-const boundPorts = (call: TSESTree.CallExpression): TSESTree.Node[] => {
+/** What a server call binds: the node to report and the value it takes, from its options object or first argument. */
+interface Slot {
+  node: TSESTree.Node;
+  value: TSESTree.Node;
+}
+
+const portSlots = (call: TSESTree.CallExpression): Slot[] => {
   const name = calleeName(call.callee);
   if (name === undefined || !SERVER_CALLS.has(name)) return [];
-  const found: TSESTree.Node[] = [];
+  const found: Slot[] = [];
   for (const arg of call.arguments) {
     if (arg.type !== "ObjectExpression") continue;
-    for (const prop of arg.properties) if (isPortProperty(prop) && isFixedPort(prop.value)) found.push(prop);
+    for (const prop of arg.properties) if (isPortProperty(prop)) found.push({ node: prop, value: prop.value });
   }
   const [first] = call.arguments;
-  if (name === "listen" && isFixedPort(first)) found.push(first as TSESTree.Node);
+  if (name === "listen" && first) found.push({ node: first, value: first });
   return found;
 };
 
-/** `const wsPort = 4000` and `port = 4000`. */
-const portVariable = (node: TSESTree.Node): TSESTree.Node | undefined => {
+/** `const wsPort = 4000` and `port = 4000`: the declared name and the node to report. */
+const portVariable = (node: TSESTree.Node): { name: string; node: TSESTree.Node } | undefined => {
+  let name: string | undefined;
+  let value: TSESTree.Node | null | undefined;
   if (node.type === "VariableDeclarator" && node.id.type === "Identifier") {
-    return hasPortWord(node.id.name) && isFixedPort(node.init) ? node : undefined;
+    name = node.id.name;
+    value = node.init;
+  } else if (node.type === "AssignmentExpression" && node.operator === "=" && node.left.type === "Identifier") {
+    name = node.left.name;
+    value = node.right;
   }
-  if (node.type === "AssignmentExpression" && node.operator === "=" && node.left.type === "Identifier") {
-    return hasPortWord(node.left.name) && isFixedPort(node.right) ? node : undefined;
-  }
-  return undefined;
+  return name !== undefined && hasPortWord(name) && isFixedPort(value) ? { name, node } : undefined;
 };
 
 export default {
@@ -84,10 +97,18 @@ export default {
       const { line, column } = node.loc.start;
       ctx.violated(line, column + 1, (lines[line - 1] ?? "").trim());
     };
-    walk(ctx.ast().program, (node) => {
-      if (node.type === "CallExpression") for (const port of boundPorts(node)) report(port);
+    const program = ctx.ast().program;
+    const bound = new Set<string>();
+    walk(program, (node) => {
+      if (node.type !== "CallExpression") return;
+      for (const { node: at, value } of portSlots(node)) {
+        if (isFixedPort(value)) report(at);
+        else if (value.type === "Identifier") bound.add(value.name);
+      }
+    });
+    walk(program, (node) => {
       const variable = portVariable(node);
-      if (variable !== undefined) report(variable);
+      if (variable !== undefined && bound.has(variable.name)) report(variable.node);
     });
     return ctx.checked();
   },

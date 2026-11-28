@@ -17,6 +17,11 @@ export type Open = "debug" | "info" | string;
 export type Numeric = 1 | 2;
 export type Template = `a-${string}` | "b";
 export type Pair = "a" | "b";
+export const Z = ["x", "y"] as const satisfies readonly string[];
+export const Q = ["x", "q"] as const;
+export const NOTCONST = ["x", "y"] satisfies string[];
+export type Listed = Array<"a" | "b">;
+export type Wide = ("debug" | "info" | "warn" | "error")[];
 export interface Options {
-  level: "debug" | "info" | "warn" | "error";
+  level: LevelName;
 }

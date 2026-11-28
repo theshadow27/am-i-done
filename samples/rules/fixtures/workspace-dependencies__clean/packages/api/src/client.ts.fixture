@@ -2,5 +2,9 @@
 // Mentions of "left-pad" in a comment are not imports.
 import { open } from "@example/db";
 import { readFileSync } from "node:fs";
+import { util } from "#lib/util";
+import { Button } from "@/components/Button";
+import { x } from "~/x";
+import fsevents from "fsevents";
 
-export const client = [open, readFileSync];
+export const client = [open, readFileSync, util, Button, x, fsevents];

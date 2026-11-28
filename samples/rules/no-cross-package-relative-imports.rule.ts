@@ -52,7 +52,7 @@ export default {
   type: "check",
   category: "architecture",
   ast: true,
-  files: ["packages/*/package.json", `packages/**/*.${SOURCE}`],
+  files: ["packages/**/package.json", `packages/**/*.${SOURCE}`],
   scold: "A relative import leaves its own package; import the other package by name.",
   guidance: [
     "Import the package by its name (`@example/api`), not by a path into its directory.",

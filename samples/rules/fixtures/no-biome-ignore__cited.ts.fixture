@@ -4,3 +4,6 @@ const a: any = 1;
 const note = "biome-ignore in a string is not a suppression";
 // Prose that mentions biome-ignorance, or biome-ignore-end alone, is not one either.
 export { a, note };
+/**
+ * Prose may name `biome-ignore` and `biome-ignore-all` and `biome-ignore-start` mid-comment.
+ */

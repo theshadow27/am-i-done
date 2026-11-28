@@ -18,7 +18,9 @@ import { tmpDir } from "am-i-done/tmp";
  * - Floors are percentages rounded down to a tenth. A big file can lose lines unnoticed while its
  *   percentage holds.
  * - Entries for files that no longer appear are ignored when comparing and dropped by `--update`.
- * - Arguments other than `--update` go to `bun test`.
+ * - Arguments other than `--update` go to `bun test`, but `--update` refuses to run with them: a run
+ *   of some specs sees only some files and would rewrite the floor file without the rest.
+ * - It runs the whole suite again, on top of the built-in `test` stage (see modes below).
  */
 
 export interface Floor {
@@ -97,9 +99,13 @@ export default {
   id: "coverage-ratchet",
   description: "Per-file coverage stays at or above its committed floor",
   phase: "test",
+  // Not pre-commit: the built-in test stage is skipped there on purpose, and this would run the suite.
+  modes: ["default", "pre-push", "ci"],
   cores: "max",
   command: async ({ root, args, env }) => {
     const update = args.includes("--update");
+    if (update && args.length > 1)
+      return { success: false, error: "--update needs the whole suite: run it without other arguments" };
     using dir = tmpDir();
     const proc = Bun.spawn(
       [

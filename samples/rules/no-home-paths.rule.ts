@@ -7,12 +7,14 @@ import { type Rule, type TSESTree, walk } from "am-i-done";
  * from configuration or an argument, and let the caller decide.
  *
  * Nothing is allowed by default. A file that really is about the machine (a setup script, an
- * installer) opts out as a whole, with a reason and an issue, on a line near its top:
+ * installer) opts out as a whole, with a reason and an issue, on a line near its top: a
+ * `doing-it-wrong-ignore-file no-home-paths: <reason> (#<issue>)` comment, written as a line comment.
  *
- *   // doing-it-wrong-ignore-file no-home-paths: installer, runs on the user's own machine (#123)
- *
- * Not caught: a path assembled at run time (`["/Users", name].join("/")`), and `/home/<word>` used
- * as a URL route, which looks the same as a Linux home directory. Suppress those like any other.
+ * Also caught: `Bun.env.HOME` and `const { HOME } = process.env` (or `Bun.env`), and USERPROFILE.
+ * Not caught: a path assembled at run time (`["/Users", name].join("/")`), `env.HOME` after
+ * `const env = process.env`, and `/home/<word>` used as a URL route, which looks the same as a
+ * Linux home directory. Module specifiers are never read, so the common `~/` alias in
+ * `import Button from "~/components/Button"` passes. Suppress the rest like any other.
  */
 const HOME_LITERAL = /(?:^|[\s=:"'(])(?:~\/|\/(?:Users|home)\/[^/\s]+)/;
 const HOME_VARIABLES = new Set(["HOME", "USERPROFILE"]);
@@ -24,13 +26,41 @@ const keyName = (member: TSESTree.MemberExpression): string | undefined => {
   return undefined;
 };
 
-const isProcessEnv = (node: TSESTree.Node): boolean =>
-  node.type === "MemberExpression" &&
+/** `process.env` or `Bun.env`. */
+const isEnv = (node: TSESTree.Node | null): boolean =>
+  node?.type === "MemberExpression" &&
   node.object.type === "Identifier" &&
-  node.object.name === "process" &&
+  (node.object.name === "process" || node.object.name === "Bun") &&
   keyName(node) === "env";
 
-/** `os.homedir()`, `homedir()` after a named import, `process.env.HOME`; or a home-path string. */
+/** The string literal or template that an import, re-export, `import()` or `require()` names. */
+function isModuleSpecifier(node: TSESTree.Node): boolean {
+  const owner = node.parent?.type === "TemplateLiteral" ? node.parent.parent : node.parent;
+  switch (owner?.type) {
+    case "ImportDeclaration":
+    case "ExportNamedDeclaration":
+    case "ExportAllDeclaration":
+    case "ImportExpression":
+      return true;
+    case "CallExpression":
+      return owner.callee.type === "Identifier" && owner.callee.name === "require";
+    default:
+      return false;
+  }
+}
+
+/** `HOME` picked out of the environment: `const { HOME } = process.env`. */
+function isDestructuredHome(node: TSESTree.Property): boolean {
+  const pattern = node.parent;
+  if (pattern?.type !== "ObjectPattern" || pattern.parent?.type !== "VariableDeclarator") return false;
+  if (!isEnv(pattern.parent.init)) return false;
+  const { key } = node;
+  if (node.computed) return false;
+  const name = key.type === "Identifier" ? key.name : key.type === "Literal" ? String(key.value) : "";
+  return HOME_VARIABLES.has(name);
+}
+
+/** `os.homedir()`, `homedir()` after a named import, `process.env.HOME` read or destructured; or a home-path string. */
 function isHomeSource(node: TSESTree.Node): boolean {
   switch (node.type) {
     case "CallExpression":
@@ -39,11 +69,13 @@ function isHomeSource(node: TSESTree.Node): boolean {
         (node.callee.type === "MemberExpression" && keyName(node.callee) === "homedir")
       );
     case "MemberExpression":
-      return isProcessEnv(node.object) && HOME_VARIABLES.has(keyName(node) ?? "");
+      return isEnv(node.object) && HOME_VARIABLES.has(keyName(node) ?? "");
+    case "Property":
+      return isDestructuredHome(node);
     case "Literal":
-      return typeof node.value === "string" && HOME_LITERAL.test(node.value);
+      return typeof node.value === "string" && HOME_LITERAL.test(node.value) && !isModuleSpecifier(node);
     case "TemplateElement":
-      return HOME_LITERAL.test(node.value.cooked ?? "");
+      return HOME_LITERAL.test(node.value.cooked ?? "") && !isModuleSpecifier(node);
     default:
       return false;
   }

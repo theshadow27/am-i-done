@@ -1,7 +1,7 @@
 import type { Rule } from "am-i-done";
 
 /**
- * `pkill`, `killall` and `kill -9` end processes by name or without warning. On a machine that also
+ * `pkill`, `killall`, `kill -9` and a SIGKILL sent from code end processes by name or without warning. On a machine that also
  * runs another checkout's tests, a watcher, or the person's editor, a name match takes down
  * processes that are not yours, and `-9` gives the victim no chance to clean up. End your own
  * children by pid, or by process group, with a plain SIGTERM first.
@@ -10,9 +10,14 @@ import type { Rule } from "am-i-done";
  * instructions to agents as much as in code. A line that warns against the commands ("never use
  * pkill", "avoid killall", "instead of kill -9") is left alone: it is the line that says the
  * opposite. The test is only whether the line contains one of those words, so a warning that
- * shares a line with a real call is missed.
+ * shares a line with a real call is missed. A signal sent from code is caught only as a literal
+ * `.kill(9)`, `.kill(pid, 9)` or `.kill(..., "SIGKILL")`; a signal held in a variable is not.
+ *
+ * This file names the commands in its own comments and patterns, so the rule skips itself.
  */
-const KILLERS = /\b(?:pkill|killall)\b|\bkill\s+(?:-9|-KILL|-SIGKILL|-s\s+(?:9|KILL|SIGKILL))\b/g;
+const OWNER = /(?:^|\/)no-process-kill\.rule\.ts$/;
+const KILLERS =
+  /\b(?:pkill|killall)\b|\bkill\s+(?:-9|-KILL|-SIGKILL|-s\s+(?:9|KILL|SIGKILL))\b|\.kill\(\s*(?:[^,()]+,\s*)?(?:9|["']SIGKILL["'])\s*\)/g;
 const WARNING = /\b(?:never|don'?t|do not|avoid|instead of|rather than)\b/i;
 
 export default {
@@ -27,6 +32,7 @@ export default {
     "Send SIGTERM first and escalate only after a grace period; never match by command name.",
   ],
   check(ctx) {
+    if (OWNER.test(ctx.file.relativePath)) return ctx.skipped();
     ctx.file.content.split("\n").forEach((text, index) => {
       if (WARNING.test(text)) return;
       for (const match of text.matchAll(KILLERS)) ctx.violated(index + 1, match.index + 1, text.trim());

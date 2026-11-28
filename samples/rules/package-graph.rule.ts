@@ -77,14 +77,14 @@ export default {
   type: "check",
   category: "architecture",
   ast: true,
-  files: ["packages/*/package.json", `packages/**/*.${SOURCE}`],
+  files: ["packages/**/package.json", `packages/**/*.${SOURCE}`],
   scold: "A workspace package imports a package the package-graph allow-list does not let it use.",
   guidance: [
     "Move the shared code to a package both sides are allowed to import, rather than widening the list.",
     "If the dependency is intended, add it to ALLOWED in this rule file, so the change is reviewed as a layering decision.",
     "A package missing from ALLOWED needs an entry (an empty list if it imports nothing).",
   ],
-  anchors: [(files) => [...files.keys()].some((path) => /^packages\/[^/]+\/package\.json$/.test(path))],
+  anchors: [(files) => [...files.keys()].some((path) => /^packages\/.+\/package\.json$/.test(path))],
   check(ctx) {
     const { file, files } = ctx;
     const lines = file.content.split("\n");
@@ -103,7 +103,7 @@ export default {
     // An unlisted package is reported once, in its package.json, not at every import.
     if (own === undefined || allowed === undefined) return ctx.checked();
     const workspace = new Set(
-      [...files.keys()].filter((p) => /^packages\/[^/]+\/package\.json$/.test(p)).map((p) => nameOf(files.get(p))),
+      [...files.keys()].filter((p) => p.endsWith("/package.json")).map((p) => nameOf(files.get(p))),
     );
     const sites = importSites(ctx.ast().program);
     for (const specifier of new Set(file.imports)) {

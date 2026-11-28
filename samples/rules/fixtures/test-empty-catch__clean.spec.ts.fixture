@@ -23,3 +23,37 @@ test("no catch at all", async () => {
   await expect(run()).rejects.toThrow("boom");
   await run().catch(() => {});
 });
+
+afterEach(() => {
+  try {
+    rmSync(dir, { recursive: true });
+  } catch {}
+});
+
+function parseOr(text: string) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+describe("hooks in a suite", () => {
+  beforeAll(() => {
+    try {
+      start();
+    } catch {}
+  });
+  test.skip("a skipped test is still a test", () => {});
+  test.each([1])("only the test callback is judged", () => {
+    expect(parseOr("{")).toBeUndefined();
+  });
+  const settle = (x: number) => x;
+  test(`computed ${settle(1)}`, settle);
+  settle(2);
+  (async () => {
+    try {
+      await run();
+    } catch {}
+  })();
+});

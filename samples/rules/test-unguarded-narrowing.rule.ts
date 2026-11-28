@@ -9,15 +9,62 @@ import { type Rule, type TSESTree, walk } from "am-i-done";
  * Flagged: an `if` that compares a member expression to a literal with `===` or `==`, has no
  * `else`, and holds an `expect` call, when the enclosing function has no earlier `expect` of that
  * same member expression. Deliberately not caught: guards on a bare identifier or a call result,
- * `&&` conditions, `switch` narrowing, and guards inside loops that are meant to skip some
- * elements. An `expect(x.kind)` for a different object does not count, and neither does one
- * inside the guard, which is skipped along with everything else in it.
+ * `&&` conditions, `switch` narrowing, guards inside a loop or an iteration callback (`forEach`,
+ * `map`, `filter`, ...) that are meant to skip some elements, and environment guards, whose object
+ * is `process`, `Bun` or `import.meta` rather than a value the test computed (`if (process.platform
+ * === "darwin")` skips a platform, not a wrong result). An `expect(x.kind)` for a different object
+ * does not count, and neither does one inside the guard, which is skipped along with everything
+ * else in it.
  */
 const isFunction = (node: TSESTree.Node): boolean =>
   node.type === "FunctionDeclaration" || node.type === "FunctionExpression" || node.type === "ArrowFunctionExpression";
 
 const isExpectCall = (node: TSESTree.Node): node is TSESTree.CallExpression =>
   node.type === "CallExpression" && node.callee.type === "Identifier" && node.callee.name === "expect";
+
+const LOOPS: ReadonlySet<string> = new Set([
+  "ForStatement",
+  "ForOfStatement",
+  "ForInStatement",
+  "WhileStatement",
+  "DoWhileStatement",
+]);
+const ITERATORS: ReadonlySet<string> = new Set([
+  "forEach",
+  "map",
+  "filter",
+  "flatMap",
+  "some",
+  "every",
+  "reduce",
+  "find",
+]);
+
+/** Does the guard sit in a loop, or in a callback handed to an iteration method, within its own function? */
+function inIteration(guard: TSESTree.Node): boolean {
+  let node: TSESTree.Node = guard;
+  while (node.parent && !isFunction(node)) {
+    node = node.parent;
+    if (LOOPS.has(node.type)) return true;
+  }
+  const call = node.parent;
+  if (call?.type !== "CallExpression" || !call.arguments.includes(node as TSESTree.CallExpressionArgument)) {
+    return false;
+  }
+  const { callee } = call;
+  return (
+    callee.type === "MemberExpression" && callee.property.type === "Identifier" && ITERATORS.has(callee.property.name)
+  );
+}
+
+/** `process.platform`, `Bun.env.CI` and `import.meta.main`: the environment, not the code under test. */
+function isEnvironment(member: TSESTree.MemberExpression): boolean {
+  let root: TSESTree.Node = member;
+  while (root.type === "MemberExpression") root = root.object;
+  return (
+    root.type === "MetaProperty" || (root.type === "Identifier" && (root.name === "process" || root.name === "Bun"))
+  );
+}
 
 /** The discriminant of `x.kind === "a"` (either order), or undefined for any other condition. */
 function discriminant(test: TSESTree.Expression): TSESTree.MemberExpression | undefined {
@@ -48,7 +95,7 @@ export default {
     walk(program, (node) => {
       if (node.type !== "IfStatement" || node.alternate) return;
       const member = discriminant(node.test);
-      if (member === undefined) return;
+      if (member === undefined || isEnvironment(member) || inIteration(node)) return;
       const guarded = node;
       let hasExpect = false;
       walk(guarded.consequent, (inner) => {

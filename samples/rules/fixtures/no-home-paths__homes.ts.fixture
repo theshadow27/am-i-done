@@ -1,4 +1,4 @@
-// @expect 8
+// @expect 13
 import { homedir } from "node:os";
 import os from "node:os";
 const a = os.homedir();
@@ -9,3 +9,8 @@ const e = "~/notes";
 const f = "/Users/someone/code";
 const g = `/home/someone/${name}`;
 const h = `cd /home/someone && ls`;
+const i = Bun.env.HOME;
+const j = Bun.env["USERPROFILE"];
+const { HOME } = process.env;
+const { USERPROFILE: profile, PATH } = Bun.env;
+const { "HOME": quoted = "x" } = process.env;

@@ -28,6 +28,17 @@ describe("orphans stage", () => {
     expect(await run(dir.path)).toEqual({ success: true, output: "4 modules, all reachable from 1 entry point(s)" });
   });
 
+  it("treats imported JSON and CSS as leaves instead of scanning them", async () => {
+    using dir = tmpDir();
+    write(dir.path, {
+      "package.json": JSON.stringify({ main: "./src/index.ts" }),
+      "src/index.ts": 'import data from "./data.json"; import "./style.css"; export { data };',
+      "src/data.json": '{"a": 1}',
+      "src/style.css": "a { color: red }",
+    });
+    expect(await run(dir.path)).toEqual({ success: true, output: "1 modules, all reachable from 1 entry point(s)" });
+  });
+
   it("keeps a module alive that is imported only for its types", async () => {
     using dir = tmpDir();
     write(dir.path, {

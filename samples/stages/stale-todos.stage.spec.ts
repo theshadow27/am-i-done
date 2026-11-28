@@ -51,6 +51,7 @@ function setup(replies: string[]) {
     files,
     calls,
     query,
+    env,
     run: () => stage.command({ root: work, env } as unknown as StageOptions),
   };
 }
@@ -77,7 +78,8 @@ describe("stale-todos", () => {
     expect(await t.run()).toEqual({ success: true });
     expect(t.calls()).toBe(1);
     expect(t.query()).toContain('repository(owner: "example", name: "app")');
-    expect(t.query()).toContain("i1: issue(number: 1) { state }");
+    expect(t.query()).toContain("i1: issueOrPullRequest(number: 1)");
+    expect(t.query()).toContain("... on PullRequest { state }");
   });
 
   it("reports closed and missing issues with their locations", async () => {
@@ -86,8 +88,29 @@ describe("stale-todos", () => {
     const result = await t.run();
     expect(result).toMatchObject({
       success: false,
-      output: "a.ts:2: #5 is closed\nb.ts:2: #7 is not found",
+      output: "a.ts:2: #5 is closed\nb.ts:1: #7 is not found\nb.ts:2: #7 is not found",
     });
+  });
+
+  it("does not follow a reference to another repository", async () => {
+    using t = setup([answer({ i3: "OPEN" })]);
+    t.files({ "a.ts": "// doing-it-wrong-ignore some-rule: see (example/other" + "#12) and (" + "#3)\n" });
+    expect(await t.run()).toEqual({ success: true });
+    expect(t.query()).not.toContain("i12");
+  });
+
+  it("looks pull requests up too, and calls a merged one not open", async () => {
+    using t = setup([answer({ i8: "MERGED", i9: "OPEN" })]);
+    t.files({ "a.ts": `${todo(8)}\n${todo(9)}\n` });
+    expect(await t.run()).toMatchObject({ success: false, output: "a.ts:1: #8 is merged" });
+  });
+
+  it("fails instead of passing when git cannot list the files", async () => {
+    using t = setup([]);
+    using elsewhere = tmpDir();
+    const result = await stage.command({ root: elsewhere.path, env: t.env } as unknown as StageOptions);
+    expect(result).toMatchObject({ success: false });
+    expect((result as { error: string }).error).toContain("git grep failed");
   });
 
   it("retries a call that fails or is not JSON", async () => {

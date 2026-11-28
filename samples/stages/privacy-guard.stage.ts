@@ -1,4 +1,6 @@
+// doing-it-wrong-ignore-file no-home-paths: this stage exists to find the current machine's home directory, see https://github.com/theshadow27/am-i-done/blob/main/samples/README.md
 import { homedir } from "node:os";
+import { basename } from "node:path";
 import type { Stage, StageOptions, StageResult } from "am-i-done";
 
 /**
@@ -8,10 +10,12 @@ import type { Stage, StageOptions, StageResult } from "am-i-done";
  * directory from the OS when it runs, so this file holds neither and can never match itself.
  *
  * In `pre-commit` mode only the added lines of the staged diff are checked: a commit that removes
- * a leak must be able to land. Any other mode checks every tracked file. It does not look at commit
- * messages, binary files, or names other than the current account's (a collaborator's path in a
- * transcript passes). A very short or generic name (`root`, two letters) is ignored, because it
- * would match ordinary words.
+ * a leak must be able to land. Any other mode checks every tracked file. It never runs in CI: a CI
+ * checkout is not anyone's machine, and its account (`runner`) is shared by every project. It does
+ * not look at commit messages, binary files, or names other than the current account's (a
+ * collaborator's path in a transcript passes). A very short name (two letters) or a generic account
+ * name (GENERIC below: `root`, `node`, `ubuntu`, ...) is ignored, because it would match ordinary
+ * code in a container or a fresh VM.
  */
 
 interface Hit {
@@ -19,12 +23,36 @@ interface Hit {
   line: number;
 }
 
+/** Accounts that belong to no one: CI runners, container images, fresh VMs. */
+const GENERIC = new Set([
+  "root",
+  "runner",
+  "node",
+  "ubuntu",
+  "user",
+  "users",
+  "admin",
+  "administrator",
+  "vscode",
+  "codespace",
+  "default",
+  "app",
+  "ec2-user",
+  "debian",
+  "vagrant",
+  "bun",
+  "build",
+  "docker",
+]);
+
 const quoteRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** Terms to look for: the account name (`USER`, `LOGNAME`) and the home directory. */
+/** Terms to look for: the account name (`USER`, `LOGNAME`) and the home directory, unless generic. */
 function terms(env: StageOptions["env"]): string[] {
   const found = [env["USER"], env["LOGNAME"], env["HOME"] || homedir()];
-  const usable = found.filter((term): term is string => term !== undefined && term.length > 2 && term !== "root");
+  const usable = found.filter(
+    (term): term is string => term !== undefined && term.length > 2 && !GENERIC.has(basename(term).toLowerCase()),
+  );
   return [...new Set(usable)];
 }
 
@@ -64,7 +92,16 @@ async function candidates(
   words: string[],
 ): Promise<{ lines: ReturnType<typeof grepLines>; error?: string }> {
   if (mode === "pre-commit") {
-    const diff = await git(root, env, ["diff", "--cached", "-U0", "--no-color", "--diff-filter=d"]);
+    const diff = await git(root, env, [
+      "diff",
+      "--cached",
+      "-U0",
+      "--no-color",
+      "--no-ext-diff",
+      "--src-prefix=a/",
+      "--dst-prefix=b/",
+      "--diff-filter=d",
+    ]);
     return diff.code === 0 ? { lines: addedLines(diff.out) } : { lines: [], error: "git diff --cached failed" };
   }
   const grep = await git(root, env, ["grep", "-n", "-I", "-F", ...words.flatMap((word) => ["-e", word])]);
@@ -74,8 +111,9 @@ async function candidates(
 
 export default {
   id: "privacy-guard",
-  description: "no account name or home directory in committed lines",
+  description: "no account name or home directory in the tree (added lines, before a commit)",
   phase: "check",
+  ci: false,
   reads: ["*"],
   command: async (options: StageOptions): Promise<StageResult> => {
     const words = terms(options.env);

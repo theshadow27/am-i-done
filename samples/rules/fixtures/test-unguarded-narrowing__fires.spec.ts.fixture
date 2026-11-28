@@ -1,4 +1,4 @@
-// @expect 6
+// @expect 9
 // @path src/parse.spec.ts
 import { expect, test } from "bun:test";
 import { parse } from "./parse.ts";
@@ -45,4 +45,22 @@ test("asserting after the guard is too late to matter", () => {
     expect(result.value).toBe(1);
   }
   expect(result.kind).toBe("ok");
+});
+
+test("a callback that is not iteration, and a loop outside the test, do not exempt", () => {
+  const result = parse("1");
+  const run = (fn: () => void) => fn();
+  run(() => {
+    if (result.kind === "ok") expect(result.value).toBe(1);
+  });
+  [1].at(0);
+  const other = { process: parse("2") };
+  if (other.process.kind === "ok") expect(other.process.value).toBe(1);
+  const results = [parse("3")];
+  for (const r of results) {
+    const inner = () => {
+      if (r.kind === "ok") expect(r.value).toBe(1);
+    };
+    inner();
+  }
 });
