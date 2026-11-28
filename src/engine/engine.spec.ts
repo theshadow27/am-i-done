@@ -118,8 +118,11 @@ describe("runEngine", () => {
     ]);
   });
 
-  it("judges the built-in rules' fixtures by the default include, whatever the project narrows it to", async () => {
-    const { root, config } = project({ "app/a.ts": "export const a = 1;\n" }, '[rules]\ninclude = ["app/**/*.ts"]\n');
+  it("judges the built-in rules' fixtures by the package's defaults, whatever the project sets", async () => {
+    const { root, config } = project(
+      { "app/a.ts": "export const a = 1;\n" },
+      '[rules]\ninclude = ["app/**/*.ts"]\n[suppression]\nrequire_issue = false\n',
+    );
     using _ = root;
     const result = await runEngine(config, await loadRules(config), {
       today: TODAY,

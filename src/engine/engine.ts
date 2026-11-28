@@ -121,12 +121,12 @@ export async function runEngine(config: Config, set: RuleSet, options: EngineOpt
 }
 
 /**
- * Every rule's fixtures. A built-in rule's were written for the default `[rules] include`, so they
- * are judged by it: a project that narrows its include narrows what the rules see, not what their
- * fixtures may claim.
+ * Every rule's fixtures. A built-in rule's were written for the package's defaults (`[rules]
+ * include`, `require_issue`), so they are judged by them: a project that changes its settings
+ * changes what the rules see, not what their fixtures may claim.
  */
 function fixtureProblems(rules: readonly Rule[], set: RuleSet, config: Config, parser: Parser | undefined): string[] {
-  const base = { requireIssue: config.suppression.require_issue, ...(parser === undefined ? {} : { parser }) };
+  const parsed = parser === undefined ? {} : { parser };
   const fixtures = loadFixtures(set.dirs);
   const builtIn = (id: string) => set.builtin.has(id);
   return [
@@ -134,13 +134,13 @@ function fixtureProblems(rules: readonly Rule[], set: RuleSet, config: Config, p
       rules.filter((r) => builtIn(r.id)),
       fixtures.filter((f) => builtIn(f.ruleId)),
       set.known,
-      { ...base, include: DEFAULT_INCLUDE },
+      { ...parsed, requireIssue: true, include: DEFAULT_INCLUDE },
     ),
     ...checkFixtures(
       rules.filter((r) => !builtIn(r.id)),
       fixtures.filter((f) => !builtIn(f.ruleId)),
       set.known,
-      { ...base, include: config.rules.include },
+      { ...parsed, requireIssue: config.suppression.require_issue, include: config.rules.include },
     ),
   ];
 }
