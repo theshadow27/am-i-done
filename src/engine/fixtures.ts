@@ -1,9 +1,9 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
 import type { Parser } from "./ast.ts";
-import { evaluate, wantsTests, workspace } from "./evaluate.ts";
+import { type Evaluation, evaluate, wantsTests, workspace } from "./evaluate.ts";
 import { fileMeta, matchesAny } from "./files.ts";
-import type { Rule } from "./rule.ts";
+import type { FileMeta, Rule } from "./rule.ts";
 
 /**
  * Rule fixtures: one file per scenario, `<rulesDir>/fixtures/<rule-id>__<scenario>.<ext>.fixture`.
@@ -13,6 +13,13 @@ import type { Rule } from "./rule.ts";
  * A directive is a comment line of its own (`// @expect 2`, ` * @path src/a.ts`), blanked before the
  * rule runs so it cannot match it; one written after code on the same line is refused, since
  * blanking it would hide that code.
+ *
+ * A rule that looks across files gets a scenario instead: a directory `<rule-id>__<scenario>/`
+ * holding a small project, each file at its path with the suffix added
+ * (`packages/app/package.json.fixture`). The rule sees every file of the scenario, and each file it
+ * looks at must report its own `@expect`. A file it does not look at is context and expects nothing.
+ * The workspace is in memory, so the import graph resolves relative imports only: a rule that
+ * follows package names reads them from the scenario's package.json files.
  */
 
 export const FIXTURE_DIR = "fixtures";
@@ -30,6 +37,8 @@ export interface Fixture {
   content: string;
   /** 1-based lines in the directive area that mention `@expect` or `@path` but are not directives. */
   stray: number[];
+  /** The scenario directory this file belongs to; its files are checked together. */
+  scenario?: string;
 }
 
 export function parseFixture(source: string, name: string, text: string): Fixture {
@@ -52,15 +61,32 @@ export function parseFixture(source: string, name: string, text: string): Fixtur
   return { ruleId: stem.slice(0, split), source, path, expect: expected, content: lines.join("\n"), stray };
 }
 
-/** Every fixture in `dirs`, by the rule it names. Files without `__` or the suffix are not fixtures. */
+/**
+ * Every fixture in `dirs`, by the rule it names: single files, and the files of each scenario
+ * directory. Names without `__`, and files without the suffix, are not fixtures.
+ */
 export function loadFixtures(dirs: readonly string[]): Fixture[] {
   return dirs.flatMap((dir) => {
     const fixtures = join(dir, FIXTURE_DIR);
     if (!existsSync(fixtures)) return [];
     return readdirSync(fixtures)
-      .filter((name) => name.endsWith(FIXTURE_SUFFIX) && name.includes("__"))
+      .filter((name) => name.includes("__"))
       .sort()
-      .map((name) => parseFixture(join(fixtures, name), name, readFileSync(join(fixtures, name), "utf8")));
+      .flatMap((name) => {
+        const source = join(fixtures, name);
+        if (statSync(source).isDirectory()) return loadScenario(source, name);
+        return name.endsWith(FIXTURE_SUFFIX) ? [parseFixture(source, name, readFileSync(source, "utf8"))] : [];
+      });
+  });
+}
+
+/** A scenario directory's files, each at its path inside the directory. */
+function loadScenario(dir: string, name: string): Fixture[] {
+  const ruleId = name.slice(0, name.indexOf("__"));
+  const scenario = relative(join(dir, "..", ".."), dir);
+  return [...new Bun.Glob(`**/*${FIXTURE_SUFFIX}`).scanSync({ cwd: dir, dot: true })].sort().map((path) => {
+    const source = join(dir, path);
+    return { ...parseFixture(source, `${ruleId}__${path}`, readFileSync(source, "utf8")), scenario };
   });
 }
 
@@ -73,9 +99,11 @@ export interface FixtureOptions {
 
 /**
  * Problems with the rules' fixtures: a rule with none, or with none that fires (a rule that never
- * reports anything passes every tree, so one fixture must show it catching something); a fixture
- * for a rule that does not exist (or was skipped, which `known` says); a fixture at a path the rule
- * would never look at; a misplaced directive; and every count that disagrees with its `@expect`.
+ * reports anything passes every tree, so one fixture must show it catching something); an anchor
+ * that finds its marker in none of the rule's fixtures (they are the tree it was written for); a
+ * fixture for a rule that does not exist (or was skipped, which `known` says); a fixture at a path
+ * the rule would never look at; a misplaced directive; and every count that disagrees with its
+ * `@expect`.
  */
 export function checkFixtures(
   rules: readonly Rule[],
@@ -91,19 +119,50 @@ export function checkFixtures(
       ? []
       : [`rule "${rule.id}" has no fixture that fires: give one an \`@expect\` of 1 or more`];
   });
-  const each = fixtures.flatMap((fixture) => {
-    const rule = byId.get(fixture.ruleId);
-    if (rule !== undefined) return checkFixture(rule, fixture, options);
-    return known.has(fixture.ruleId) ? [] : [`${fixture.source}: no rule "${fixture.ruleId}"`];
+  const anchors = rules.flatMap((rule) => {
+    const own = fixtures.filter((f) => f.ruleId === rule.id);
+    const tree = new Map(own.map((f) => [f.path, fileMeta("/fixture", f.path, f.content)]));
+    return (rule.anchors ?? []).flatMap((anchor, i) =>
+      own.length === 0 || anchor(tree)
+        ? []
+        : [`rule "${rule.id}": anchor ${i + 1} finds its marker in none of the rule's fixtures`],
+    );
   });
-  return [...coverage, ...each];
+  const groups = Map.groupBy(fixtures, (f) => f.scenario ?? f.source);
+  const each = [...groups.entries()].flatMap(([name, group]) => {
+    const first = group[0] as Fixture;
+    const rule = byId.get(first.ruleId);
+    if (rule === undefined) return known.has(first.ruleId) ? [] : [`${name}: no rule "${first.ruleId}"`];
+    return first.scenario === undefined
+      ? checkFixture(rule, first, options)
+      : checkScenario(rule, name, group, options);
+  });
+  return [...coverage, ...anchors, ...each];
+}
+
+const strayLines = (fixture: Fixture): string[] =>
+  fixture.stray.map((line) => `${fixture.source}:${line}: put \`@expect\` and \`@path\` on comment lines of their own`);
+
+/** A scenario's files against its rule, in one workspace. */
+function checkScenario(rule: Rule, name: string, group: readonly Fixture[], options: FixtureOptions): string[] {
+  const globs = rule.files ?? options.include;
+  const metas = group.map((fixture) => ({ fixture, file: fileMeta("/fixture", fixture.path, fixture.content) }));
+  const ws = workspace("/fixture", new Map(metas.map(({ file }) => [file.relativePath, file])), options);
+  const seen = (file: FileMeta) => wantsTests(rule, file) && matchesAny(globs, file.relativePath);
+  const problems = group.flatMap(strayLines);
+  if (!metas.some(({ file }) => seen(file)))
+    problems.push(`${name}: rule "${rule.id}" looks at none of its files (files: ${globs.join(", ")})`);
+  for (const { fixture, file } of metas) {
+    if (seen(file)) problems.push(...compare(rule, fixture, evaluate(rule, file, ws)));
+    else if (fixture.expect > 0)
+      problems.push(`${fixture.source}: rule "${rule.id}" never looks at ${fixture.path}, so it can expect nothing`);
+  }
+  return problems;
 }
 
 /** One fixture against its rule. */
 function checkFixture(rule: Rule, fixture: Fixture, options: FixtureOptions): string[] {
-  const stray = fixture.stray.map(
-    (line) => `${fixture.source}:${line}: put \`@expect\` and \`@path\` on comment lines of their own`,
-  );
+  const stray = strayLines(fixture);
   const file = fileMeta("/fixture", fixture.path, fixture.content);
   const globs = rule.files ?? options.include;
   if (!wantsTests(rule, file) || !matchesAny(globs, fixture.path)) {
@@ -111,9 +170,13 @@ function checkFixture(rule: Rule, fixture: Fixture, options: FixtureOptions): st
     return [...stray, `${fixture.source}: rule "${rule.id}" never looks at ${fixture.path} (${why})`];
   }
   const ws = workspace("/fixture", new Map([[file.relativePath, file]]), options);
-  const { violations, error } = evaluate(rule, file, ws);
-  if (error !== undefined) return [...stray, `${fixture.source}: rule "${rule.id}" threw: ${error}`];
-  if (violations.length === fixture.expect) return stray;
+  return [...stray, ...compare(rule, fixture, evaluate(rule, file, ws))];
+}
+
+/** What one evaluation got wrong against its fixture's `@expect`. */
+function compare(rule: Rule, fixture: Fixture, { violations, error }: Evaluation): string[] {
+  if (error !== undefined) return [`${fixture.source}: rule "${rule.id}" threw: ${error}`];
+  if (violations.length === fixture.expect) return [];
   const found = violations.map((v) => `\n    ${v.line}:${v.column} ${v.rule.id}  ${v.snippet}`).join("");
-  return [...stray, `${fixture.source}: expected ${fixture.expect} violation(s), found ${violations.length}${found}`];
+  return [`${fixture.source}: expected ${fixture.expect} violation(s), found ${violations.length}${found}`];
 }

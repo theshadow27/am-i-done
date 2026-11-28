@@ -107,3 +107,89 @@ describe("checkFixtures", () => {
     ]);
   });
 });
+
+describe("scenario fixtures", () => {
+  // Fires in each .ts file that names a package no package.json in the scenario declares.
+  const undeclared: Rule = {
+    id: "undeclared",
+    category: "architecture",
+    scold: "no",
+    guidance: ["fix"],
+    type: "check",
+    check(ctx) {
+      const declared = [...ctx.files.values()]
+        .filter((f) => f.relativePath.endsWith("package.json"))
+        .map((f) => (JSON.parse(f.content) as { name: string }).name);
+      ctx.file.imports.forEach((s) => {
+        if (!s.startsWith(".") && !declared.includes(s)) ctx.violated(1, 1, s);
+      });
+      return ctx.checked();
+    },
+  };
+
+  const scenario = (files: Record<string, string>, name = "undeclared__mono") => {
+    const dir = tmpDir();
+    for (const [path, content] of Object.entries(files)) {
+      const at = join(dir.path, "fixtures", name, `${path}.fixture`);
+      mkdirSync(join(at, ".."), { recursive: true });
+      writeFileSync(at, content);
+    }
+    writeFileSync(join(dir.path, "fixtures", "undeclared__single.ts.fixture"), '// @expect 1\nimport "x";');
+    return dir;
+  };
+  const check = (dir: string, rules: Rule[] = [undeclared], known: string[] = []) =>
+    checkFixtures(rules, loadFixtures([dir]), new Set(known), { requireIssue: true, include: ["**/*.ts"] });
+
+  it("loads each file at its path in the scenario, and checks them in one workspace", () => {
+    using dir = scenario({
+      "packages/a/package.json": '// @expect 0\n{ "name": "a" }',
+      "packages/b/src/index.ts": '// @expect 1\nimport "a";\nimport "c";',
+      "packages/b/src/util.ts": 'import "./index.ts";',
+      ".config/x.ts": "",
+    });
+    const fixtures = loadFixtures([dir.path]);
+    expect(fixtures.map((f) => [f.path, f.scenario ?? "-"])).toEqual([
+      [".config/x.ts", "fixtures/undeclared__mono"],
+      ["packages/a/package.json", "fixtures/undeclared__mono"],
+      ["packages/b/src/index.ts", "fixtures/undeclared__mono"],
+      ["packages/b/src/util.ts", "fixtures/undeclared__mono"],
+      ["single.ts", "-"],
+    ]);
+    expect(check(dir.path)).toEqual([]);
+  });
+
+  it("reports a wrong count per file, an expectation on a file the rule skips, and stray directives", () => {
+    using dir = scenario({
+      "package.json": '// @expect 1\n{ "name": "a" }',
+      "src/a.ts": 'import "c";\nimport "d"; // @expect 0',
+    });
+    const [json, ts] = loadFixtures([dir.path]).map((f) => f.source);
+    expect(check(dir.path)).toEqual([
+      `${ts}:2: put \`@expect\` and \`@path\` on comment lines of their own`,
+      `${json}: rule "undeclared" never looks at package.json, so it can expect nothing`,
+      `${ts}: expected 0 violation(s), found 2\n    1:1 undeclared  c\n    1:1 undeclared  d`,
+    ]);
+  });
+
+  it("reports a scenario the rule looks at nothing of, and one for a rule that does not exist", () => {
+    using dir = scenario({ "README.md": "# hi" });
+    expect(check(dir.path)).toEqual([
+      'fixtures/undeclared__mono: rule "undeclared" looks at none of its files (files: **/*.ts)',
+    ]);
+    using other = scenario({ "a.ts": "" }, "gone__x");
+    expect(check(other.path)).toEqual(['fixtures/gone__x: no rule "gone"']);
+    expect(check(other.path, [undeclared], ["gone"])).toEqual([]);
+  });
+});
+
+describe("anchors against fixtures", () => {
+  it("requires each anchor to find its marker in the rule's fixtures", () => {
+    const anchored: Rule = { ...asAny, anchors: [(files) => files.has("marker.ts"), (files) => files.has("gone.ts")] };
+    const fixtures = [
+      { ruleId: "no-as-any", source: "a", path: "marker.ts", expect: 1, content: "x as any", stray: [] },
+    ];
+    expect(checkFixtures([anchored], fixtures, new Set(), { requireIssue: true, include: ["**/*.ts"] })).toEqual([
+      `rule "no-as-any": anchor 2 finds its marker in none of the rule's fixtures`,
+    ]);
+  });
+});

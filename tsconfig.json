@@ -26,5 +26,6 @@
     "useUnknownInCatchVariables": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["src", "bin", "templates", "scripts"]
+  "include": ["src", "bin", "templates", "scripts", "samples"],
+  "exclude": ["**/fixtures"]
 }
