@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { StageOptions } from "am-i-done";
 import { tmpDir } from "am-i-done/tmp";
-import specsRan from "./specs-ran.stage.ts";
+import specsRan from "./specs-ran.stage.js";
 
 const PASSING = 'import { expect, test } from "bun:test";\ntest("adds", () => expect(1 + 1).toBe(2));\n';
 

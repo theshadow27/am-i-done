@@ -6,7 +6,7 @@
  * `AM_I_DONE_TMP_STRICT=1` makes that a failure.
  */
 import { afterAll } from "bun:test";
-import { closeTmpRoot, sweepDeadTmpRoots } from "./tmp.ts";
+import { closeTmpRoot, sweepDeadTmpRoots } from "./tmp.js";
 
 sweepDeadTmpRoots();
 

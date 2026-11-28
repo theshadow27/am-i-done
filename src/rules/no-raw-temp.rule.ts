@@ -1,6 +1,6 @@
 import { join } from "node:path";
-import { maskComments, maskNonCode } from "../engine/mask.ts";
-import { position, type Rule, snippetAt } from "../engine/rule.ts";
+import { maskComments, maskNonCode } from "../engine/mask.js";
+import { position, type Rule, snippetAt } from "../engine/rule.js";
 
 /** The helper itself: the one file allowed to make temp directories by hand. */
 const OWNER = join(import.meta.dir, "..", "tmp.ts");

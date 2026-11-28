@@ -1,6 +1,6 @@
-import { citesIssue } from "../waivers.ts";
-import { jsxIn, maskNonComments } from "./mask.ts";
-import { SCRIPT_EXTENSIONS } from "./rule.ts";
+import { citesIssue } from "../waivers.js";
+import { jsxIn, maskNonComments } from "./mask.js";
+import { SCRIPT_EXTENSIONS } from "./rule.js";
 
 /**
  * Suppression comments.

@@ -1,4 +1,4 @@
-import type { WarnUntil } from "../waivers.ts";
+import type { WarnUntil } from "../waivers.js";
 
 /**
  * The rule DSL.
@@ -11,8 +11,8 @@ import type { WarnUntil } from "../waivers.ts";
  * clean.
  */
 
-import type { Ast } from "./ast.ts";
-import type { ImportGraph } from "./graph.ts";
+import type { Ast } from "./ast.js";
+import type { ImportGraph } from "./graph.js";
 
 declare const VERDICT: unique symbol;
 export type Verdict = { readonly [VERDICT]: "checked" | "skipped" };

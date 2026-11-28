@@ -1,9 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { extname, join, relative } from "node:path";
-import { fileMeta, listFiles } from "./engine/files.ts";
-import { buildGraph } from "./engine/graph.ts";
-import { SCRIPT_EXTENSIONS } from "./engine/rule.ts";
-import { dotenvLines, envLines, fileHash, sha } from "./fingerprint.ts";
+import { fileMeta, listFiles } from "./engine/files.js";
+import { buildGraph } from "./engine/graph.js";
+import { SCRIPT_EXTENSIONS } from "./engine/rule.js";
+import { dotenvLines, envLines, fileHash, sha } from "./fingerprint.js";
 
 /**
  * The per-spec cache: a spec whose inputs are unchanged since it last passed is not run again.

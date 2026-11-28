@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { StageOptions } from "am-i-done";
 import { tmpDir } from "am-i-done/tmp";
-import stage from "./no-large-files.stage.ts";
+import stage from "./no-large-files.stage.js";
 
 const env = () => {
   const out: Record<string, string | undefined> = {};

@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { BIOME_LEFTOVERS } from "../../output-guard.ts";
-import type { Stage, StageOptions } from "../../types.ts";
+import { BIOME_LEFTOVERS } from "../../output-guard.js";
+import type { Stage, StageOptions } from "../../types.js";
 
 const checkOnly = (options: StageOptions): StageOptions => ({ ...options, args: ["."] });
 

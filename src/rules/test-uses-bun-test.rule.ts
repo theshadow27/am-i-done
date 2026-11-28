@@ -1,4 +1,4 @@
-import type { Rule } from "../engine/rule.ts";
+import type { Rule } from "../engine/rule.js";
 
 const FOREIGN = /^(?:vitest|jest|@jest\/globals|node:test|mocha)$/;
 const USES_TEST_API = /\b(?:describe|it|test|expect)\s*\(/;

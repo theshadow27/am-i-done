@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import type { Stage } from "../../types.ts";
+import type { Stage } from "../../types.js";
 
 /** `--no-script`: without it `bun check` runs a package.json `check` script, which may be this gate. */
 export default {

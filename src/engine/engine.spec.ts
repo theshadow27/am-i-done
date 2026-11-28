@@ -1,13 +1,13 @@
 import { describe, expect, it } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseConfig } from "../config.ts";
-import { PLAIN } from "../log.ts";
-import { tmpDir } from "../tmp.ts";
-import { BUILTIN_RULES, liveness, loadRules, runEngine } from "./engine.ts";
-import { checkFixtures, loadFixtures } from "./fixtures.ts";
-import { formatCatalog, formatResult, SHOWN_PER_RULE } from "./report.ts";
-import type { Rule } from "./rule.ts";
+import { parseConfig } from "../config.js";
+import { PLAIN } from "../log.js";
+import { tmpDir } from "../tmp.js";
+import { BUILTIN_RULES, liveness, loadRules, runEngine } from "./engine.js";
+import { checkFixtures, loadFixtures } from "./fixtures.js";
+import { formatCatalog, formatResult, SHOWN_PER_RULE } from "./report.js";
+import type { Rule } from "./rule.js";
 
 const TODAY = "2026-06-15";
 const RULE = (id: string, extra = "") =>

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { tmpDir } from "../tmp.ts";
-import { type Ast, chooseParser, ParseError, parse, projectHasTypescript, type TSESTree, walk } from "./ast.ts";
+import { tmpDir } from "../tmp.js";
+import { type Ast, chooseParser, ParseError, parse, projectHasTypescript, type TSESTree, walk } from "./ast.js";
 
 const ROOT = join(import.meta.dir, "..", "..");
 const CORPUS = join(import.meta.dir, "ast-corpus");

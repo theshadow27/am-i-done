@@ -4,11 +4,11 @@
  *   import type { Stage } from "am-i-done";
  *   export default { id: "docs", description: "Build the docs", command: "bun run docs" } satisfies Stage;
  */
-export { type Ast, type Parser, type Raw, type TSESTree, walk } from "./engine/ast.ts";
-export type { ImportGraph } from "./engine/graph.ts";
-export type { CheckRule, FileMeta, ImportRule, PatternRule, Rule, RuleContext, Verdict } from "./engine/rule.ts";
-export { BIOME_LEFTOVERS, REACT_ACT } from "./output-guard.ts";
-export { type SpawnOptions, type SpawnResult, spawnCaptured } from "./spawn.ts";
+export { type Ast, type Parser, type Raw, type TSESTree, walk } from "./engine/ast.js";
+export type { ImportGraph } from "./engine/graph.js";
+export type { CheckRule, FileMeta, ImportRule, PatternRule, Rule, RuleContext, Verdict } from "./engine/rule.js";
+export { BIOME_LEFTOVERS, REACT_ACT } from "./output-guard.js";
+export { type SpawnOptions, type SpawnResult, spawnCaptured } from "./spawn.js";
 export type {
   Context,
   ContextFilter,
@@ -19,5 +19,5 @@ export type {
   StageFunction,
   StageOptions,
   StageResult,
-} from "./types.ts";
-export type { WarnUntil } from "./waivers.ts";
+} from "./types.js";
+export type { WarnUntil } from "./waivers.js";

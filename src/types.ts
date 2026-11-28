@@ -1,4 +1,4 @@
-import type { WarnUntil } from "./waivers.ts";
+import type { WarnUntil } from "./waivers.js";
 
 /** Where the run is happening. Picks per-context stage behaviour (`ci`/`ai`/`sh` filters) and the log shape. */
 export type Context = "ci" | "ai" | "sh";

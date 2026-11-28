@@ -9,9 +9,9 @@ import {
   recordPass,
   stateKey,
   worktreeState,
-} from "./cache.ts";
-import { gitIn } from "./fingerprint.ts";
-import { tmpDir } from "./tmp.ts";
+} from "./cache.js";
+import { gitIn } from "./fingerprint.js";
+import { tmpDir } from "./tmp.js";
 
 function repo() {
   const dir = tmpDir();

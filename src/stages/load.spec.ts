@@ -1,15 +1,15 @@
 import { describe, expect, it } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseConfig } from "../config.ts";
-import { tmpDir } from "../tmp.ts";
-import { today } from "../today.ts";
-import type { StageOptions } from "../types.ts";
-import { addDays } from "../waivers.ts";
-import bunVersion, { bunPin } from "./builtin/bun-version.stage.ts";
-import lint from "./builtin/lint.stage.ts";
-import typecheck from "./builtin/typecheck.stage.ts";
-import { BUILTIN_DIR, planStages } from "./load.ts";
+import { parseConfig } from "../config.js";
+import { tmpDir } from "../tmp.js";
+import { today } from "../today.js";
+import type { StageOptions } from "../types.js";
+import { addDays } from "../waivers.js";
+import bunVersion, { bunPin } from "./builtin/bun-version.stage.js";
+import lint from "./builtin/lint.stage.js";
+import typecheck from "./builtin/typecheck.stage.js";
+import { BUILTIN_DIR, planStages } from "./load.js";
 
 /** A project at a temp root with `done.toml` text and stage files (`name → body`) in `dir`. */
 function project(toml: string, files: Record<string, string>, dir = "scripts/stages") {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { evaluate, wantsTests, workspace } from "./evaluate.ts";
-import { fileMeta } from "./files.ts";
-import type { Rule } from "./rule.ts";
+import { evaluate, wantsTests, workspace } from "./evaluate.js";
+import { fileMeta } from "./files.js";
+import type { Rule } from "./rule.js";
 
 const base = { category: "conventions", scold: "no", guidance: ["fix it"] };
 const run = (rule: Rule, path: string, content: string, requireIssue = true) => {

@@ -1,5 +1,5 @@
-import { jsxIn, maskComments } from "../engine/mask.ts";
-import { importOffset, position, type Rule, snippetAt } from "../engine/rule.ts";
+import { jsxIn, maskComments } from "../engine/mask.js";
+import { importOffset, position, type Rule, snippetAt } from "../engine/rule.js";
 
 /**
  * A cycle makes load order matter: one module of it sees another half-initialised, and the bug

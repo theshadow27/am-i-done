@@ -14,7 +14,7 @@ import {
   tmpFile,
   tmpRoot,
   tmpScope,
-} from "./tmp.ts";
+} from "./tmp.js";
 
 describe("tmpDir / tmpFile", () => {
   it("makes a real-path directory under this process's root, removed with its scope", () => {

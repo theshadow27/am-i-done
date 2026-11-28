@@ -1,11 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import { join } from "node:path";
-import { parseConfig } from "../src/config.ts";
-import { loadParser, type Parser } from "../src/engine/ast.ts";
-import { loadRules, runEngine } from "../src/engine/engine.ts";
-import { checkFixtures, loadFixtures } from "../src/engine/fixtures.ts";
-import { planStages } from "../src/stages/load.ts";
-import { today } from "../src/today.ts";
+import { parseConfig } from "../src/config.js";
+import { loadParser, type Parser } from "../src/engine/ast.js";
+import { loadRules, runEngine } from "../src/engine/engine.js";
+import { checkFixtures, loadFixtures } from "../src/engine/fixtures.js";
+import { planStages } from "../src/stages/load.js";
+import { today } from "../src/today.js";
 
 /**
  * The samples are not this project's rules or stages, so the gate does not run them over this

@@ -1,15 +1,15 @@
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { findPass, recordPass, stateKey } from "../cache.ts";
-import { type Config, loadConfig } from "../config.ts";
-import { detectContext } from "../context.ts";
-import { gitIn } from "../fingerprint.ts";
-import { consoleLogger, PLAIN, runOutput, styleFor } from "../log.ts";
-import { type PlannedStage, type RunOptions, runStages } from "../runner.ts";
-import { planStages } from "../stages/load.ts";
-import { today } from "../today.ts";
-import type { Context, Logger } from "../types.ts";
+import { findPass, recordPass, stateKey } from "../cache.js";
+import { type Config, loadConfig } from "../config.js";
+import { detectContext } from "../context.js";
+import { gitIn } from "../fingerprint.js";
+import { consoleLogger, PLAIN, runOutput, styleFor } from "../log.js";
+import { type PlannedStage, type RunOptions, runStages } from "../runner.js";
+import { planStages } from "../stages/load.js";
+import { today } from "../today.js";
+import type { Context, Logger } from "../types.js";
 
 export const USAGE = `Usage: am-i-done [options]
 
@@ -19,6 +19,7 @@ Runs every stage of the project's definition of done, and says whether the work 
   --mode <name>                    Run a mode by name
   --only <stage>                   Run one stage, by id or number
   --from <stage>                   Start at a stage, by id or number
+  --skip <stage>                   Leave a stage out of this run (repeatable); the run is not a full one
   --serial                         One stage at a time, output live
   --cores <n>                      Core budget for running stages side by side
   --no-fail-fast                   Keep going after a failure
@@ -48,6 +49,7 @@ const OPTIONS = {
   mode: { type: "string" },
   only: { type: "string" },
   from: { type: "string" },
+  skip: { type: "string", multiple: true },
   serial: { type: "boolean" },
   cores: { type: "string" },
   "no-fail-fast": { type: "boolean" },
@@ -82,8 +84,9 @@ export async function amIDone(argv: string[], io: Io): Promise<number> {
     io.console.info(listPlan(plan, mode));
     return 0;
   }
-  const selected = select(plan, values.only, values.from);
-  const whole = values.only === undefined && values.from === undefined && !values["no-cache"];
+  const skipped = values.skip ?? [];
+  const selected = without(select(plan, values.only, values.from), skipped);
+  const whole = wholeRun(values);
   const cache = whole ? localCache(config, context, mode, io.env) : undefined;
   const age = cache?.lastPass();
   if (age !== undefined) {
@@ -97,6 +100,7 @@ export async function amIDone(argv: string[], io: Io): Promise<number> {
     progress: out.progress,
   });
   if (report.success) cache?.record();
+  if (skipped.length > 0) io.console.warn(`⚠ not a full run: --skip left out ${skipped.join(", ")}`);
   const kept = out.finish(report.success);
   if (kept !== undefined) io.console.error(`Full log: ${kept}`);
   return report.success ? 0 : 1;
@@ -163,14 +167,33 @@ export function select(plan: readonly PlannedStage[], only?: string, from?: stri
     return i;
   };
   if (only !== undefined) {
-    const stage = plan[at(only)] as PlannedStage;
-    return [{ stage: stage.stage, deps: [] }];
+    return [{ ...(plan[at(only)] as PlannedStage), deps: [] }];
   }
   if (from === undefined) return [...plan];
   const start = at(from);
-  return plan
-    .slice(start)
-    .map((p) => ({ stage: p.stage, deps: p.deps.filter((d) => d >= start).map((d) => d - start) }));
+  return plan.slice(start).map((p) => ({ ...p, deps: p.deps.filter((d) => d >= start).map((d) => d - start) }));
+}
+
+/** A run of every stage this mode has, which alone may use or record the local skip. */
+const wholeRun = (values: Flags): boolean =>
+  values.only === undefined && values.from === undefined && (values.skip ?? []).length === 0 && !values["no-cache"];
+
+/**
+ * The plan without `ids`, for a run that cannot do some stages here (one that needs data this
+ * machine lacks). A stage that waited on a skipped one no longer waits. It never counts as a full
+ * run: nothing is cached, and the run says what it left out.
+ */
+export function without(plan: readonly PlannedStage[], ids: readonly string[]): PlannedStage[] {
+  const unknown = ids.filter((id) => !plan.some((p) => p.stage.id === id));
+  if (unknown.length > 0)
+    throw new Error(
+      `--skip: no stage ${unknown.map((id) => `"${id}"`).join(", ")} in this run. Stages: ${plan.map((p) => p.stage.id).join(", ")}`,
+    );
+  const kept = plan.flatMap((p, i) => (ids.includes(p.stage.id) ? [] : [i]));
+  return kept.map((i) => {
+    const p = plan[i] as PlannedStage;
+    return { ...p, deps: p.deps.flatMap((d) => (kept.includes(d) ? [kept.indexOf(d)] : [])) };
+  });
 }
 
 export function listPlan(plan: readonly PlannedStage[], mode: string): string {

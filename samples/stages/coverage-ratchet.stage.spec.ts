@@ -10,7 +10,7 @@ import ratchet, {
   parseLcov,
   raise,
   readFloors,
-} from "./coverage-ratchet.stage.ts";
+} from "./coverage-ratchet.stage.js";
 
 const LCOV = `TN:
 SF:/proj/src/a.ts
@@ -103,7 +103,7 @@ function project(files: Record<string, string>) {
     "package.json": '{"name":"tiny","type":"module"}',
     "src/a.ts": "export function used() { return 1; }\nexport function unused() { return 2; }\n",
     "src/a.spec.ts":
-      'import { expect, it } from "bun:test";\nimport { used } from "./a.ts";\nit("x", () => expect(used()).toBe(1));\n',
+      'import { expect, it } from "bun:test";\nimport { used } from "./a.js";\nit("x", () => expect(used()).toBe(1));\n',
     ...files,
   };
   for (const [path, text] of Object.entries(all)) {

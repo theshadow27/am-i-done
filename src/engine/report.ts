@@ -1,6 +1,6 @@
-import type { Style } from "../log.ts";
-import type { EngineResult } from "./engine.ts";
-import type { Rule, Violation } from "./rule.ts";
+import type { Style } from "../log.js";
+import type { EngineResult } from "./engine.js";
+import type { Rule, Violation } from "./rule.js";
 
 /** Violations shown per rule unless `--all`. */
 export const SHOWN_PER_RULE = 10;

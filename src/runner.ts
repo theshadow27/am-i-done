@@ -1,12 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { availableParallelism, loadavg } from "node:os";
-import { bufferedLogger, formatDuration, type Style } from "./log.ts";
-import { describeFindings, scanOutput } from "./output-guard.ts";
-import { schedule } from "./scheduler.ts";
-import { endAll, spawnCaptured } from "./spawn.ts";
-import { stageArgv } from "./stage-process.ts";
-import { tmpDir } from "./tmp.ts";
-import type { Context, Logger, Stage, StageOptions, StageResult } from "./types.ts";
+import { bufferedLogger, formatDuration, type Style } from "./log.js";
+import { describeFindings, scanOutput } from "./output-guard.js";
+import { schedule } from "./scheduler.js";
+import { endAll, spawnCaptured } from "./spawn.js";
+import { stageArgv } from "./stage-process.js";
+import { tmpDir } from "./tmp.js";
+import type { Context, Logger, Stage, StageOptions, StageResult } from "./types.js";
 
 export type Rerun = "diagnose" | "off" | "pass";
 /** `warn`: failed, but its `warnUntil` date has not come. `blocked`: never started. */

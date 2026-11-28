@@ -1,6 +1,6 @@
 import { appendFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import type { Context, Logger } from "./types.ts";
+import type { Context, Logger } from "./types.js";
 
 type Paint = (text: string) => string;
 export interface Style {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { detectContext } from "./context.ts";
+import { detectContext } from "./context.js";
 
 describe("detectContext", () => {
   it.each([

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import type { Stage } from "../types.ts";
-import { order } from "./order.ts";
+import type { Stage } from "../types.js";
+import { order } from "./order.js";
 
 const s = (id: string, over: Partial<Stage> = {}): Stage => ({ id, description: id, command: "true", ...over });
 const ids = (stages: Stage[], known: string[] = []) =>

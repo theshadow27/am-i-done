@@ -1,4 +1,4 @@
-import type { OutputRule } from "./types.ts";
+import type { OutputRule } from "./types.js";
 
 export interface Finding {
   why: string;

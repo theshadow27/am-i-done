@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import * as api from "./index.ts";
+import * as api from "./index.js";
 
 describe("the public API", () => {
   it("exports what stage and rule files use at run time", () => {

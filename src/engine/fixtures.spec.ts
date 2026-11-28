@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpDir } from "../tmp.ts";
-import { checkFixtures, loadFixtures, parseFixture } from "./fixtures.ts";
-import type { Rule } from "./rule.ts";
+import { tmpDir } from "../tmp.js";
+import { checkFixtures, loadFixtures, parseFixture } from "./fixtures.js";
+import type { Rule } from "./rule.js";
 
 const asAny: Rule = {
   id: "no-as-any",
@@ -147,7 +147,7 @@ describe("scenario fixtures", () => {
     using dir = scenario({
       "packages/a/package.json": '// @expect 0\n{ "name": "a" }',
       "packages/b/src/index.ts": '// @expect 1\nimport "a";\nimport "c";',
-      "packages/b/src/util.ts": 'import "./index.ts";',
+      "packages/b/src/util.ts": 'import "./index.js";',
       ".config/x.ts": "",
     });
     const fixtures = loadFixtures([dir.path]);

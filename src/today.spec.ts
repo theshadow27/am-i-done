@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { today } from "./today.ts";
+import { today } from "./today.js";
 
 describe("today", () => {
   it("is the local calendar date", () => {

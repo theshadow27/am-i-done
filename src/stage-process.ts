@@ -1,6 +1,6 @@
 import { writeFileSync } from "node:fs";
-import { consoleLogger } from "./log.ts";
-import type { Context, Logger, Stage, StageResult } from "./types.ts";
+import { consoleLogger } from "./log.js";
+import type { Context, Logger, Stage, StageResult } from "./types.js";
 
 /**
  * Where a function stage runs: a `bun` process of its own, started by the runner like any command.

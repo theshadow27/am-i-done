@@ -1,11 +1,11 @@
 import { relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { loadConfig } from "../config.ts";
-import { loadRules, runEngine } from "../engine/engine.ts";
-import { formatCatalog, formatResult, SHOWN_PER_RULE } from "../engine/report.ts";
-import { styleFor } from "../log.ts";
-import { today } from "../today.ts";
-import type { Io } from "./am-i-done.ts";
+import { loadConfig } from "../config.js";
+import { loadRules, runEngine } from "../engine/engine.js";
+import { formatCatalog, formatResult, SHOWN_PER_RULE } from "../engine/report.js";
+import { styleFor } from "../log.js";
+import { today } from "../today.js";
+import type { Io } from "./am-i-done.js";
 
 export const USAGE = `Usage: doing-it-wrong [paths...] [options]
 

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
-import { describeThrown, resultOf, runStageCall, type StageCall, stageArgv } from "./stage-process.ts";
-import { recordingLogger } from "./testing.ts";
-import { tmpDir } from "./tmp.ts";
+import { describeThrown, resultOf, runStageCall, type StageCall, stageArgv } from "./stage-process.js";
+import { recordingLogger } from "./testing.js";
+import { tmpDir } from "./tmp.js";
 
 const call = (dir: { join(p: string): string }, over: Partial<StageCall> = {}): StageCall => ({
   module: dir.join("s.stage.ts"),

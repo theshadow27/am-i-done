@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { jsxIn, maskComments, maskNonCode, maskNonComments } from "./mask.ts";
+import { jsxIn, maskComments, maskNonCode, maskNonComments } from "./mask.js";
 
 /** Mask, then show masked spans as `_` so expectations stay readable. */
 const show = (source: string, jsx = false) =>

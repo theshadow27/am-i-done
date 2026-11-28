@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { extname, join } from "node:path";
-import { gitIn } from "../fingerprint.ts";
-import type { FileMeta } from "./rule.ts";
+import { gitIn } from "../fingerprint.js";
+import type { FileMeta } from "./rule.js";
 
 const SCRIPT_LOADERS: Record<string, Bun.JavaScriptLoader> = {
   ts: "ts",

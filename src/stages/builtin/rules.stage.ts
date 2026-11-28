@@ -1,9 +1,9 @@
-import { loadConfig } from "../../config.ts";
-import { loadRules, runEngine } from "../../engine/engine.ts";
-import { formatResult } from "../../engine/report.ts";
-import { PLAIN } from "../../log.ts";
-import { today } from "../../today.ts";
-import type { Stage } from "../../types.ts";
+import { loadConfig } from "../../config.js";
+import { loadRules, runEngine } from "../../engine/engine.js";
+import { formatResult } from "../../engine/report.js";
+import { PLAIN } from "../../log.js";
+import { today } from "../../today.js";
+import type { Stage } from "../../types.js";
 
 /** In-process: the rules share the runner's process and read every file once. */
 export default {

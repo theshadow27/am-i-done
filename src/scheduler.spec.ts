@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { conflicts, coreSlack, coresFor, pathsOverlap, schedule, type Task } from "./scheduler.ts";
+import { conflicts, coreSlack, coresFor, pathsOverlap, schedule, type Task } from "./scheduler.js";
 
 const task = (over: Partial<Task> = {}): Task => ({ deps: [], reads: ["*"], writes: [], cores: 1, ...over });
 

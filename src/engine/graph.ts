@@ -1,5 +1,5 @@
 import { dirname, join, normalize, relative } from "node:path";
-import { type FileMeta, SCRIPT_EXTENSION_ORDER } from "./rule.ts";
+import { type FileMeta, SCRIPT_EXTENSION_ORDER } from "./rule.js";
 
 /**
  * The project's import graph: which project file imports which.

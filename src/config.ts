@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
-import { citesIssue } from "./waivers.ts";
+import { citesIssue } from "./waivers.js";
 
 export const CONFIG_FILE = "done.toml";
 

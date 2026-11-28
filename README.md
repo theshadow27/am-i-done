@@ -57,7 +57,9 @@ A built-in whose tool is missing is left out, and every run says so (`left out: 
 tsconfig.json)`); one named in `[stages] load` must have its tool. `bun run am-i-done --list` prints
 the plan. Modes pick stages: `--pre-commit`, `--pre-push`,
 `--ci` (the default under CI), or `--mode <name>` for your own. `--only <stage>` and `--from <stage>`
-rerun part of it; the failure message prints the exact command.
+rerun part of it; the failure message prints the exact command. `--skip <stage>` (repeatable) leaves
+a stage out where it cannot run (a CI job without the data it needs): such a run is never cached,
+and says what it left out.
 
 ### What makes it strict
 

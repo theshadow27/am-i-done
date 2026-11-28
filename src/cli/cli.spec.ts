@@ -1,13 +1,13 @@
 import { describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { PlannedStage } from "../runner.ts";
-import { recordingLogger } from "../testing.ts";
-import { tmpDir } from "../tmp.ts";
-import type { Stage } from "../types.ts";
-import { amIDone, type CliProcess, type Io, listPlan, runCli, select, stripEnv } from "./am-i-done.ts";
-import { doingItWrong } from "./doing-it-wrong.ts";
-import { init, SCRIPTS } from "./init.ts";
+import type { PlannedStage } from "../runner.js";
+import { recordingLogger } from "../testing.js";
+import { tmpDir } from "../tmp.js";
+import type { Stage } from "../types.js";
+import { amIDone, type CliProcess, type Io, listPlan, runCli, select, stripEnv, without } from "./am-i-done.js";
+import { doingItWrong } from "./doing-it-wrong.js";
+import { init, SCRIPTS } from "./init.js";
 
 const STAGE = (id: string, command: string, extra = "") =>
   `export default { id: "${id}", description: "${id} stage", command: ${JSON.stringify(command)}${extra} };\n`;
@@ -117,6 +117,14 @@ describe("am-i-done", () => {
     expect(await amIDone(["--from", "2"], io(dir.path))).toBe(0);
     expect(await amIDone([], io(dir.path))).toBe(1);
   });
+
+  it("leaves a stage out with --skip, says the run is not a full one, and refuses an unknown id", async () => {
+    using dir = project({ "scripts/stages/first.stage.ts": STAGE("first", "false", ', phase: "setup"') });
+    const run = io(dir.path);
+    expect(await amIDone(["--skip", "first"], run)).toBe(0);
+    expect(run.console.lines).toContain("warn ⚠ not a full run: --skip left out first");
+    await expect(amIDone(["--skip", "nope"], io(dir.path))).rejects.toThrow('--skip: no stage "nope" in this run');
+  });
 });
 
 describe("select", () => {
@@ -136,6 +144,21 @@ describe("select", () => {
     expect(select(plan, "1")[0]?.stage.id).toBe("a");
     expect(() => select(plan, "zz")).toThrow('no stage "zz" in this mode. Stages: a, b, c');
     expect(() => select(plan, "9")).toThrow('no stage "9"');
+  });
+
+  it("keeps where each stage came from, which a function stage needs to run", () => {
+    const fromModule: PlannedStage[] = plan.map((p) => ({ ...p, module: `/m/${p.stage.id}.stage.ts` }));
+    expect(select(fromModule, "b")[0]?.module).toBe("/m/b.stage.ts");
+    expect(select(fromModule, undefined, "b").map((p) => p.module)).toEqual(["/m/b.stage.ts", "/m/c.stage.ts"]);
+    expect(without(fromModule, ["a"]).map((p) => p.module)).toEqual(["/m/b.stage.ts", "/m/c.stage.ts"]);
+  });
+
+  it("drops skipped stages, and the dependencies on them", () => {
+    expect(without(plan, ["b"])).toEqual([
+      { stage: s("a"), deps: [] },
+      { stage: s("c"), deps: [0] },
+    ]);
+    expect(without(plan, [])).toEqual(plan);
   });
 
   it("lists a stage with no dependencies plainly", () => {

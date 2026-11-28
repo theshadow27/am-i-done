@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { endAll, endGroups, liveGroups, spawnCaptured } from "./spawn.ts";
-import { tmpDir } from "./tmp.ts";
+import { endAll, endGroups, liveGroups, spawnCaptured } from "./spawn.js";
+import { tmpDir } from "./tmp.js";
 
 const env = { PATH: process.env["PATH"], DROPPED: undefined };
 const opts = { cwd: process.cwd(), env, graceMs: 200 };

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CONFIG_FILE, findRoot, loadConfig, parseConfig } from "./config.ts";
-import { tmpDir } from "./tmp.ts";
+import { CONFIG_FILE, findRoot, loadConfig, parseConfig } from "./config.js";
+import { tmpDir } from "./tmp.js";
 
 describe("parseConfig", () => {
   it("fills every default from an empty file", () => {

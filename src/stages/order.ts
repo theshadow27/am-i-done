@@ -1,5 +1,5 @@
-import type { PlannedStage } from "../runner.ts";
-import { PHASES, type Phase, type Stage } from "../types.ts";
+import type { PlannedStage } from "../runner.js";
+import { PHASES, type Phase, type Stage } from "../types.js";
 
 const rank = (stage: Stage): number => PHASES.indexOf(stage.phase ?? "check");
 const phaseOf = (stage: Stage): Phase => stage.phase ?? "check";

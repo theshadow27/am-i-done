@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { dotenvLines, envLines, fileHash, type Git, gitIn, sha } from "./fingerprint.ts";
+import { dotenvLines, envLines, fileHash, type Git, gitIn, sha } from "./fingerprint.js";
 
 /**
  * The local skip: a run whose whole state matches a recent pass is not run again.

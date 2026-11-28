@@ -1,4 +1,4 @@
-import type { Logger } from "./types.ts";
+import type { Logger } from "./types.js";
 
 /** A logger that records every line, one string per call, prefixed with its level. */
 export function recordingLogger(): Logger & { lines: string[]; text(): string } {

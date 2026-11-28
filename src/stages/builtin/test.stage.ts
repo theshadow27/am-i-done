@@ -1,8 +1,8 @@
-import { type Config, loadConfig } from "../../config.ts";
-import { REACT_ACT, scanOutput } from "../../output-guard.ts";
-import { spawnCaptured } from "../../spawn.ts";
-import { measuresCoverage, planSpecs } from "../../spec-cache.ts";
-import type { Stage, StageOptions, StageResult } from "../../types.ts";
+import { type Config, loadConfig } from "../../config.js";
+import { REACT_ACT, scanOutput } from "../../output-guard.js";
+import { spawnCaptured } from "../../spawn.js";
+import { measuresCoverage, planSpecs } from "../../spec-cache.js";
+import type { Stage, StageOptions, StageResult } from "../../types.js";
 
 async function bunTest(options: StageOptions, paths: string[]): Promise<StageResult> {
   const argv = ["bun", "test", ...options.args, ...paths.map((p) => `./${p}`)];

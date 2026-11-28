@@ -1,4 +1,4 @@
-import type { Rule } from "../engine/rule.ts";
+import type { Rule } from "../engine/rule.js";
 
 export default {
   id: "no-empty-catch",
@@ -10,8 +10,8 @@ export default {
   scope: "all",
   scold: "An empty catch swallows the error, and whatever went wrong goes on silently.",
   guidance: [
-    "Handle the error, rethrow it, or return a value that says it happened.",
+    "Handle the error, or rethrow it. Returning `null` or `undefined` is still swallowing it, unless the caller treats that value as the failure.",
     "If ignoring it is correct, say why in a comment inside the block: `catch { /* ENOENT: already gone */ }`,",
-    "or inside the handler: `.catch(() => { /* best effort: the cache is rebuilt on read */ })`.",
+    "or inside the handler: `.catch(() => { /* best effort: the cache is rebuilt on read */ })`, or before the value it returns: `.catch(() => /* absent means not cached */ null)`.",
   ],
 } satisfies Rule;

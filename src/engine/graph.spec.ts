@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpDir } from "../tmp.ts";
-import { fileMeta } from "./files.ts";
-import { buildGraph, components, findCycles, resolveRelative } from "./graph.ts";
+import { tmpDir } from "../tmp.js";
+import { fileMeta } from "./files.js";
+import { buildGraph, components, findCycles, resolveRelative } from "./graph.js";
 
 const filesOf = (root: string, sources: Record<string, string>) =>
   new Map(Object.entries(sources).map(([path, content]) => [path, fileMeta(root, path, content)]));

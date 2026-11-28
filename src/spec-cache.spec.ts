@@ -1,15 +1,15 @@
 import { describe, expect, it } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { PLAIN } from "./log.ts";
-import { REACT_ACT } from "./output-guard.ts";
-import { runStages } from "./runner.ts";
-import { localPreloads, measuresCoverage, planSpecs, specHashes } from "./spec-cache.ts";
-import test from "./stages/builtin/test.stage.ts";
-import { BUILTIN_DIR } from "./stages/load.ts";
-import { recordingLogger } from "./testing.ts";
-import { tmpDir } from "./tmp.ts";
-import type { StageOptions } from "./types.ts";
+import { PLAIN } from "./log.js";
+import { REACT_ACT } from "./output-guard.js";
+import { runStages } from "./runner.js";
+import { localPreloads, measuresCoverage, planSpecs, specHashes } from "./spec-cache.js";
+import test from "./stages/builtin/test.stage.js";
+import { BUILTIN_DIR } from "./stages/load.js";
+import { recordingLogger } from "./testing.js";
+import { tmpDir } from "./tmp.js";
+import type { StageOptions } from "./types.js";
 
 /** A project; a `null` file is left out. */
 function project(files: Record<string, string | null>) {

@@ -1,5 +1,5 @@
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
-import { tmpDir } from "./tmp.ts";
+import { tmpDir } from "./tmp.js";
 
 /**
  * Child processes, run so that nothing they start can outlive them.

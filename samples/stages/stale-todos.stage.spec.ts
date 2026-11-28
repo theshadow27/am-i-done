@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { StageOptions } from "am-i-done";
 import { tmpDir } from "am-i-done/tmp";
-import stage from "./stale-todos.stage.ts";
+import stage from "./stale-todos.stage.js";
 
 // Assembled so this spec is not itself a reference when a project scans its own tree.
 const todo = (n: number) => `// TODO(${"#"}${n}): later`;

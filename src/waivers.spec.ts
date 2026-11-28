@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { addDays, citesIssue, WARN_MAX_DAYS, warnUntilProblems } from "./waivers.ts";
+import { addDays, citesIssue, WARN_MAX_DAYS, warnUntilProblems } from "./waivers.js";
 
 describe("citesIssue", () => {
   it("takes #123 or a link with a path, and nothing weaker", () => {

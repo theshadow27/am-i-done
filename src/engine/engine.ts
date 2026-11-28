@@ -1,14 +1,14 @@
 import { join, relative } from "node:path";
 import { z } from "zod";
-import type { Config } from "../config.ts";
-import { ID, loadModules } from "../modules.ts";
-import { today } from "../today.ts";
-import { warnUntilProblems, warnUntilSchema } from "../waivers.ts";
-import { chooseParser, loadParser } from "./ast.ts";
-import { evaluate, type Workspace, wantsTests, workspace } from "./evaluate.ts";
-import { fileMeta, listFiles, matchesAny } from "./files.ts";
-import { checkFixtures, FIXTURE_DIR, loadFixtures } from "./fixtures.ts";
-import type { FileMeta, Rule, Violation } from "./rule.ts";
+import type { Config } from "../config.js";
+import { ID, loadModules } from "../modules.js";
+import { today } from "../today.js";
+import { warnUntilProblems, warnUntilSchema } from "../waivers.js";
+import { chooseParser, loadParser } from "./ast.js";
+import { evaluate, type Workspace, wantsTests, workspace } from "./evaluate.js";
+import { fileMeta, listFiles, matchesAny } from "./files.js";
+import { checkFixtures, FIXTURE_DIR, loadFixtures } from "./fixtures.js";
+import type { FileMeta, Rule, Violation } from "./rule.js";
 
 /** Where the built-in rules live. */
 export const BUILTIN_RULES = join(import.meta.dir, "..", "rules");

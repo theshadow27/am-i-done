@@ -1,12 +1,12 @@
 import { join } from "node:path";
 import { z } from "zod";
-import type { Config } from "../config.ts";
-import { ID, loadModules } from "../modules.ts";
-import type { PlannedStage } from "../runner.ts";
-import { today } from "../today.ts";
-import { PHASES, type Stage, type StageFunction } from "../types.ts";
-import { warnUntilProblems, warnUntilSchema } from "../waivers.ts";
-import { order } from "./order.ts";
+import type { Config } from "../config.js";
+import { ID, loadModules } from "../modules.js";
+import type { PlannedStage } from "../runner.js";
+import { today } from "../today.js";
+import { PHASES, type Stage, type StageFunction } from "../types.js";
+import { warnUntilProblems, warnUntilSchema } from "../waivers.js";
+import { order } from "./order.js";
 
 /** Where the built-in stages live. */
 export const BUILTIN_DIR = join(import.meta.dir, "builtin");

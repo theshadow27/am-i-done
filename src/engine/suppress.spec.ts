@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { covers, suppressions } from "./suppress.ts";
+import { covers, suppressions } from "./suppress.js";
 
 const parse = (text: string, ext = "ts", requireIssue = true) => suppressions(text, ext, { requireIssue });
 

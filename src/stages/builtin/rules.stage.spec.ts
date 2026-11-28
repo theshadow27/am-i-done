@@ -1,11 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpDir } from "../../tmp.ts";
-import { today } from "../../today.ts";
-import type { StageOptions } from "../../types.ts";
-import { addDays } from "../../waivers.ts";
-import rules from "./rules.stage.ts";
+import { tmpDir } from "../../tmp.js";
+import { today } from "../../today.js";
+import type { StageOptions } from "../../types.js";
+import { addDays } from "../../waivers.js";
+import rules from "./rules.stage.js";
 
 const RULE =
   'export default { id: "no-todo", type: "pattern", category: "conventions", pattern: /TODO/g, scold: "No TODOs.", guidance: ["Do it."] WARN };\n';

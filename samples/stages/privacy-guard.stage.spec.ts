@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { StageOptions } from "am-i-done";
 import { tmpDir } from "am-i-done/tmp";
-import stage from "./privacy-guard.stage.ts";
+import stage from "./privacy-guard.stage.js";
 
 // Built at run time so this spec holds no path of its own to match.
 const NAME = "someone";
@@ -63,7 +63,7 @@ describe("privacy-guard", () => {
   it("is off in CI and ignores generic account names and home directories", async () => {
     expect(stage).toMatchObject({ ci: false });
     using dir = repo();
-    writeFileSync(join(dir.path, "b.ts"), `import { run } from "./runner.ts";\nconst p = "${leak("runner")}";\n`);
+    writeFileSync(join(dir.path, "b.ts"), `import { run } from "./runner.js";\nconst p = "${leak("runner")}";\n`);
     git(dir.path, "add", "-A");
     for (const user of ["runner", "node", "Ubuntu", "root"]) {
       const env = { ...cleanEnv(), USER: user, HOME: `/home/${user}` };

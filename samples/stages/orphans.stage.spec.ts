@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { StageOptions } from "am-i-done";
 import { tmpDir } from "am-i-done/tmp";
-import orphans, { packageEntries, resolveImport, unreachedModules } from "./orphans.stage.ts";
+import orphans, { packageEntries, resolveImport, unreachedModules } from "./orphans.stage.js";
 
 function write(root: string, files: Record<string, string>) {
   for (const [path, text] of Object.entries(files)) {
@@ -43,7 +43,7 @@ describe("orphans stage", () => {
     using dir = tmpDir();
     write(dir.path, {
       "package.json": JSON.stringify({ main: "./src/index.ts" }),
-      "src/index.ts": 'import type { A } from "./a.ts";\nexport type { B } from "./b";\nexport let c: import("./c").C;',
+      "src/index.ts": 'import type { A } from "./a.js";\nexport type { B } from "./b";\nexport let c: import("./c").C;',
       "src/a.ts": "export type A = 1;",
       "src/b.ts": "export type B = 2;",
       "src/c.ts": "export type C = 3;",
@@ -57,7 +57,7 @@ describe("orphans stage", () => {
       "package.json": JSON.stringify({ bin: { tool: "./src/cli.ts" } }),
       "src/cli.ts": "export {};",
       "src/dead.ts": "export {};",
-      "src/dead.spec.ts": 'import "./dead.ts";',
+      "src/dead.spec.ts": 'import "./dead.js";',
       "src/types.d.ts": "export {};",
       "src/fixtures/f.ts": "export {};",
     });
@@ -71,7 +71,7 @@ describe("orphans stage", () => {
       "package.json": JSON.stringify({ exports: { ".": { import: "./src/main.ts" }, "./gone": "./dist/gone.js" } }),
       "src/main.ts": "export {};",
       "src/tool.ts": "export {};",
-      "scripts/run.ts": 'import "../src/tool.ts";',
+      "scripts/run.ts": 'import "../src/tool.js";',
     });
     expect(unreachedModules(dir.path)).toEqual({ sources: 2, entries: 2, orphans: [] });
   });

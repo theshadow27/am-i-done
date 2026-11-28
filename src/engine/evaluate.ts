@@ -1,6 +1,6 @@
-import { type Ast, type Parser, parseLoaded } from "./ast.ts";
-import { buildGraph, type ImportGraph } from "./graph.ts";
-import { jsxIn, maskComments, maskNonCode, maskNonComments } from "./mask.ts";
+import { type Ast, type Parser, parseLoaded } from "./ast.js";
+import { buildGraph, type ImportGraph } from "./graph.js";
+import { jsxIn, maskComments, maskNonCode, maskNonComments } from "./mask.js";
 import {
   type CheckRule,
   type FileMeta,
@@ -14,8 +14,8 @@ import {
   snippetAt,
   type Verdict,
   type Violation,
-} from "./rule.ts";
-import { covers, type Suppression, suppressions } from "./suppress.ts";
+} from "./rule.js";
+import { covers, type Suppression, suppressions } from "./suppress.js";
 
 /** Whether `rule` looks at `file` at all, by its `tests` setting. Path globs are the caller's concern. */
 export function wantsTests(rule: Rule, file: FileMeta): boolean {

@@ -6,7 +6,6 @@
     "lib": ["ESNext"],
     "types": ["bun"],
     "noEmit": true,
-    "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
     "isolatedModules": true,
     "resolveJsonModule": true,
