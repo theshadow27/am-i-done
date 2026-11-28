@@ -1,11 +1,11 @@
-declare function retry(): void;
+declare function tryAgain(): void;
 declare const logger: { warn(message: string): void };
 
 class NotFoundError extends Error {}
 
 export function handle(err: unknown, text: string, input: { message: string }) {
-  if (err instanceof NotFoundError) retry();
-  if (typeof err === "object" && err !== null && "code" in err && err.code === "ENOENT") retry();
+  if (err instanceof NotFoundError) tryAgain();
+  if (typeof err === "object" && err !== null && "code" in err && err.code === "ENOENT") tryAgain();
   if (err instanceof Error) {
     logger.warn(err.message);
     logger.warn(`failed: ${err.message.trim()}`);

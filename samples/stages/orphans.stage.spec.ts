@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { StageOptions } from "am-i-done";
 import { tmpDir } from "am-i-done/tmp";
-import orphans, { findOrphans, packageEntries, resolveImport } from "./orphans.stage.ts";
+import orphans, { packageEntries, resolveImport, unreachedModules } from "./orphans.stage.ts";
 
 function write(root: string, files: Record<string, string>) {
   for (const [path, text] of Object.entries(files)) {
@@ -62,7 +62,7 @@ describe("orphans stage", () => {
       "src/tool.ts": "export {};",
       "scripts/run.ts": 'import "../src/tool.ts";',
     });
-    expect(findOrphans(dir.path)).toEqual({ sources: 2, entries: 2, orphans: [] });
+    expect(unreachedModules(dir.path)).toEqual({ sources: 2, entries: 2, orphans: [] });
   });
 
   it("fails closed with no source files", async () => {

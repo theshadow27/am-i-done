@@ -2,10 +2,10 @@ import { type Rule, type TSESTree, walk } from "am-i-done";
 
 /**
  * Bun's third argument to `test()` and `it()` is an options slot: a number or `{ timeout }`, or
- * `{ retry }` / `{ repeats }`. A per-test timeout hides one slow test inside a fast file, so the
- * file looks healthy and nothing ever names the slow test. A retry absorbs a flake by construction:
- * a test that is green only on the second run is still broken. Raise the limit once, at file scope,
- * with a comment that says what is slow and why, or make the test fast.
+ * `{ retry }` / `{ repeats }`. A longer limit on one test lets it grow slow without anyone being
+ * told, and the suite's time creeps up one exception at a time. A retry turns a flaky test green
+ * on its second try, and the bug that made it flaky ships. Make the test fast and deterministic;
+ * if a whole file truly needs longer, set that once for the file and say what is slow.
  *
  * Owns the third argument of a test registration and nothing inside the test body; waits and
  * delays in a body belong to `test-timeouts`, so the two never report the same code. Modifier
@@ -40,7 +40,7 @@ export default {
   category: "testing",
   ast: true,
   tests: "only",
-  scold: "A per-test timeout or retry (third argument to test/it) hides a slow or flaky test.",
+  scold: "A test registered with its own timeout or retry, which lets it be slow or flaky unnoticed.",
   guidance: [
     "Make the test fast: extract the pure logic, split the file, or wait on a condition instead of a delay.",
     "If the whole file needs longer, call `setDefaultTimeout(...)` once at file scope with a comment giving the reason.",

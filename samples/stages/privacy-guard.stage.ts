@@ -7,8 +7,8 @@ import type { Stage, StageOptions, StageResult } from "am-i-done";
  * history after the line is deleted. The stage reads the name from the environment and the home
  * directory from the OS when it runs, so this file holds neither and can never match itself.
  *
- * In `pre-commit` mode only the added lines of the staged diff are checked, so deleting a leaked
- * path is never blocked. Any other mode checks every tracked file. It does not look at commit
+ * In `pre-commit` mode only the added lines of the staged diff are checked: a commit that removes
+ * a leak must be able to land. Any other mode checks every tracked file. It does not look at commit
  * messages, binary files, or names other than the current account's (a collaborator's path in a
  * transcript passes). A very short or generic name (`root`, two letters) is ignored, because it
  * would match ordinary words.
@@ -39,12 +39,12 @@ function addedLines(diff: string): { file: string; line: number; text: string }[
   const added: { file: string; line: number; text: string }[] = [];
   let file = "";
   let line = 0;
-  for (const raw of diff.split("\n")) {
-    const header = /^\+\+\+ b\/(.*)$/.exec(raw);
-    const hunk = /^@@ -\S+ \+(\d+)/.exec(raw);
+  for (const row of diff.split("\n")) {
+    const header = /^\+\+\+ b\/(.*)$/.exec(row);
+    const hunk = /^@@ -\S+ \+(\d+)/.exec(row);
     if (header?.[1] !== undefined) file = header[1];
     else if (hunk?.[1] !== undefined) line = Number(hunk[1]);
-    else if (raw.startsWith("+") && !raw.startsWith("+++")) added.push({ file, line: line++, text: raw.slice(1) });
+    else if (row.startsWith("+") && !row.startsWith("+++")) added.push({ file, line: line++, text: row.slice(1) });
   }
   return added;
 }

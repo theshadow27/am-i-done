@@ -1,10 +1,10 @@
 // @expect 9
 declare function run(): void;
-declare function retry(): void;
+declare function tryAgain(): void;
 
 export function sniff(err: Error, other: { cause: Error }) {
-  if (err.message.includes("not found")) retry();
-  if (err.message.startsWith("ECONNRESET")) retry();
+  if (err.message.includes("not found")) tryAgain();
+  if (err.message.startsWith("ECONNRESET")) tryAgain();
   const kind = /timeout/i.test(err.message) ? "slow" : "other";
   while (err.message.match(/busy/)) run();
   if (!(err as Error).message.endsWith("closed")) run();

@@ -1,4 +1,4 @@
-declare function retry(): void;
+declare function tryAgain(): void;
 declare function sniffed(found: boolean): void;
 declare const handlers: Record<string, () => void>;
 
@@ -16,10 +16,10 @@ export function misses(err: Error, other: Record<string, string>, text: string, 
   const plain = pattern.test(text);
   const noArg = pattern.test();
   const empty = (() => err.message.length)();
-  if (flag && !joined && both && called && cause && lookup && upper && viaOther && viaCall && plain && noArg) retry();
-  if (err.message === "exact") retry();
-  if (-err.message.includes("x")) retry();
-  if (err.message.includes("x") + 1) retry();
-  if (err.message.includes("x") ?? retry()) retry();
+  if (flag && !joined && both && called && cause && lookup && upper && viaOther && viaCall && plain && noArg) tryAgain();
+  if (err.message === "exact") tryAgain();
+  if (-err.message.includes("x")) tryAgain();
+  if (err.message.includes("x") + 1) tryAgain();
+  if (err.message.includes("x") ?? tryAgain()) tryAgain();
   return empty;
 }

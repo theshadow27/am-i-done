@@ -107,13 +107,13 @@ export function reachable(entries: string[]): Set<string> {
   return seen;
 }
 
-export interface OrphanReport {
+export interface Reachability {
   sources: number;
   entries: number;
   orphans: string[];
 }
 
-export function findOrphans(root: string): OrphanReport {
+export function unreachedModules(root: string): Reachability {
   const rel = (f: string) => relative(root, f);
   const sources = globFiles(root, SOURCE_GLOBS).filter((f) => !TEST_FILE.test(rel(f)));
   const entries = [...packageEntries(root), ...globFiles(root, ENTRY_GLOBS)].filter((f) => !TEST_FILE.test(rel(f)));
@@ -132,7 +132,7 @@ export default {
   id: "orphans",
   description: "Every source module is reachable from an entry point",
   command: async ({ root }) => {
-    const { sources, entries, orphans } = findOrphans(root);
+    const { sources, entries, orphans } = unreachedModules(root);
     if (sources === 0) return { success: false, error: `no source files matched ${SOURCE_GLOBS.join(", ")}` };
     if (entries === 0)
       return {

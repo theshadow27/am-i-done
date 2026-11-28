@@ -1,11 +1,11 @@
 import { type Rule, type TSESTree, walk } from "am-i-done";
 
 /**
- * `process.env` is a live object: Bun reads it when code looks a variable up and copies it when it
- * spawns a child. Replacing it (`process.env = { ...process.env, A: "1" }`, or redefining the
+ * Bun backs `process.env` with the real environment: a lookup reads it, and a spawned child gets a
+ * copy of it. Replacing it (`process.env = { ...process.env, A: "1" }`, or redefining the
  * property) leaves any other holder of the old object looking at stale values, and children and
  * later reads can silently stop seeing changes made through one object or the other. Setting or
- * deleting a single key mutates the live object and is fine, as is handing a fresh copy to one
+ * deleting a single key changes the real environment and is fine, as is handing a fresh copy to one
  * child through its `env` option.
  *
  * Not caught: an alias (`const p = process; p.env = {}`), `Object.assign(process, { env })`, and a
