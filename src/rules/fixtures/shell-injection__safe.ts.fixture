@@ -3,3 +3,7 @@ execFile("git", ["log", ref]);
 execSync(`git status`);
 spawn("sh", ["-c", "ls -la"]);
 Bun.spawn(["git", "log", ref]);
+db.exec(`DROP TABLE ${table}`);
+db.query("SELECT 1").run();
+const m = PATTERN.exec(`${prefix}${name}`);
+this.exec(`${a}`);

@@ -1,7 +1,9 @@
-// @expect 6
+// @expect 8
 execSync(`git log ${ref}`);
 exec( `rm -rf ${dir}`, cb);
 execSync("rm -rf " + dir);
 spawn("sh", ["-c", `ls ${dir}`]);
 Bun.spawn(["bash", "-c", "cat " + file]);
 execFile("/bin/sh", ["-c", `echo ${x}`]);
+cp.execSync(`rm -rf ${dir}`);
+child_process.exec("ls " + dir);
