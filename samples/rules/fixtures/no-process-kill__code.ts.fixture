@@ -1,0 +1,5 @@
+// @expect 2
+Bun.spawn(["pkill", "-f", "vite"]);
+exec("killall -SIGKILL node");
+process.kill(child.pid, "SIGKILL");
+child.kill();

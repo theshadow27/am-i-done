@@ -1,0 +1,25 @@
+// @path src/clean.spec.ts
+import { expect, test } from "bun:test";
+import { run } from "./run.ts";
+
+test("asserts on the error", async () => {
+  expect.assertions(1);
+  try {
+    await run();
+  } catch (error) {
+    expect(error).toBeInstanceOf(Error);
+  }
+});
+
+test("rethrows what it does not expect", async () => {
+  try {
+    await run();
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+  }
+});
+
+test("no catch at all", async () => {
+  await expect(run()).rejects.toThrow("boom");
+  await run().catch(() => {});
+});

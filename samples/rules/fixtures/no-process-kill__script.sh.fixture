@@ -1,0 +1,10 @@
+# @expect 4
+#!/bin/sh
+pkill -f "bun test"
+killall node
+kill -9 "$pid"
+echo done; kill -s KILL "$pid"
+# never use pkill here, kill "$pid" instead
+kill -TERM "$pid"
+kill "$!"
+skillall

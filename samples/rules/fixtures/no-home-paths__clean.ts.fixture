@@ -1,0 +1,15 @@
+// @expect 0
+import { join } from "node:path";
+const a = process.env.PATH;
+const b = process.env[name];
+const c = other.env.HOME;
+const d = join(import.meta.dir, "data");
+const e = "https://example.com/home/page";
+const f = "~";
+const g = "/usr/local/bin";
+const h = `${root}/tmp`;
+const i = `plain`;
+const j = 42;
+const k = os.platform();
+const l = os["homedir"];
+const m = this.homedir;

@@ -1,0 +1,39 @@
+// @path src/clean.spec.ts
+import { expect, test } from "bun:test";
+import { parse } from "./parse.ts";
+
+test("the discriminant is asserted first", () => {
+  const result = parse("1");
+  expect(result.kind).toBe("ok");
+  if (result.kind === "ok") {
+    expect(result.value).toBe(1);
+  }
+});
+
+test("the else branch fails the test", () => {
+  const result = parse("1");
+  if (result.kind === "ok") {
+    expect(result.value).toBe(1);
+  } else {
+    throw new Error("expected ok");
+  }
+});
+
+test("nothing is asserted in the guard", () => {
+  const result = parse("1");
+  if (result.kind === "ok") {
+    console.log(result.value);
+  }
+});
+
+test("conditions that are not a member compared to a literal", () => {
+  const result = parse("1");
+  const flag = result.value > 0;
+  if (flag === true) expect(result.value).toBe(1);
+  if (result.kind) expect(result.value).toBe(1);
+  if (result.value > 0) expect(result.value).toBe(1);
+  if (result.kind === parse("2").kind) expect(result.value).toBe(1);
+  if (parse("3") === 3) expect(result.value).toBe(1);
+  if (3 === parse("3")) expect(result.value).toBe(1);
+  if (result.kind === "ok" && result.value > 0) expect(result.value).toBe(1);
+});

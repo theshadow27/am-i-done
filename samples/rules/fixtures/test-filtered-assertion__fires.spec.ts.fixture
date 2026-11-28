@@ -1,0 +1,13 @@
+// @expect 5
+// @path src/rows.spec.ts
+import { expect, test } from "bun:test";
+import { load } from "./rows.ts";
+
+test("no failed rows", () => {
+  const rows = load();
+  expect(rows.filter((row) => row.status === "failed")).toHaveLength(0);
+  expect(rows.filter((row) => row.status === "failed")).toEqual([]);
+  expect(rows.filter((row) => row.status === "failed")).toStrictEqual([]);
+  expect(rows.filter((row) => row.status === "failed").length).toBe(0);
+  expect(load().filter(Boolean)).toHaveLength(0);
+});

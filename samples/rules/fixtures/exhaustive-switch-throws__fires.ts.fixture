@@ -1,0 +1,49 @@
+// @expect 4
+type Shape = { kind: "square" } | { kind: "circle" };
+
+export function area(shape: Shape): number {
+  switch (shape.kind) {
+    case "square":
+      return 1;
+    case "circle":
+      return 2;
+    default:
+      shape satisfies never;
+      return 0;
+  }
+}
+
+export function label(shape: Shape): string {
+  switch (shape.kind) {
+    case "square":
+      return "s";
+    default: {
+      const _exhaustive: never = shape;
+      return "";
+    }
+  }
+}
+
+export function named(shape: Shape): void {
+  switch (shape.kind) {
+    default:
+      // A helper declared here is never run by the clause.
+      const unused = () => {
+        throw new Error("never called");
+      };
+      shape satisfies never;
+  }
+}
+
+export function nested(shape: Shape, other: Shape): void {
+  switch (shape.kind) {
+    case "square":
+      break;
+    default:
+      shape satisfies never;
+      switch (other.kind) {
+        default:
+          throw new Error("belongs to the inner switch");
+      }
+  }
+}

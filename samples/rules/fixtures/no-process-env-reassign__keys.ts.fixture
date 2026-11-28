@@ -1,0 +1,17 @@
+// @expect 0
+process.env.MODE = "test";
+process.env["MODE"] = "test";
+delete process.env.MODE;
+const copy = { ...process.env, MODE: "test" };
+const other = {};
+other.env = {};
+const env = process.env;
+Object.defineProperty(process, "title", { value: "x" });
+Object.defineProperty(other, "env", { value: {} });
+Object.defineProperty(process);
+Object.keys(process.env);
+Reflect.set(process, "title", "x");
+globalThis.other.env = {};
+const alias = globalThis[name];
+Bun.spawn(["true"], { env: copy });
+process[name] = {};

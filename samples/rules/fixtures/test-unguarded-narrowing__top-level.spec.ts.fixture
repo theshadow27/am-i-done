@@ -1,0 +1,9 @@
+// @expect 1
+// @path src/top-level.spec.ts
+import { expect } from "bun:test";
+import { parse } from "./parse.ts";
+
+const result = parse("1");
+if (result.kind === "ok") {
+  expect(result.value).toBe(1);
+}

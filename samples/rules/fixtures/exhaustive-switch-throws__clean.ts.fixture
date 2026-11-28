@@ -1,0 +1,68 @@
+type Shape = { kind: "square" } | { kind: "circle" };
+declare function assertNever(value: never): never;
+
+export function throwing(shape: Shape): number {
+  switch (shape.kind) {
+    case "square":
+      return 1;
+    case "circle":
+      return 2;
+    default:
+      shape satisfies never;
+      throw new Error(`unhandled: ${JSON.stringify(shape)}`);
+  }
+}
+
+export function helper(shape: Shape): number {
+  switch (shape.kind) {
+    case "square":
+      return 1;
+    default:
+      return assertNever(shape satisfies never);
+  }
+}
+
+export function inline(shape: Shape): void {
+  switch (shape.kind) {
+    default: {
+      const _: never = shape;
+      throw new TypeError("x");
+    }
+  }
+}
+
+export function withoutProof(shape: Shape): number {
+  switch (shape.kind) {
+    case "square":
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+export function otherSatisfies(value: string): string {
+  switch (value) {
+    default:
+      return ({ a: 1 }) satisfies object ? "a" : "b";
+  }
+}
+
+export function otherDeclarator(value: string): string {
+  switch (value) {
+    default: {
+      const local: string = value;
+      return local;
+    }
+  }
+}
+
+export function noDefault(shape: Shape): number {
+  switch (shape.kind) {
+    case "square":
+      return 1;
+    case "circle":
+      return 2;
+  }
+}
+
+export const options = { default: "x" satisfies string, other: undefined as never };

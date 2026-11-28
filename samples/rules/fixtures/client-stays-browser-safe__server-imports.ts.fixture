@@ -1,0 +1,10 @@
+// @expect 7
+// @path src/client/load.ts
+import { readFileSync } from "node:fs";
+import fs from "fs";
+import { Database } from "bun:sqlite";
+export { spawn } from "node:child_process";
+export * from "os";
+const lazy = () => import("child_process");
+const old = require("worker_threads");
+export const read = (p: string) => readFileSync(p) && fs && Database && lazy && old;

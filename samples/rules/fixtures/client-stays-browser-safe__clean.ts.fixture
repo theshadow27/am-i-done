@@ -1,0 +1,22 @@
+// @path src/client/clean.ts
+import type { Stats } from "node:fs";
+import { format } from "./format.ts";
+import { z } from "zod";
+export type { Stats } from "node:fs";
+export { format } from "./format.ts";
+export type Entry = Stats;
+// A comment about process.env and "node:fs" is prose.
+export const note = "process.env and import('node:fs')";
+const key = "env";
+export const a = process[key];
+export const b = other.process.env;
+export const c = import.meta.env;
+export const d = require(name);
+export const e = await import(name);
+export const f = load("fs");
+export const g = z && format;
+const local = { env: 1 };
+export const h = local.env;
+export const i = await import("./later.ts");
+export const j = require("./plain.cjs");
+export { local };

@@ -1,0 +1,13 @@
+// @expect 2
+import { readFileSync } from "node:fs";
+import { join } from "path";
+import { Button } from "@example/ui";
+import { open } from "@example/db";
+import { testkit } from "@example/testkit";
+import { z } from "zod/v4";
+import React from "react";
+import { thing } from "@example/app/thing";
+import { here } from "./here.ts";
+import bun from "bun";
+
+export { Button, open, testkit, z, React, thing, here, readFileSync, join, bun };

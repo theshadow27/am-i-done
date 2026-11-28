@@ -1,0 +1,6 @@
+<!-- @expect 1 -->
+# Process hygiene
+
+Never run `pkill` or `killall`: they match other people's processes.
+Don't use `kill -9`; avoid it, and signal the pid instead.
+Cleanup is `pkill -f dev-server` after each run.

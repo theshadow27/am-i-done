@@ -1,0 +1,7 @@
+// @expect 5
+// Copied from the Acme Widgets dashboard.
+export const host = "https://app.acme-widgets.com/api";
+export const mail = "ops@ACME-WIDGETS.COM";
+export const customer = `Initech`;
+export const wrapped = "Acme
+Widgets";

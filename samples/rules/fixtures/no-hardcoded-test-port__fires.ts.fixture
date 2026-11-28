@@ -1,0 +1,11 @@
+// @expect 8
+// @path src/a.spec.ts
+Bun.serve({ port: 8080, fetch });
+Bun.serve({ "port": 8081, fetch });
+server.listen(3000);
+listen(3001, () => {});
+http.createServer({ port: 3002 });
+const port = 4000;
+const wsPort = 4001;
+let HTTP_PORT;
+HTTP_PORT = 4002;

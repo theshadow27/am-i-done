@@ -1,0 +1,8 @@
+// @expect 4
+export const LEVELS = ["debug", "info", "warn", "error"] as const;
+const MODES = ["fast", "slow"] as const;
+
+export type Level = "debug" | "info" | "warn" | "error";
+type Loud = "warn" | "error";
+type Mode = "fast" | "slow" | "auto";
+export type Reordered = "slow" | "fast";

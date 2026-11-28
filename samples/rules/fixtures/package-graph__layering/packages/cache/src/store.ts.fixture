@@ -1,0 +1,4 @@
+// @expect 0
+import { open } from "@example/db";
+
+export const store = open();

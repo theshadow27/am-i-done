@@ -1,0 +1,4 @@
+// @path package.json
+{
+  "devDependencies": { "typescript": "^6.0.0", "typescript-eslint": "^9.0.0" }
+}

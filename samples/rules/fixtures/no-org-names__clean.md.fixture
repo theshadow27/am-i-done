@@ -1,0 +1,4 @@
+<!-- @expect 0 -->
+Use https://example.com and Example Corp in docs. Initechnology, subinitech and
+acme-widgets.community are other words, and "Acme Gadgets" is another name.
+Acme Widgetsy and www.acme-widgets.company are longer words too.

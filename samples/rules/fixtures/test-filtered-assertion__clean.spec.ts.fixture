@@ -1,0 +1,38 @@
+// @path src/clean.spec.ts
+import { expect, test } from "bun:test";
+import { load } from "./rows.ts";
+
+test("the whole collection is asserted", () => {
+  const rows = load();
+  expect(rows).toEqual([{ status: "ok" }]);
+  expect(rows.map((row) => row.status)).toEqual(["ok"]);
+});
+
+test("a filter that must find something", () => {
+  const rows = load();
+  expect(rows.filter((row) => row.status === "ok")).toHaveLength(2);
+  expect(rows.filter((row) => row.status === "ok")).toEqual([{ status: "ok" }]);
+  expect(rows.filter((row) => row.status === "ok").length).toBe(2);
+  expect(rows.filter((row) => row.status === "ok")).not.toHaveLength(0);
+});
+
+test("forms that are not filters", () => {
+  const rows = load();
+  const failed = rows.filter((row) => row.status === "failed");
+  expect(failed).toHaveLength(0);
+  expect(rows.find((row) => row.status === "failed")).toBeUndefined();
+  expect(rows.length).toBe(0);
+  expect(rows.filter(Boolean).size).toBe(0);
+  expect(rows.filter(Boolean)).toBeDefined();
+  expect(rows.filter(Boolean)).toBe(0);
+  expect(rows.filter(Boolean).length).toHaveLength(0);
+  expect(rows.filter(Boolean).length).toEqual([]);
+  expect(rows.filter(Boolean)).toEqual([1]);
+  expect(rows.filter(Boolean)).toHaveLength(1);
+  expect(rows).toHaveLength(0);
+  expect().toHaveLength(0);
+  expect[0](rows.filter(Boolean)).toHaveLength(0);
+  check(rows.filter(Boolean)).toHaveLength(0);
+  rows.filter(Boolean).toHaveLength(0);
+  expect(rows.filter(Boolean))["toHaveLength"](0);
+});

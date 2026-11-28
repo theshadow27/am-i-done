@@ -1,0 +1,6 @@
+// @expect 5
+process.env = { ...process.env, MODE: "test" };
+globalThis.process.env = {};
+process["env"] ||= {};
+Object.defineProperty(process, "env", { value: {} });
+Reflect.defineProperty(process, "env", { value: {} });

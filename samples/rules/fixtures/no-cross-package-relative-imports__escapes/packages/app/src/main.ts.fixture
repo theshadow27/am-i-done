@@ -1,0 +1,10 @@
+// @expect 4
+import { client } from "../../api/src/client.ts";
+import { shared } from "../../../shared/util.ts";
+import { lib } from "../vendor/lib/index.ts";
+
+export { client, shared, lib };
+export { open } from "../../api";
+const legacy = require("../../api/src/client.ts");
+const lazy = await import("../../api/src/client.ts");
+export { legacy, lazy };

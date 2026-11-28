@@ -1,0 +1,6 @@
+// @expect 2
+declare const caught: Error;
+declare const cause: unknown;
+
+if (caught.message.includes("x")) console.log("a");
+do {} while (/x/.test((cause as Error).message));

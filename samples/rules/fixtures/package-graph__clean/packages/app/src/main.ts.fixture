@@ -1,0 +1,6 @@
+// @expect 0
+// Mentions of "@example/db" in a comment are not imports.
+import { Button } from "@example/ui";
+import { client } from "@example/api";
+
+export { Button, client };

@@ -1,0 +1,4 @@
+// @expect 0
+import { testkit } from "@example/testkit";
+
+console.log(testkit);

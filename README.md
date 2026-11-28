@@ -203,7 +203,10 @@ fails loudly instead of passing as if the tree were clean. A rule with nothing t
 optionally `// @path <path>` as comment lines of their own in its first lines. The path must be one
 the rule looks at. They run on every run, so a rule that no longer catches what it was written for
 fails. The `.fixture` suffix keeps
-the type checker, linter and test runner away from code that is wrong on purpose.
+the type checker, linter and test runner away from code that is wrong on purpose. A rule that looks
+across files gets a scenario: a directory `<rule-id>__<scenario>/` holding a small project, each
+file at its path with `.fixture` appended and its own `@expect`. Each of a rule's `anchors` must
+find its marker in the rule's fixtures.
 
 **Suppression.** An exception says why, and where its removal is tracked:
 
@@ -224,6 +227,13 @@ default), and a suppression that no longer suppresses anything are each a violat
 `no-raw-temp`.
 Turn them all off with `[rules] recommended = false`, or one with
 `skip = [{ id = "no-as-any", reason = "… (#123)" }]`.
+
+## Samples
+
+[`samples/`](samples/README.md) holds rules and stages to copy into a project: tests that pass
+without testing anything, workspace import boundaries, leaked home paths, a coverage ratchet, dead
+modules, specs that registered no tests, and more. [docs/ideas.md](docs/ideas.md) lists more that
+are not written yet.
 
 ## Temp files: `am-i-done/tmp`
 
@@ -331,7 +341,7 @@ every commit. It runs typecheck, lint, the architecture rules and the tests.
 
 ## Status
 
-0.2: the runner, stage autoloading, the rule engine with syntax trees and the import graph, the local
+0.3: the runner, stage autoloading, the rule engine with syntax trees and the import graph, the local
 skip, the spec cache, the temp-file helper. Planned: a host-wide lease so parallel worktrees do not
 overload a machine, a CI skip for trees that passed before push, and more built-in rules.
 

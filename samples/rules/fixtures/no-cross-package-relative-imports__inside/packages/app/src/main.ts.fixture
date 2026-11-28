@@ -1,0 +1,9 @@
+// @expect 0
+// Mentions of "../../api/src/client.ts" in a comment are not imports.
+import { zod } from "zod";
+import { api } from "@example/api";
+import { b } from "./b.ts";
+import { c } from "../src/deep/c.ts";
+import pkg from "../package.json";
+
+export { zod, api, b, c, pkg };

@@ -1,0 +1,3 @@
+// @expect 1
+// @path packages/ui/package.json
+{ "scripts": { "types": "tsc -b" } }

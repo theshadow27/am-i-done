@@ -1,0 +1,7 @@
+// @expect 1
+import { expect, it } from "bun:test";
+import { testkit } from "@example/testkit";
+import { z } from "zod";
+import { vi } from "vitest";
+
+it("works", () => expect([testkit, z, vi]).toBeDefined());

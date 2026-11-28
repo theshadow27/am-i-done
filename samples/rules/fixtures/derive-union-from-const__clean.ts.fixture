@@ -1,0 +1,22 @@
+export const LEVELS = ["debug", "info", "warn", "error"] as const;
+export const SINGLE = ["only"] as const;
+export const NUMBERS = [1, 2] as const;
+export const MIXED = ["a", 2] as const;
+export const SPREAD = [...LEVELS, "other"] as const;
+export const EMPTY = [] as const;
+export const PLAIN = ["a", "b"];
+export const WIDENED = ["a", "b"] as string[];
+export const ANGLE = <const>["a", "b"];
+export const WORDS = ["a", "b"] as ReadonlyArray<"a" | "b">;
+
+export type Level = (typeof LEVELS)[number];
+export type Picked = Extract<Level, "warn" | "error">;
+export type One = "debug";
+export type Partial = "debug" | "other";
+export type Open = "debug" | "info" | string;
+export type Numeric = 1 | 2;
+export type Template = `a-${string}` | "b";
+export type Pair = "a" | "b";
+export interface Options {
+  level: "debug" | "info" | "warn" | "error";
+}

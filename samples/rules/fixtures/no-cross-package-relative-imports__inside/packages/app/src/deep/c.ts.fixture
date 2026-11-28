@@ -1,0 +1,5 @@
+// @expect 0
+import * as root from "../..";
+import { b } from "../b.ts";
+
+export const c = [root, b];

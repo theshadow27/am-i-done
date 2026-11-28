@@ -1,0 +1,7 @@
+# @path .github/workflows/test.yaml
+name: test
+jobs:
+  test:
+    steps:
+      - run: bun check
+      - run: bun test

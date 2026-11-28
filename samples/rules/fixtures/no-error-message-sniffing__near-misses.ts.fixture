@@ -1,0 +1,25 @@
+declare function retry(): void;
+declare function sniffed(found: boolean): void;
+declare const handlers: Record<string, () => void>;
+
+export function misses(err: Error, other: Record<string, string>, text: string, pattern: RegExp) {
+  const flag = err.message.includes("x");
+  sniffed(err.message.includes("x"));
+  const joined = err.message.includes("x") ?? "";
+  const both = [err.message.includes("x")];
+  const called = err["message"].includes("x");
+  const cause = err.cause?.toString().includes("x");
+  const lookup = handlers[err.message]?.();
+  const upper = err.message.toUpperCase().includes("x");
+  const viaOther = other.message.includes("x");
+  const viaCall = err.format().includes("x");
+  const plain = pattern.test(text);
+  const noArg = pattern.test();
+  const empty = (() => err.message.length)();
+  if (flag && !joined && both && called && cause && lookup && upper && viaOther && viaCall && plain && noArg) retry();
+  if (err.message === "exact") retry();
+  if (-err.message.includes("x")) retry();
+  if (err.message.includes("x") + 1) retry();
+  if (err.message.includes("x") ?? retry()) retry();
+  return empty;
+}

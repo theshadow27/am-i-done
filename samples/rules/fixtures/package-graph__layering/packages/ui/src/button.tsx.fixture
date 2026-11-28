@@ -1,0 +1,5 @@
+// @expect 2
+import api from "@example/api";
+
+export * from "@example/db";
+export default api;

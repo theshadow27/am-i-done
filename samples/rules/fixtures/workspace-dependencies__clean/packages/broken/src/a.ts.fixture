@@ -1,0 +1,4 @@
+// @expect 0
+import { b } from "./b.ts";
+
+export { b };

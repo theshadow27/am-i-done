@@ -1,0 +1,14 @@
+// @expect 0
+// @path src/a.spec.ts
+setDefaultTimeout(30_000);
+test("a", async () => {});
+it("b", () => {});
+test.each(rows)("c", (row) => {});
+test.each(a, b, c);
+describe("d", () => {}, 5_000);
+beforeEach(() => {}, 5_000);
+fetchThing("x", () => {}, 5_000);
+(await load())("x", () => {}, 5_000);
+test("e", () => {
+  helper("x", () => {}, 5_000);
+});

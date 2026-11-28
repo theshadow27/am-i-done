@@ -1,0 +1,16 @@
+// @expect 9
+declare function run(): void;
+declare function retry(): void;
+
+export function sniff(err: Error, other: { cause: Error }) {
+  if (err.message.includes("not found")) retry();
+  if (err.message.startsWith("ECONNRESET")) retry();
+  const kind = /timeout/i.test(err.message) ? "slow" : "other";
+  while (err.message.match(/busy/)) run();
+  if (!(err as Error).message.endsWith("closed")) run();
+  if (other.cause.message.indexOf("x") !== -1) run();
+  const ok = err.message.search(/x/) > -1 && kind === "slow";
+  if (err.message?.includes("maybe")) run();
+  if (err!.message.includes("bang")) run();
+  return kind;
+}

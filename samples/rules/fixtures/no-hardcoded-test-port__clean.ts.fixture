@@ -1,0 +1,26 @@
+// @expect 0
+// @path src/a.spec.ts
+const server = Bun.serve({ port: 0, fetch });
+const url = `http://localhost:${server.port}`;
+http.createServer({ port }).listen(0);
+server.listen(port);
+server.listen(handleOptions);
+server.listen();
+Bun.serve({ [key]: 8080, fetch });
+Bun.serve({ hostname: "example.com", fetch });
+Bun.serve({ ...base, other: 5, fetch });
+const config = { host: "example.com", port: 5432 };
+expect(parse({ port: 8080 })).toBe(8080);
+const transport = 8080;
+const portfolio = 1;
+const port0 = 0;
+let port;
+port = pickFreePort();
+port += 1;
+other.port = 8080;
+const { port: bound } = server;
+const [portA] = [1];
+for (const port of [1, 2]) use(port);
+(0, fn)(1);
+(fn || other)({ port: 8080 });
+other[serve]({ port: 8080 });

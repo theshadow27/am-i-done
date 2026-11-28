@@ -1,0 +1,6 @@
+// @expect 0
+{
+  "name": "@example/api",
+  "dependencies": { "@example/db": "workspace:*" },
+  "devDependencies": { "@types/node": "latest" }
+}

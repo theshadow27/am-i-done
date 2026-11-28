@@ -1,0 +1,51 @@
+// @expect 5
+// @path src/run.spec.ts
+import { expect, test } from "bun:test";
+import { run } from "./run.ts";
+
+test("swallows the error", async () => {
+  try {
+    await run();
+  } catch {}
+});
+
+test("only logs it", async () => {
+  try {
+    await run();
+  } catch (error) {
+    console.log(error);
+  }
+});
+
+test("an assertion outside the catch does not help", async () => {
+  let failed = false;
+  try {
+    await run();
+  } catch (error) {
+    failed = error instanceof Error;
+  }
+  expect(failed).toBe(true);
+});
+
+test("a nested catch is judged on its own", async () => {
+  try {
+    await run();
+  } catch (error) {
+    try {
+      await run();
+    } catch {
+      console.log("again");
+    }
+    expect(error).toBeDefined();
+  }
+});
+
+test("a call that is not expect is no assertion", async () => {
+  try {
+    await run();
+  } catch (error) {
+    check(error);
+    expect[0](error);
+    other.expect(error);
+  }
+});

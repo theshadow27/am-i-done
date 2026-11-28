@@ -1,0 +1,4 @@
+// @expect 2
+// @path packages/web/src/config.tsx
+export const api = process.env.API_URL;
+export const Banner = () => <p>{process.env.BANNER}</p>;

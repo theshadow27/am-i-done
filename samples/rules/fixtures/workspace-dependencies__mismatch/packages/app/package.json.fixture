@@ -1,0 +1,12 @@
+// @expect 2
+{
+  "name": "@example/app",
+  "dependencies": { "@example/ui": "workspace:*", "zod": "^3.0.0", "chalk": "^5.0.0" },
+  "devDependencies": {
+    "@example/testkit": "workspace:*",
+    "@types/bun": "latest",
+    "typescript": "^5.0.0",
+    "ghost": "^1.0.0"
+  },
+  "peerDependencies": { "react": "^18.0.0" }
+}

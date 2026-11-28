@@ -1,0 +1,6 @@
+// @expect 0
+// Mentions of "left-pad" in a comment are not imports.
+import { open } from "@example/db";
+import { readFileSync } from "node:fs";
+
+export const client = [open, readFileSync];

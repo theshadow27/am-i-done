@@ -1,0 +1,4 @@
+// @expect 0
+// doing-it-wrong-ignore-file no-home-paths: installer, runs on the user's own machine (#123)
+import { homedir } from "node:os";
+export const target = `${homedir()}/.config/example`;

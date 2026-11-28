@@ -1,0 +1,7 @@
+// @expect 1
+import { self } from "@example/api";
+
+const db = require("@example/db");
+const ui = await import("@example/ui");
+
+export { db, self, ui };

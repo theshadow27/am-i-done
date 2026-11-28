@@ -1,0 +1,9 @@
+// @expect 1
+import { join } from "node:path";
+import { Button } from "@example/ui";
+import { client } from "@example/api/client";
+import { open } from "@example/db";
+import { z } from "zod";
+import "./local.ts";
+
+export { Button, client, open, z, join };

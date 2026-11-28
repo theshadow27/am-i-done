@@ -1,0 +1,21 @@
+// @expect 0
+// @path src/a.spec.ts
+const POLL_MS = 50;
+test("a", async () => {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await Bun.sleep(0);
+  await Bun.sleep(POLL_MS);
+  await Bun.sleep(remaining);
+  setTimeout(resolve, ms * 2);
+  setTimeout(resolve);
+  setTimeout(resolve, -1);
+  setTimeout(resolve, "5");
+  await Bun.sleep();
+  Bun.nanoseconds();
+  Bun["sleep"](100);
+  other.sleep(100);
+  Other.sleep(100);
+  api.setTimeout(resolve, 500);
+  await poll(() => ready(), { timeout: 5_000 });
+});
+test("b", () => {}, 5_000);

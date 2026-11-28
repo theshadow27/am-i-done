@@ -1,0 +1,17 @@
+// @expect 4
+// @path package.json
+{
+  "name": "@example/app",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "bunx tsc -p tsconfig.build.json && bun build",
+    "lint": "biome check && node_modules/.bin/tsc",
+    "check:all": "echo start; npx tsc",
+    "check": "bun check",
+    "alias": "tsc-alias -p tsconfig.json",
+    "docs": "typedoc --tsconfig tsconfig.json",
+    "tsc": "bun check",
+    "note": 7
+  },
+  "devDependencies": { "typescript": "^6.0.0" }
+}

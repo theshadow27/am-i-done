@@ -1,0 +1,2 @@
+// @path scripts/rules/no-org-names.rule.ts
+const NAMES = ["Acme Widgets", "acme-widgets.com", "Initech"];

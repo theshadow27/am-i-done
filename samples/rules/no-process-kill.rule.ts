@@ -1,0 +1,36 @@
+import type { Rule } from "am-i-done";
+
+/**
+ * `pkill`, `killall` and `kill -9` end processes by name or without warning. On a machine that also
+ * runs another checkout's tests, a watcher, or the person's editor, a name match takes down
+ * processes that are not yours, and `-9` gives the victim no chance to clean up. End your own
+ * children by pid, or by process group, with a plain SIGTERM first.
+ *
+ * It reads every text file in `files`, because the mistake lives in shell scripts, hooks and
+ * instructions to agents as much as in code. A line that warns against the commands ("never use
+ * pkill", "avoid killall", "instead of kill -9") is left alone: it is the line that says the
+ * opposite. The test is only whether the line contains one of those words, so a warning that
+ * shares a line with a real call is missed.
+ */
+const KILLERS = /\b(?:pkill|killall)\b|\bkill\s+(?:-9|-KILL|-SIGKILL|-s\s+(?:9|KILL|SIGKILL))\b/g;
+const WARNING = /\b(?:never|don'?t|do not|avoid|instead of|rather than)\b/i;
+
+export default {
+  id: "no-process-kill",
+  type: "check",
+  category: "conventions",
+  files: ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,sh,bash,zsh,md,mdx,json,yml,yaml}"],
+  scold: "`pkill`, `killall` and `kill -9` match processes by name and may take down ones that are not yours.",
+  guidance: [
+    "Keep the pid of what you started (`child.pid`, or `$!` in a shell) and signal that: `kill <pid>`.",
+    "To end a child and everything it spawned, start it in its own process group and signal the group.",
+    "Send SIGTERM first and escalate only after a grace period; never match by command name.",
+  ],
+  check(ctx) {
+    ctx.file.content.split("\n").forEach((text, index) => {
+      if (WARNING.test(text)) return;
+      for (const match of text.matchAll(KILLERS)) ctx.violated(index + 1, match.index + 1, text.trim());
+    });
+    return ctx.checked();
+  },
+} satisfies Rule;

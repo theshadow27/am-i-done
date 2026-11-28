@@ -1,0 +1,48 @@
+// @expect 6
+// @path src/parse.spec.ts
+import { expect, test } from "bun:test";
+import { parse } from "./parse.ts";
+
+test("parses a number", () => {
+  const result = parse("1");
+  if (result.kind === "ok") {
+    expect(result.value).toBe(1);
+  }
+});
+
+test("literal on the left", () => {
+  const result = parse("1");
+  if ("ok" === result.kind) expect(result.value).toBe(1);
+});
+
+test("loose equality", () => {
+  const result = parse("1");
+  if (result.status == 200) {
+    expect(result.value).toBe(1);
+  }
+});
+
+test("another object's discriminant is no help", () => {
+  const other = parse("2");
+  const result = parse("1");
+  expect(other.kind).toBe("ok");
+  if (result.kind === "ok") {
+    expect(result.value).toBe(1);
+  }
+});
+
+test("the assertion inside the guard is skipped with it", () => {
+  const result = parse("1");
+  if (result.kind === "ok") {
+    expect(result.kind).toBe("ok");
+    expect(result.value).toBe(1);
+  }
+});
+
+test("asserting after the guard is too late to matter", () => {
+  const result = parse("1");
+  if (result.kind === "ok") {
+    expect(result.value).toBe(1);
+  }
+  expect(result.kind).toBe("ok");
+});

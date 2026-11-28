@@ -1,0 +1,4 @@
+// @expect 0
+import { z } from "zod";
+
+export { z };
