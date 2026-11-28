@@ -69,9 +69,28 @@ describe("loadRules", () => {
     const far = project({ "scripts/rules/a.rule.ts": RULE("a", ', warnUntil: { date: "2999-01-01", reason: "#1" }') });
     using ___ = far.root;
     await expect(loadRules(far.config)).rejects.toThrow("warnUntil 2999-01-01 is more than 90 days away");
-    const nonGlobal = project({ "scripts/rules/a.rule.ts": RULE("a").replace("/g", "/") });
-    using __ = nonGlobal.root;
-    await expect(loadRules(nonGlobal.config)).rejects.toThrow("needs the g flag");
+  });
+
+  it("leaves out a rule that fails to load, fails a full run on it, and still runs the rest", async () => {
+    const { root, config } = project({
+      "scripts/rules/a.rule.ts": RULE("a").replace("/g", "/"),
+      "scripts/rules/b.rule.ts": "export default {",
+      "scripts/rules/fixtures/b__x.ts.fixture": "// @expect 1\nb\n",
+      "scripts/rules/no-todo.rule.ts": RULE("no-todo"),
+      "scripts/rules/fixtures/no-todo__x.ts.fixture": "// @expect 1\nTODO\n",
+      "src/a.ts": "TODO();\n",
+    });
+    using _ = root;
+    const set = await loadRules(config);
+    expect(set.rules.map((r) => r.id)).toEqual(["no-todo"]);
+    const full = await runEngine(config, set, { today: TODAY });
+    expect(full.violations.map((v) => v.rule.id)).toEqual(["no-todo"]);
+    expect(full.problems).toHaveLength(2);
+    expect(full.problems[0]).toContain("scripts/rules/a.rule.ts must `export default` a valid rule");
+    expect(full.problems[0]).toContain("needs the g flag");
+    expect(full.problems[1]).toContain("scripts/rules/b.rule.ts failed to load");
+    const one = await runEngine(config, set, { today: TODAY, only: ["no-todo"] });
+    expect(one.problems).toEqual([]);
   });
 });
 

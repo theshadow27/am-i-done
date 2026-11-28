@@ -238,6 +238,14 @@ It has the same checks: the reason cites an issue, and a waiver that waives noth
 Leave `match` out to waive the rule for the whole file, for one that is never edited (vendored or
 hash-pinned code).
 
+**Testing a rule in a spec.** Fixtures cover most rules. For a case built in code, or to cover a
+rule's own helpers under `bun test`, `testRule(rule, { "src/a.ts": "..." })` (exported) runs it over
+files held in memory, as the engine would, and returns what it found.
+
+**Scope.** `[rules] exclude` applies to every rule, including one that names its own `files`.
+A rule file that fails to load fails a full run, but the other rules still run, and `--rule <id>`
+for another rule is not blocked by it.
+
 ### Built-in rules
 
 `no-as-any`, `no-ts-ignore`, `no-ts-expect-error` (outside tests), `no-empty-catch`,

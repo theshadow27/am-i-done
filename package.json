@@ -1,6 +1,6 @@
 {
   "name": "am-i-done",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "A definition of done for agentic projects: one command that says whether the work is finished.",
   "license": "MIT",
   "author": "theshadow27 (https://github.com/theshadow27)",
@@ -43,6 +43,9 @@
     "!src/testing.ts",
     "bin",
     "templates",
+    "samples",
+    "!samples/**/*.spec.ts",
+    "docs",
     "README.md",
     "CLAUDE.md",
     "LICENSE"

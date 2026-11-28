@@ -17,12 +17,16 @@ export interface Loaded<T> {
  * Import the default export of every `*.<suffix>.ts` directly inside each directory (not below it,
  * so helper folders stay out), validate it, and refuse duplicate ids. A directory that does not
  * exist contributes nothing. Files load in name order, directories in the order given.
+ *
+ * A module that fails to import or validate throws, unless `failed` is given: then it is left out
+ * and its file and reason are added there, so one broken module does not stop the rest.
  */
 export async function loadModules<T extends { id: string }>(
   dirs: readonly string[],
   suffix: string,
   schema: z.ZodType<T>,
   root: string,
+  failed?: Array<{ file: string; reason: string }>,
 ): Promise<Array<Loaded<T>>> {
   const loaded: Array<Loaded<T>> = [];
   const seen = new Map<string, string>();
@@ -32,11 +36,11 @@ export async function loadModules<T extends { id: string }>(
     for (const name of names) {
       const path = join(dir, name);
       const file = relative(root, path);
-      const exported: unknown = ((await import(path)) as { default?: unknown }).default;
-      const parsed = schema.safeParse(exported);
-      if (!parsed.success) {
-        const problems = parsed.error.issues.map((i) => `  ${i.path.join(".") || "(default export)"}: ${i.message}`);
-        throw new Error(`${file} must \`export default\` a valid ${suffix}:\n${problems.join("\n")}`);
+      const parsed = await loadOne(path, suffix, schema);
+      if ("reason" in parsed) {
+        if (failed === undefined) throw new Error(`${file} ${parsed.reason}`);
+        failed.push({ file, reason: parsed.reason });
+        continue;
       }
       const prior = seen.get(parsed.data.id);
       if (prior !== undefined)
@@ -46,4 +50,22 @@ export async function loadModules<T extends { id: string }>(
     }
   }
   return loaded;
+}
+
+/** One module's validated default export, or why it has none. */
+async function loadOne<T>(
+  path: string,
+  suffix: string,
+  schema: z.ZodType<T>,
+): Promise<{ data: T } | { reason: string }> {
+  let exported: unknown;
+  try {
+    exported = ((await import(path)) as { default?: unknown }).default;
+  } catch (error) {
+    return { reason: `failed to load: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  const parsed = schema.safeParse(exported);
+  if (parsed.success) return { data: parsed.data };
+  const problems = parsed.error.issues.map((i) => `  ${i.path.join(".") || "(default export)"}: ${i.message}`);
+  return { reason: `must \`export default\` a valid ${suffix}:\n${problems.join("\n")}` };
 }

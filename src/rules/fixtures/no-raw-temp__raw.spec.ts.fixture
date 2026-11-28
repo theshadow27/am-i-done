@@ -1,4 +1,4 @@
-// @expect 10
+// @expect 8
 import { mkdtempSync } from "node:fs";
 import os, { tmpdir as tmp } from "node:os";
 const a = mkdtempSync(join(os.tmpdir(), "x-"));

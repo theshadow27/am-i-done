@@ -7,17 +7,14 @@ const OWNER = join(import.meta.dir, "..", "tmp.ts");
 const CALLS = /\b(?:mkdtemp|mkdtempSync|mkdtempDisposable|mkdtempDisposableSync|tmpdir)\s*\(/g;
 const ALIAS = /\btmpdir\s+as\s+([A-Za-z_$][\w$]*)/g;
 /**
- * A `/tmp/...` literal is a temp file only where something is made there: handed to a call that
- * writes, or set as a child's working or temp directory. Elsewhere it is just a path (a test input,
- * an expected value), and nothing is created. A path held in a variable and written later is
- * beyond a pattern.
+ * A `/tmp/...` literal is a temp file only where something is made there: the first argument of a
+ * call that writes. Elsewhere it is just a path (a test input, an expected value, a mock's `cwd`, a
+ * symlink's target), and nothing is created. A path held in a variable and written later is beyond
+ * a pattern.
  */
 const SINKS =
-  "mkdir|mkdirSync|writeFile|writeFileSync|appendFile|appendFileSync|open|openSync|createWriteStream|cp|cpSync|copyFile|copyFileSync|rename|renameSync|symlink|symlinkSync|Bun\\.write";
-const LITERALS = new RegExp(
-  `\\b(?:${SINKS})\\s*\\(\\s*["'\`]\\/tmp\\/|\\b(?:cwd|TMPDIR|TMP|TEMP)\\s*:\\s*["'\`]\\/tmp\\b|\\bmktemp\\b`,
-  "g",
-);
+  "mkdir|mkdirSync|writeFile|writeFileSync|appendFile|appendFileSync|open|openSync|createWriteStream|cp|cpSync|copyFile|copyFileSync|Bun\\.write";
+const LITERALS = new RegExp(`\\b(?:${SINKS})\\s*\\(\\s*["'\`]\\/tmp\\/|\\bmktemp\\b`, "g");
 
 /**
  * Temp directories made by hand leak: a spec that throws before its cleanup, or a run that is

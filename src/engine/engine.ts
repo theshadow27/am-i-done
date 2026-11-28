@@ -1,4 +1,4 @@
-import { join, relative } from "node:path";
+import { basename, join, relative } from "node:path";
 import { z } from "zod";
 import { type Config, DEFAULT_INCLUDE } from "../config.js";
 import { ID, loadModules } from "../modules.js";
@@ -46,14 +46,18 @@ export interface RuleSet {
   known: Set<string>;
   /** Ids of the rules that came from the built-in directory. */
   builtin: Set<string>;
+  /** Rule files that failed to load, by file. A full run fails on them; the other rules still run. */
+  failed: Array<{ file: string; reason: string }>;
 }
 
 /** The built-in rules (when recommended) and the project's, minus `[rules] skip`. A project rule may not reuse a built-in's id. */
 export async function loadRules(config: Config, builtinDir: string = BUILTIN_RULES): Promise<RuleSet> {
   const { recommended, dirs, skip, categories } = config.rules;
   const roots = [...(recommended ? [builtinDir] : []), ...dirs.map((d) => join(config.root, d))];
-  const loaded = await loadModules(roots, "rule", ruleSchema, config.root);
-  const known = new Set(loaded.map((m) => m.value.id));
+  const failed: RuleSet["failed"] = [];
+  const loaded = await loadModules(roots, "rule", ruleSchema, config.root, failed);
+  // A rule that failed to load still owns its fixtures, by its file name, so they do not also fail.
+  const known = new Set([...loaded.map((m) => m.value.id), ...failed.map((f) => basename(f.file, ".rule.ts"))]);
   const waiver = { today: today(), requireIssue: config.suppression.require_issue };
   const skipped = new Set(skip.map((s) => s.id));
   const problems = [
@@ -66,7 +70,7 @@ export async function loadRules(config: Config, builtinDir: string = BUILTIN_RUL
   if (problems.length > 0) throw new Error(problems.join("\n"));
   const rules = loaded.map((m) => m.value).filter((r) => !skipped.has(r.id));
   const builtin = new Set(loaded.filter((m) => m.path.startsWith(`${builtinDir}/`)).map((m) => m.value.id));
-  return { rules: rules.sort((a, b) => a.id.localeCompare(b.id)), dirs: roots, known, builtin };
+  return { rules: rules.sort((a, b) => a.id.localeCompare(b.id)), dirs: roots, known, builtin, failed };
 }
 
 export interface EngineOptions {
@@ -112,6 +116,7 @@ export async function runEngine(config: Config, set: RuleSet, options: EngineOpt
   const unmatched = (paths ?? []).filter((p) => ![...files.keys()].some((path) => under(path, p)));
   const problems = [
     ...unmatched.map((p) => `"${p || "."}" matches no file the rules check`),
+    ...(full ? set.failed.map((f) => `${f.file} ${f.reason}`) : []),
     ...scanned.crashes,
     ...waived.unused,
     ...(full ? liveness(rules, scanned.counts, files) : []),

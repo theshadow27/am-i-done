@@ -184,10 +184,26 @@ export async function loadParser(parser: Parser): Promise<void> {
   else oxc ??= await import("oxc-parser");
 }
 
-/** `parser` if the project names one, else typescript when the project has it, else oxc. */
+/**
+ * The major version of the `typescript` installed in `root`, if any. TypeScript 7 is the native
+ * compiler, with no JS API for typescript-estree to drive.
+ */
+export function installedTypescriptMajor(root: string): number | undefined {
+  try {
+    const { version } = JSON.parse(readFileSync(join(root, "node_modules", "typescript", "package.json"), "utf8")) as {
+      version?: unknown;
+    };
+    return typeof version === "string" ? Number.parseInt(version, 10) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** `parser` if the project names one, else typescript when the project has a JS-API one (before 7), else oxc. */
 export function chooseParser(setting: Parser | "auto", root: string): Parser {
   if (setting !== "auto") return setting;
-  return projectHasTypescript(root) ? "typescript" : "oxc";
+  const major = installedTypescriptMajor(root);
+  return projectHasTypescript(root) && (major === undefined || major < 7) ? "typescript" : "oxc";
 }
 
 /** Parse `code` (from `file`, which picks TS or TSX) with `parser`, loading it first. */
