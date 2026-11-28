@@ -342,8 +342,9 @@ hook's repository.
 ## Wiring it in
 
 **Git hooks.** `am-i-done init --hooks` writes `.githooks/pre-commit` (`bun run am-i-done --pre-commit`)
-and `pre-push` (`--pre-push`), and runs `git config core.hooksPath .githooks`. Before a commit, lint
-only checks: a fix there would land in the working tree while the commit takes the index, so it
+and `pre-push` (`--pre-push`), and runs `git config core.hooksPath .githooks`. Before a commit or a push, lint
+only checks: a fix there would land in the working tree while the commit takes the index (or the
+push sends the commits), so it
 fails and says how to fix and restage. Teammates run that
 same `git config` once after cloning, or add `"prepare": "git config core.hooksPath .githooks"` to
 package.json.

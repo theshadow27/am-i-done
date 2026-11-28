@@ -313,7 +313,10 @@ describe("doing-it-wrong", () => {
     }
     const typo = io(dirty.path);
     expect(await doingItWrong(["scr"], typo)).toBe(1);
-    expect(typo.console.text()).toContain('"scr" matches no file the rules check');
+    expect(typo.console.text()).toContain('"scr" does not exist');
+    // A file that exists but that no rule checks, as a hook passes on, is not an error.
+    writeFileSync(join(dirty.path, "NOTES.txt"), "notes\n");
+    expect(await doingItWrong(["NOTES.txt"], io(dirty.path))).toBe(0);
   });
 });
 

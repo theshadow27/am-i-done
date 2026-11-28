@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import { z } from "zod";
 import { type Config, DEFAULT_INCLUDE } from "../config.js";
@@ -114,9 +115,13 @@ export async function runEngine(config: Config, set: RuleSet, options: EngineOpt
   const scanned = scan(rules, ws, config, options.today);
   const full = options.only === undefined && options.paths === undefined;
   const waived = applyWaivers(config.suppression.waive, scanned, files, rules, full);
-  const unmatched = (paths ?? []).filter((p) => ![...files.keys()].some((path) => under(path, p)));
+  // A path that exists but holds nothing the rules check (a README a hook passes on) is fine; one
+  // that does not exist is a typo.
+  const unmatched = (paths ?? []).filter(
+    (p) => ![...files.keys()].some((path) => under(path, p)) && !existsSync(join(config.root, p)),
+  );
   const problems = [
-    ...unmatched.map((p) => `"${p || "."}" matches no file the rules check`),
+    ...unmatched.map((p) => `"${p}" does not exist`),
     ...(full ? set.failed.map((f) => `${f.file} ${f.reason}`) : []),
     ...scanned.crashes,
     ...waived.unused,

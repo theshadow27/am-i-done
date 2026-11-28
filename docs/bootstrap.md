@@ -39,13 +39,13 @@ covered below, but the place is never "the gate was red on day one".
 
 ## 2. The built-in stages
 
-| Stage       | Runs                                                                        | Turns on when                            |
-| ----------- | --------------------------------------------------------------------------- | ---------------------------------------- |
-| bun-version | checks the running Bun is `packageManager`'s                                | package.json pins `bun@x.y.z`            |
-| lint        | `biome check --write --error-on-warnings` (check-only in CI and pre-commit) | there is a biome.json                    |
-| rules       | the rule engine                                                             | always                                   |
-| typecheck   | `bun check --no-script`                                                     | there is a tsconfig.json                 |
-| test        | `bun test`, with a per-spec cache locally                                   | always; a project with no specs fails it |
+| Stage       | Runs                                                                                  | Turns on when                            |
+| ----------- | ------------------------------------------------------------------------------------- | ---------------------------------------- |
+| bun-version | checks the running Bun is `packageManager`'s                                          | package.json pins `bun@x.y.z`            |
+| lint        | `biome check --write --error-on-warnings` (check-only in CI, pre-commit and pre-push) | there is a biome.json                    |
+| rules       | the rule engine                                                                       | always                                   |
+| typecheck   | `bun check --no-script`                                                               | there is a tsconfig.json                 |
+| test        | `bun test`, with a per-spec cache locally                                             | always; a project with no specs fails it |
 
 Each run prints which stages it left out and why ("left out: lint (no biome.json)"). To replace one,
 write a project stage with the same id in `scripts/stages/`.
@@ -55,7 +55,6 @@ Projects replaced the built-in when:
 - **typecheck:** a monorepo needed `bun check --all`.
 - **test:** a project had its own batching test runner, with retries, accounting and timeouts;
   keep it, and call it from a `test` stage.
-- **lint:** a project wanted check-only lint in pre-push as well as pre-commit.
 
 Everything else ran on the built-ins unchanged.
 
