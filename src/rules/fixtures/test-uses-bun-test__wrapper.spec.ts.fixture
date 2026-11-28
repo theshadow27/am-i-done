@@ -1,0 +1,2 @@
+import { expect, test } from "./setup";
+test("uses the project's wrapper", () => expect(1).toBe(1));

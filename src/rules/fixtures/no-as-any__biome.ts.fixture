@@ -1,0 +1,5 @@
+// @expect 2
+// biome-ignore lint/suspicious/noExplicitAny:
+const noReason = value as any;
+// biome-ignore lint/style/useConst: unrelated rule
+const otherRule = value as any;

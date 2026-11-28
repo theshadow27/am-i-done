@@ -2,3 +2,5 @@ try { a(); } catch { /* already gone: nothing to remove */ }
 try { a(); } catch (error) { log(error); }
 promise.catch(() => { /* best effort: the cache is rebuilt on read */ });
 promise.catch((error) => log(error));
+// .catch(() => null) mirrors the direct-subscribe path
+const note = "try { x() } catch {}";

@@ -1,0 +1,3 @@
+// @expect 1
+import { parse } from "./parse";
+test("a relative import of the subject is not a test API", () => expect(parse("x")).toBe(1));

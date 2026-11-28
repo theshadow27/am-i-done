@@ -2,3 +2,5 @@
 const s = "never write as any";
 const n = value as unknown as number;
 const company = "Texas Anyway";
+// biome-ignore lint/suspicious/noExplicitAny: the SDK's callback type is wrong upstream
+const waived = value as any;

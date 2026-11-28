@@ -1,0 +1,2 @@
+import { expect, test } from "@playwright/test";
+test("loads the page", async ({ page }) => expect(page).toBeTruthy());
