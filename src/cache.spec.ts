@@ -24,7 +24,8 @@ function repo() {
 const input = { context: "sh", mode: "default", env: { A: "1", PWD: "/x" }, today: "2026-06-15" };
 
 describe("worktreeState", () => {
-  const objects = (dir: string) => [...new Bun.Glob("**/*").scanSync({ cwd: join(dir, ".git/objects") })].length;
+  // The ids git holds, loose or packed: counting files under .git/objects breaks when git packs them.
+  const objects = (dir: string) => gitIn(dir).run(["cat-file", "--batch-all-objects", "--batch-check=%(objectname)"]);
 
   it("changes with tracked, untracked and deleted files, and writes nothing to git", () => {
     const { dir, git } = repo();

@@ -56,7 +56,7 @@ export function sweepDeadTmpRoots(
   // Not a destructuring default: that would replace an explicit `undefined` (no namespace) with this one.
   const namespace = "namespace" in options ? options.namespace : NAMESPACE;
   const removed: string[] = [];
-  const names = existsSync(base) ? readdirSync(base) : [];
+  const names = existsSync(base) ? readdirSync(base).sort() : [];
   for (const name of names) {
     const match = ROOT_NAME.exec(name);
     const pid = Number(match?.[1]);
