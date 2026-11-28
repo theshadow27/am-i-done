@@ -251,7 +251,8 @@ Turn them all off with `[rules] recommended = false`, or one with
 [`samples/`](samples/README.md) holds rules and stages to copy into a project: tests that pass
 without testing anything, workspace import boundaries, leaked home paths, a coverage ratchet, dead
 modules, specs that registered no tests, and more. [docs/ideas.md](docs/ideas.md) lists more that
-are not written yet.
+are not written yet. [docs/bootstrap.md](docs/bootstrap.md) is the guide to setting a project up:
+which rules and stages to pick, and how to move a gate of your own onto the package.
 
 ## Temp files: `am-i-done/tmp`
 
