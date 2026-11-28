@@ -117,7 +117,12 @@ function runOptions(
     root: config.root,
     mode,
     context,
-    env: stripEnv(io.env, config.run.strip_env),
+    env: {
+      ...stripEnv(io.env, config.run.strip_env),
+      // What a stage needs to tell this run from another, and a whole run from a part of one.
+      AM_I_DONE_RUN_ID: crypto.randomUUID(),
+      AM_I_DONE_WHOLE: everyStage(flags) ? "1" : "0",
+    },
     verbose: flags.verbose ?? false,
     failFast: !flags["no-fail-fast"],
     cores: flags.serial ? 1 : (coresFlag(flags.cores) ?? (config.run.cores || availableParallelism())),
@@ -174,9 +179,12 @@ export function select(plan: readonly PlannedStage[], only?: string, from?: stri
   return plan.slice(start).map((p) => ({ ...p, deps: p.deps.filter((d) => d >= start).map((d) => d - start) }));
 }
 
-/** A run of every stage this mode has, which alone may use or record the local skip. */
-const wholeRun = (values: Flags): boolean =>
-  values.only === undefined && values.from === undefined && (values.skip ?? []).length === 0 && !values["no-cache"];
+/** A run of every stage this mode has. */
+const everyStage = (values: Flags): boolean =>
+  values.only === undefined && values.from === undefined && (values.skip ?? []).length === 0;
+
+/** A run that may use or record the local skip: every stage, and the cache not refused. */
+const wholeRun = (values: Flags): boolean => everyStage(values) && !values["no-cache"];
 
 /**
  * The plan without `ids`, for a run that cannot do some stages here (one that needs data this

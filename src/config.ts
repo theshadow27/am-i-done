@@ -54,6 +54,8 @@ const schema = z.strictObject({
       /** Stages to leave out, built-in or local, each with its reason. */
       skip: skips.default([]),
       dirs: z.array(z.string().min(1)).default(["scripts/stages"]),
+      /** The modes a built-in stage runs in, by id, in place of its own (`{ lint = ["default", "ci"] }`). */
+      modes: z.record(z.string().min(1), z.array(z.string().min(1)).min(1)).default({}),
     })
     .prefault({}),
   rules: z

@@ -87,6 +87,15 @@ describe("planStages", () => {
     expect(all).toEqual(["b", "c", "a"]);
   });
 
+  it("narrows or widens a built-in's modes from done.toml, and refuses one for a project stage", async () => {
+    const toml = '[stages.modes]\na = ["pre-push"]\nb = ["default", "pre-push"]\n';
+    expect((await ids(toml, {})).run).toEqual(["b"]);
+    expect((await ids(toml, {}, "pre-push")).run).toEqual(["a", "b"]);
+    await expect(ids('[stages.modes]\nx = ["ci"]\n', { "x.stage.ts": stageFile("x") })).rejects.toThrow(
+      'modes names "x", which is not a built-in stage',
+    );
+  });
+
   it("names typos in [stages]", async () => {
     await expect(ids('[stages]\nload = ["nope"]\nskip = [{ id = "gone", reason = "#1" }]', {})).rejects.toThrow(
       '[stages] in done.toml: load "nope" is not a built-in stage; skip "gone" is not a stage',

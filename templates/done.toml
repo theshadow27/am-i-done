@@ -9,6 +9,7 @@ rerun = "diagnose"        # a failure is run again to see if it repeats, and fai
 [stages]
 recommended = true        # bun-version, typecheck, lint, rules, test: each where its tool is set up
 dirs = ["scripts/stages"] # this project's *.stage.ts
+# modes = { lint = ["default", "ci"] }   # a built-in stage's modes, in place of its own
 # skip = [{ id = "lint", reason = "<why>, until #<issue>" }]
 
 [rules]

@@ -118,6 +118,19 @@ describe("am-i-done", () => {
     expect(await amIDone([], io(dir.path))).toBe(1);
   });
 
+  it("tells each stage its run's id and whether the run is whole", async () => {
+    const record = `export default { id: "second", description: "s", command: async ({ env, root }) => {
+      const { appendFileSync } = await import("node:fs");
+      appendFileSync(root + "/seen", env.AM_I_DONE_WHOLE + " " + (env.AM_I_DONE_RUN_ID ?? "").length + "\\n");
+      return true;
+    } };\n`;
+    using dir = project({ "scripts/stages/second.stage.ts": record });
+    expect(await amIDone([], io(dir.path))).toBe(0);
+    expect(await amIDone(["--only", "second"], io(dir.path))).toBe(0);
+    expect(await amIDone(["--no-cache"], io(dir.path))).toBe(0);
+    expect(readFileSync(join(dir.path, "seen"), "utf8")).toBe("1 36\n0 36\n1 36\n");
+  });
+
   it("leaves a stage out with --skip, says the run is not a full one, and refuses an unknown id", async () => {
     using dir = project({ "scripts/stages/first.stage.ts": STAGE("first", "false", ', phase: "setup"') });
     const run = io(dir.path);

@@ -9,8 +9,8 @@ export const sha = (data: string | Uint8Array): string => createHash("sha256").u
 /** A file's content hash, or `absent`. */
 export const fileHash = (path: string): string => (existsSync(path) ? sha(readFileSync(path)) : "absent");
 
-/** Variables a shell rewrites for every command; hashing them would make every run unique. */
-const VOLATILE_ENV = new Set(["_", "PWD", "OLDPWD", "SHLVL"]);
+/** Variables that differ on every run (a shell's, and the gate's own run id); hashing them would make every run unique. */
+const VOLATILE_ENV = new Set(["_", "PWD", "OLDPWD", "SHLVL", "AM_I_DONE_RUN_ID"]);
 
 /** The environment as sorted `NAME=value` lines, without the volatile variables. */
 export const envLines = (env: Record<string, string | undefined>): string[] =>

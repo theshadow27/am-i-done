@@ -16,7 +16,7 @@ describe("parseConfig", () => {
       out_dir: ".am-i-done",
       strip_env: ["NODE_ENV", "GIT_*"],
     });
-    expect(config.stages).toEqual({ recommended: true, load: [], skip: [], dirs: ["scripts/stages"] });
+    expect(config.stages).toEqual({ recommended: true, load: [], skip: [], dirs: ["scripts/stages"], modes: {} });
     expect(config.rules.recommended).toBe(true);
     expect(Object.keys(config.rules.categories)).toContain("architecture");
     expect(config.suppression.require_issue).toBe(true);

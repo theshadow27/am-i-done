@@ -131,6 +131,9 @@ logger, signal, context, mode, verbose, failOnOutput }`. It runs in a `bun` proc
 imports its module, so its deadline ends it like any command and a `process.exit` in it ends only
 it (and fails it). Its log is shown when it fails. A stage that remembers a pass of its own (a
 cache) checks `failOnOutput` first. `spawnCaptured` (exported) runs a command with the same care.
+Every stage's environment carries `AM_I_DONE_RUN_ID` (the same for every stage of one run) and
+`AM_I_DONE_WHOLE` (`1` when every stage of the mode runs, `0` under `--only`, `--from` or `--skip`),
+for a stage that records something about the run as a whole.
 
 ## Rules
 
@@ -309,6 +312,7 @@ recommended = true
 load = []                          # exactly these built-ins, instead of all
 skip = []                          # [{ id = "lint", reason = "… (#123)" }]
 dirs = ["scripts/stages"]
+# modes = { lint = ["default", "ci"] }  # a built-in's modes, in place of its own
 
 [rules]
 recommended = true

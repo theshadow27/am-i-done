@@ -19,7 +19,8 @@ const base = {
   id: z.string().regex(ID, "kebab-case: lowercase letters, digits and single dashes"),
   category: z.string().min(1),
   scold: z.string().min(1),
-  guidance: z.array(z.string().min(1)).min(1),
+  // An empty entry is a paragraph break between steps.
+  guidance: z.array(z.string()).min(1),
   documentation: z.string().min(1).optional(),
   files: z.array(z.string().min(1)).min(1).optional(),
   tests: z.enum(["include", "exclude", "only"]).optional(),

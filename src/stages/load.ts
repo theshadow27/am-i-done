@@ -55,8 +55,13 @@ export async function planStages(config: Config, mode: string, builtinDir: strin
   const { load, recommended, skip, dirs } = config.stages;
   const builtinModules = await loadModules([builtinDir], "stage", stageSchema, builtinDir);
   const localModules = await loadModules(dirs, "stage", stageSchema, config.root);
-  const modules = new Map([...builtinModules, ...localModules].map((m) => [m.value, m.path]));
-  const builtins = builtinModules.map((m) => m.value);
+  const modules = new Map(localModules.map((m) => [m.value, m.path]));
+  const builtins = builtinModules.map((m) => {
+    const modes = config.stages.modes[m.value.id];
+    const stage = modes === undefined ? m.value : { ...m.value, modes };
+    modules.set(stage, m.path);
+    return stage;
+  });
   const local = localModules.map((m) => m.value);
   const builtinIds = new Set(builtins.map((s) => s.id));
   const localIds = new Set(local.map((s) => s.id));
@@ -64,6 +69,9 @@ export async function planStages(config: Config, mode: string, builtinDir: strin
   const waiver = { today: today(), requireIssue: config.suppression.require_issue };
   const problems = [
     ...load.filter((id) => !builtinIds.has(id)).map((id) => `load "${id}" is not a built-in stage`),
+    ...Object.keys(config.stages.modes)
+      .filter((id) => !builtinIds.has(id))
+      .map((id) => `modes names "${id}", which is not a built-in stage (a project stage sets its own modes)`),
     ...[...skipped].filter((id) => !builtinIds.has(id) && !localIds.has(id)).map((id) => `skip "${id}" is not a stage`),
     ...localModules.flatMap((m) => warnUntilProblems(m.file, m.value.warnUntil, waiver)),
   ];
