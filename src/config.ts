@@ -10,6 +10,9 @@ const ids = z.array(z.string().min(1));
 /** A stage or rule left out, and why: `{ id = "lint", reason = "… (#12)" }`. */
 const skips = z.array(z.strictObject({ id: z.string().min(1), reason: z.string().min(1) }));
 
+/** `[rules] include` by default: every file Bun runs as a script. The built-in rules' fixtures assume it. */
+export const DEFAULT_INCLUDE = ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"] as const;
+
 const DEFAULT_CATEGORIES = {
   architecture: "where code lives and what it may import",
   conventions: "house style and banned escape hatches",
@@ -59,7 +62,7 @@ const schema = z.strictObject({
       skip: skips.default([]),
       dirs: z.array(z.string().min(1)).default(["scripts/rules"]),
       /** Files every rule sees unless it names its own `files`. */
-      include: z.array(z.string().min(1)).default(["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"]),
+      include: z.array(z.string().min(1)).default([...DEFAULT_INCLUDE]),
       /** Excluded in addition to everything git ignores. */
       exclude: z.array(z.string().min(1)).default([]),
       categories: z.record(z.string().min(1), z.string()).default(DEFAULT_CATEGORIES),
@@ -81,7 +84,8 @@ const schema = z.strictObject({
           z.strictObject({
             rule: z.string().min(1),
             file: z.string().min(1),
-            match: z.string().min(1),
+            /** Text on the violating line. Absent: the whole file, for one that is never edited. */
+            match: z.string().min(1).optional(),
             reason: z.string().min(1),
           }),
         )

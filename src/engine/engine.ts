@@ -1,10 +1,10 @@
 import { join, relative } from "node:path";
 import { z } from "zod";
-import type { Config } from "../config.js";
+import { type Config, DEFAULT_INCLUDE } from "../config.js";
 import { ID, loadModules } from "../modules.js";
 import { today } from "../today.js";
 import { warnUntilProblems, warnUntilSchema } from "../waivers.js";
-import { chooseParser, loadParser } from "./ast.js";
+import { chooseParser, loadParser, type Parser } from "./ast.js";
 import { evaluate, type Workspace, wantsTests, workspace } from "./evaluate.js";
 import { fileMeta, listFiles, matchesAny } from "./files.js";
 import { checkFixtures, FIXTURE_DIR, loadFixtures } from "./fixtures.js";
@@ -44,6 +44,8 @@ export interface RuleSet {
   dirs: string[];
   /** Every rule id defined, including skipped ones. */
   known: Set<string>;
+  /** Ids of the rules that came from the built-in directory. */
+  builtin: Set<string>;
 }
 
 /** The built-in rules (when recommended) and the project's, minus `[rules] skip`. A project rule may not reuse a built-in's id. */
@@ -63,7 +65,8 @@ export async function loadRules(config: Config, builtinDir: string = BUILTIN_RUL
   ];
   if (problems.length > 0) throw new Error(problems.join("\n"));
   const rules = loaded.map((m) => m.value).filter((r) => !skipped.has(r.id));
-  return { rules: rules.sort((a, b) => a.id.localeCompare(b.id)), dirs: roots, known };
+  const builtin = new Set(loaded.filter((m) => m.path.startsWith(`${builtinDir}/`)).map((m) => m.value.id));
+  return { rules: rules.sort((a, b) => a.id.localeCompare(b.id)), dirs: roots, known, builtin };
 }
 
 export interface EngineOptions {
@@ -112,13 +115,34 @@ export async function runEngine(config: Config, set: RuleSet, options: EngineOpt
     ...scanned.crashes,
     ...waived.unused,
     ...(full ? liveness(rules, scanned.counts, files) : []),
-    ...checkFixtures(rules, loadFixtures(set.dirs), set.known, {
-      requireIssue,
-      include: config.rules.include,
-      ...(parser === undefined ? {} : { parser }),
-    }),
+    ...fixtureProblems(rules, set, config, parser),
   ];
   return { violations: waived.violations, warnings: waived.warnings, problems, rules, files: files.size };
+}
+
+/**
+ * Every rule's fixtures. A built-in rule's were written for the default `[rules] include`, so they
+ * are judged by it: a project that narrows its include narrows what the rules see, not what their
+ * fixtures may claim.
+ */
+function fixtureProblems(rules: readonly Rule[], set: RuleSet, config: Config, parser: Parser | undefined): string[] {
+  const base = { requireIssue: config.suppression.require_issue, ...(parser === undefined ? {} : { parser }) };
+  const fixtures = loadFixtures(set.dirs);
+  const builtIn = (id: string) => set.builtin.has(id);
+  return [
+    ...checkFixtures(
+      rules.filter((r) => builtIn(r.id)),
+      fixtures.filter((f) => builtIn(f.ruleId)),
+      set.known,
+      { ...base, include: DEFAULT_INCLUDE },
+    ),
+    ...checkFixtures(
+      rules.filter((r) => !builtIn(r.id)),
+      fixtures.filter((f) => !builtIn(f.ruleId)),
+      set.known,
+      { ...base, include: config.rules.include },
+    ),
+  ];
 }
 
 type Waiver = Config["suppression"]["waive"][number];
@@ -138,7 +162,9 @@ function applyWaivers(
   const used = new Set<Waiver>();
   const lineOf = (v: Violation) => files.get(v.file)?.content.split("\n")[v.line - 1] ?? "";
   const keep = (v: Violation) => {
-    const waiver = waivers.find((w) => w.rule === v.rule.id && w.file === v.file && lineOf(v).includes(w.match));
+    const waiver = waivers.find(
+      (w) => w.rule === v.rule.id && w.file === v.file && (w.match === undefined || lineOf(v).includes(w.match)),
+    );
     if (waiver !== undefined) used.add(waiver);
     return waiver === undefined;
   };
@@ -146,7 +172,10 @@ function applyWaivers(
   const warnings = found.warnings.filter(keep);
   const unused = waivers
     .filter((w) => !used.has(w) && rules.some((r) => r.id === w.rule) && files.has(w.file))
-    .map((w) => `[[suppression.waive]] ${w.rule} in ${w.file} ("${w.match}") waives nothing: delete it`);
+    .map(
+      (w) =>
+        `[[suppression.waive]] ${w.rule} in ${w.file}${w.match === undefined ? "" : ` ("${w.match}")`} waives nothing: delete it`,
+    );
   const unknown = waivers
     .filter((w) => full && !files.has(w.file) && rules.some((r) => r.id === w.rule))
     .map((w) => `[[suppression.waive]] ${w.rule}: ${w.file} is not a file the rules check`);

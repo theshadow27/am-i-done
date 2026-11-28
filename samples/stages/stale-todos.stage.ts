@@ -9,8 +9,8 @@ import type { Stage, StageOptions, StageResult } from "am-i-done";
  * CI only: it needs the network and `gh`, which is too slow and too flaky for a commit hook. It
  * asks GitHub once, with one batched GraphQL query for every cited issue, and retries that call.
  * It does not follow issues in other repositories (`owner/repo#12`), read comments that cite no
- * number, or check that an open issue is still relevant. Tracked text files are scanned,
- * fixtures and docs included, so keep example comments out of them.
+ * number, or check that an open issue is still relevant. Tracked text files are scanned, docs
+ * included, so keep example comments out of them; rule fixtures (`fixtures/` directories) are not.
  */
 
 const ATTEMPTS = 3;
@@ -54,6 +54,10 @@ async function references(root: string, env: StageOptions["env"]): Promise<Ref[]
     "TODO\\(#[0-9]+\\)",
     "-e",
     "doing-it-wrong-ignore.*#[0-9]",
+    "--",
+    ".",
+    // Rule fixtures hold example comments, written to show a rule what to catch.
+    ":(exclude,glob)**/fixtures/**",
   ]);
   // Exit 1 means no match; anything above that is git failing (not a repository, unsafe owner).
   if (grep.code > 1) return `git grep failed (exit ${grep.code}), so no comment was checked`;

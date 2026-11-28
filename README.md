@@ -235,6 +235,8 @@ reason = "the public API re-exports its types until the next major (#123)"
 ```
 
 It has the same checks: the reason cites an issue, and a waiver that waives nothing fails the run.
+Leave `match` out to waive the rule for the whole file, for one that is never edited (vendored or
+hash-pinned code).
 
 ### Built-in rules
 

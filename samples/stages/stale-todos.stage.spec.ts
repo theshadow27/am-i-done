@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { StageOptions } from "am-i-done";
 import { tmpDir } from "am-i-done/tmp";
 import stage from "./stale-todos.stage.js";
@@ -41,7 +41,10 @@ function setup(replies: string[]) {
     Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: work, env });
   git("init", "-q");
   const files = (content: Record<string, string>) => {
-    for (const [name, text] of Object.entries(content)) writeFileSync(join(work, name), text);
+    for (const [name, text] of Object.entries(content)) {
+      mkdirSync(dirname(join(work, name)), { recursive: true });
+      writeFileSync(join(work, name), text);
+    }
     git("add", "-A");
   };
   const calls = () => Number(readFileSync(join(state, "calls"), "utf8"));
@@ -68,7 +71,12 @@ describe("stale-todos", () => {
 
   it("passes without calling GitHub when nothing cites an issue", async () => {
     using t = setup([]);
-    t.files({ "a.ts": `const s = "TODO(${"#"}1)"; // TODO later\n`, "b.ts": "export {};\n" });
+    t.files({
+      "a.ts": `const s = "TODO(${"#"}1)"; // TODO later\n`,
+      "b.ts": "export {};\n",
+      // A rule fixture's example comment is not a real citation.
+      "rules/fixtures/r__x.ts.fixture": `// TODO(${"#"}9) example\n`,
+    });
     expect(await t.run()).toEqual({ success: true });
   });
 

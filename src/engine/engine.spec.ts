@@ -118,6 +118,26 @@ describe("runEngine", () => {
     ]);
   });
 
+  it("judges the built-in rules' fixtures by the default include, whatever the project narrows it to", async () => {
+    const { root, config } = project({ "app/a.ts": "export const a = 1;\n" }, '[rules]\ninclude = ["app/**/*.ts"]\n');
+    using _ = root;
+    const result = await runEngine(config, await loadRules(config), {
+      today: TODAY,
+      only: ["no-as-any", "no-raw-temp"],
+    });
+    expect(result.problems).toEqual([]);
+  });
+
+  it("waives a whole file when a waiver gives no match", async () => {
+    const toml =
+      '[rules]\nrecommended = false\nexclude = ["gen/**"]\n[[suppression.waive]]\nrule = "no-todo"\nfile = "src/a.ts"\nreason = "vendored, never edited (#1)"\n';
+    const { root, config } = project(files, toml);
+    using _ = root;
+    const result = await runEngine(config, await loadRules(config), { today: TODAY });
+    expect(result.violations).toEqual([]);
+    expect(result.problems).toEqual([]);
+  });
+
   it("refuses a waiver whose reason cites no issue", () => {
     expect(() =>
       parseConfig('[[suppression.waive]]\nrule = "r"\nfile = "f"\nmatch = "m"\nreason = "because"\n', "/x"),
