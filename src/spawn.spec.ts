@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { endAll, liveGroups, spawnCaptured } from "./spawn.ts";
+import { endAll, endGroups, liveGroups, spawnCaptured } from "./spawn.ts";
 import { tmpDir } from "./tmp.ts";
 
 const env = { PATH: process.env["PATH"], DROPPED: undefined };
@@ -80,6 +80,14 @@ describe("spawnCaptured", () => {
     expect(r).toMatchObject({ code: 0, leftovers: true });
     expect(() => process.kill(Number(r.output.trim()), 0)).toThrow();
     expect(liveGroups()).toEqual([]);
+  });
+});
+
+describe("endGroups", () => {
+  it("passes over a group that is already gone", async () => {
+    const child = Bun.spawn(["true"], { detached: true });
+    await child.exited;
+    expect(await endGroups([child.pid], 50)).toEqual([]);
   });
 });
 

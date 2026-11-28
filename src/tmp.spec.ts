@@ -253,4 +253,8 @@ describe("pidNamespace", () => {
     if (process.platform === "linux") expect(ns).toMatch(/^\d+$/);
     else expect(ns).toBeUndefined();
   });
+
+  it("is absent where the namespace link is", () => {
+    expect(pidNamespace("/nonexistent/ns/pid")).toBeUndefined();
+  });
 });

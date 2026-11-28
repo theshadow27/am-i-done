@@ -103,7 +103,7 @@ export const liveGroups = (): number[] => [...live];
  * SIGTERM each group, wait for it to go, SIGKILL what is left, and wait again. Returns the groups
  * still alive after all that, which should never happen and must be reported if it does.
  */
-async function endGroups(pids: number[], graceMs: number = TERM_GRACE_MS): Promise<number[]> {
+export async function endGroups(pids: number[], graceMs: number = TERM_GRACE_MS): Promise<number[]> {
   for (const pid of pids) signal(pid, "SIGTERM");
   await until(() => !pids.some(groupAlive), graceMs);
   const stubborn = pids.filter(groupAlive);

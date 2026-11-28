@@ -21,9 +21,9 @@ export const ROOT_PREFIX = "amid-";
 const ROOT_NAME = new RegExp(`^${ROOT_PREFIX}(\\d+)(?:n(\\d+))?-`);
 
 /** This process's pid namespace (Linux), or `undefined` where there is no `/proc`. */
-export function pidNamespace(): string | undefined {
+export function pidNamespace(link = "/proc/self/ns/pid"): string | undefined {
   try {
-    return /\[(\d+)\]/.exec(readlinkSync("/proc/self/ns/pid"))?.[1];
+    return /\[(\d+)\]/.exec(readlinkSync(link))?.[1];
   } catch {
     return undefined;
   }
