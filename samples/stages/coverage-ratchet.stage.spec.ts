@@ -58,9 +58,7 @@ describe("compare and raise", () => {
         "src/a.ts: lines 90% (floor 91%)",
         `src/new.ts: lines 50% (floor ${DEFAULT_FLOOR.lines}%), a new file`,
       ],
-      warnings: ["src/b.ts: lines 85.2% (floor 85.2%): raise the floor".replace("85.2% (", "85.2% (")]
-        .slice(0, 0)
-        .concat(["src/new.ts: functions 100% (floor 80%): raise the floor"]),
+      warnings: ["src/new.ts: functions 100% (floor 80%): raise the floor"],
     });
   });
 
