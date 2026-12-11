@@ -174,6 +174,12 @@ escape hatch: `tsNode(node)` gives the TypeScript compiler node behind a tree no
 `result` is oxc's own output. Runs where no rule sets `ast: true` load neither parser. `walk` and
 the `TSESTree` types are exported from `am-i-done`.
 
+oxc is a native binary, and its x64 build needs a CPU with AVX. On one without (Intel Westmere
+and older, such as the Xeon 5600 series), the first rule that parses under oxc kills the run with
+SIGILL ("Illegal instruction"). On such a machine, parse with TypeScript instead: declare
+`typescript` (before 7) in package.json, which `auto` then picks, or set `[rules] parser =
+"typescript"` with it installed.
+
 ```ts
 export default {
   id: "no-default-class-export",
