@@ -73,9 +73,8 @@ is welcome: see [samples/README.md](../samples/README.md) for what a sample must
 
 - **test-changed**: on pre-push, `bun test --changed=<merge-base>`; warn when it ran zero tests,
   since a worker or a dynamic import is invisible to the change tracer.
-- **zone-matrix**: run the specs that reach changed date code under several `TZ` values. Select
-  specs by walking the import graph back from the changed files, and fit them to a time budget
-  from recorded per-file timings.
+- **zone-matrix timing budget**: the [zone-matrix](../samples/stages/zone-matrix.stage.ts) sample
+  caps its specs by count; price them by recorded per-file timings instead, and fit a time budget.
 - **test-timing-budget**: fail a spec file over a time budget when run alone (median of three when
   close), reusing in-suite timings so most files are not rerun.
 - **timeout-retry-alone**: after the suite, rerun once, alone, a file whose only failures were

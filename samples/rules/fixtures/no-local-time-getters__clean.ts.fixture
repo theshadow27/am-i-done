@@ -1,0 +1,21 @@
+// @path src/server/report.server.ts
+declare const options: Intl.DateTimeFormatOptions;
+declare const base: Intl.DateTimeFormatOptions;
+
+export function day(at: Date, zone: string) {
+  const utc = [at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate(), at.getUTCHours()];
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: zone }).formatToParts(at);
+  return {
+    utc,
+    parts,
+    seconds: at.getSeconds() + at.getMilliseconds(),
+    start: new Date(Date.UTC(2026, 2, 1)),
+    copy: new Date(at.getTime()),
+    parsed: new Date("2026-03-01T00:00:00Z"),
+    label: at.toLocaleDateString("en-US", { timeZone: zone }),
+    quoted: at.toLocaleString("en-US", { "timeZone": "UTC" }),
+    spread: at.toLocaleString("en-US", { ...base }),
+    passed: at.toLocaleTimeString("en-US", options),
+    computed: at["getHours"](),
+  };
+}
