@@ -1,0 +1,9 @@
+// @path src/server/billing.ts
+// @expect 9
+export function cutoff(due: Date, at: Date) {
+  const sameDay = due.getFullYear() === at.getFullYear() && due.getDate() === at.getDate();
+  const evening = at.getHours() >= 18;
+  at.setMinutes(0);
+  const start = new Date(2026, 2, 1);
+  return { sameDay, evening, start, label: at.toLocaleDateString(), time: at.toLocaleTimeString("en-US", { hour: "2-digit" }) };
+}

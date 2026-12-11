@@ -40,6 +40,7 @@ parsers, and every line of every sample is covered. More ideas, not yet written,
 | [exhaustive-switch-throws](rules/exhaustive-switch-throws.rule.ts)   | `default: x satisfies never` with no runtime `throw`, so a value from outside the types falls through silently.                                            |
 | [derive-union-from-const](rules/derive-union-from-const.rule.ts)     | A string-literal union (type alias, field, parameter) repeating an `as const` (or `as const satisfies`) array in the same file. Use `(typeof XS)[number]`. |
 | [no-process-env-reassign](rules/no-process-env-reassign.rule.ts)     | `process.env = {...}` or `defineProperty(process, "env")`, which replaces Bun's live env object.                                                           |
+| [no-local-time-getters](rules/no-local-time-getters.rule.ts)         | In server code, `getMonth()`/`getHours()` and kin, `new Date(y, m, d)`, and `toLocaleDateString()` with no `timeZone`, which read the host's zone.         |
 
 ### Architecture (rules that look across files)
 
@@ -76,3 +77,4 @@ parsers, and every line of every sample is covered. More ideas, not yet written,
 | [privacy-guard](stages/privacy-guard.stage.ts)             | Fails when your account name or home directory is in the tree (added lines only, before a commit); not in CI.         |
 | [no-large-files](stages/no-large-files.stage.ts)           | Fails on a file over a size cap, or a binary type, that is not stored with Git LFS.                                   |
 | [stale-todos](stages/stale-todos.stage.ts)                 | In CI, fails on a `TODO(#123)` or waiver whose issue is closed, with one batched GitHub query.                        |
+| [zone-matrix](stages/zone-matrix.stage.ts)                 | When date code changed, runs the unit specs that import it once per `TZ` in a list; any zone failing fails.           |
