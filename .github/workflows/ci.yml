@@ -2,6 +2,8 @@ name: ci
 on:
   push: { branches: [main] }
   pull_request:
+permissions:
+  contents: read # the gate only reads the tree
 jobs:
   gate:
     strategy:
