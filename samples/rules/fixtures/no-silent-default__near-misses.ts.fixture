@@ -1,0 +1,33 @@
+declare const count: number | undefined;
+declare const nested: { n?: number };
+declare function NumberLike(value: unknown): number;
+
+export function wrappedZero(): number {
+  return count ?? (1 as number);
+}
+
+export function nonempty(): string[] {
+  return (undefined as string[] | undefined) ?? ["x"];
+}
+
+export function memberCall(): number {
+  return NumberLike(count ?? 0);
+}
+
+export function satisfied(): number {
+  return ((count ?? 1) satisfies number) + 1;
+}
+
+export function instantiated(): unknown {
+  return nested.n ?? 1;
+}
+
+export function template(): string {
+  return labelOf(count ?? 0);
+}
+
+declare function labelOf(value: unknown): string;
+
+export function compareOther(): boolean {
+  return (count ?? 1) === 0;
+}

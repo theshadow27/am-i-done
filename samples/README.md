@@ -41,6 +41,9 @@ parsers, and every line of every sample is covered. More ideas, not yet written,
 | [derive-union-from-const](rules/derive-union-from-const.rule.ts)     | A string-literal union (type alias, field, parameter) repeating an `as const` (or `as const satisfies`) array in the same file. Use `(typeof XS)[number]`. |
 | [no-process-env-reassign](rules/no-process-env-reassign.rule.ts)     | `process.env = {...}` or `defineProperty(process, "env")`, which replaces Bun's live env object.                                                           |
 | [no-local-time-getters](rules/no-local-time-getters.rule.ts)         | In server code, `getMonth()`/`getHours()` and kin, `new Date(y, m, d)`, and `toLocaleDateString()` with no `timeZone`, which read the host's zone.         |
+| [no-silent-default](rules/no-silent-default.rule.ts)                 | `?? 0`, `\|\| 0`, `?? false`, `?? []` and `?? ""` when the result is added, compared or returned, which turns unread into a plausible value.               |
+
+`no-silent-default` is noisy wherever a zero default is the norm (counters, UI state, optional config). Copy it into a project that computes reported numbers: metrics, billing and aggregation. When the fallback is the contract, write `// default-ok: <reason>` on the expression's start line, the operator line, or the fallback line, or on the line immediately above one of those when nothing but whitespace comes before `//`. Only that single-line form counts; a `/* default-ok: ... */` block does not. A trailing marker does not cover the next line, and a bare `// default-ok:` with no reason still flags. The marker records that decision.
 
 ### Architecture (rules that look across files)
 

@@ -1,0 +1,10 @@
+// @expect 3
+export function leak(x?: number, y?: number): number {
+  const a = (x ?? 0) + 1; /* default-ok: x is optional
+  */
+  return y ?? 0;
+}
+
+export function sameLineBlock(x?: number): number {
+  return (x ?? 0) + 1; /* default-ok: x is optional */
+}

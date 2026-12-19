@@ -47,9 +47,11 @@ const floorOf = (value: number) => Math.floor(value * 10 + 1e-9) / 10;
 export function parseLcov(text: string, root = ""): Coverage {
   const out: Coverage = new Map();
   for (const record of text.split("end_of_record").slice(0, -1)) {
+    // default-ok: a missing lcov capture is an empty field, not an unread measurement
     const field = (key: string) => new RegExp(`^${key}:(.*)$`, "m").exec(record)?.[1]?.trim() ?? "";
     const file = field("SF");
     if (file === "") continue;
+    // default-ok: a missing lcov count is zero hits in that record
     const count = (key: string) => Number(field(key) || 0);
     out.set(isAbsolute(file) && root ? relative(root, file) : file, {
       lines: percent(count("LH"), count("LF")),

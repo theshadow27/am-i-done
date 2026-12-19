@@ -1,0 +1,58 @@
+declare const count: number | undefined;
+declare const flag: boolean | undefined;
+declare const items: string[] | undefined;
+declare const label: string | undefined;
+declare function log(value: unknown): void;
+declare function keep(value: unknown): unknown;
+
+export function stored(): number {
+  const n = count ?? 0;
+  return n + 1;
+}
+
+export function logged(): void {
+  log(count ?? 0);
+  log(flag ?? false);
+  log(items ?? []);
+  log(label ?? "");
+}
+
+export function passed(): unknown {
+  return keep(count ?? 0);
+}
+
+export function otherDefaults(): unknown {
+  const a = count ?? 1;
+  const b = flag ?? true;
+  const c = items ?? [""];
+  const d = label ?? "none";
+  const e = count || 1;
+  const f = flag || false;
+  const g = items || [];
+  const h = label || "";
+  const i = label || '';
+  const j = count && 0;
+  return [a, b, c, d, e, f, g, h, i, j];
+}
+
+export function conditionOnly(): number {
+  if (flag ?? false) return 1;
+  return flag ?? false ? 1 : 2;
+}
+
+export function sequenceDrop(): number {
+  return (count ?? 0, 1);
+}
+
+export function unused(): void {
+  count ?? 0;
+  count || 0;
+}
+
+export function blockArrow(): number {
+  const read = (): number => {
+    const n = 1;
+    return n;
+  };
+  return read();
+}

@@ -1,0 +1,35 @@
+// @expect 6
+declare const count: number | undefined;
+declare const label: string | undefined;
+
+export function bare(): number {
+  return count ?? 0; // default-ok:
+}
+
+export function blank(): number {
+  return count ?? 0; // default-ok:   
+}
+
+export function previousBare(): number {
+  // default-ok:
+  return count || 0;
+}
+
+export function noColon(): number {
+  return count ?? 0; // default-ok missing colon
+}
+
+export function prose(): string {
+  return label ?? ""; // this comment mentions default-ok: but does not start with it
+}
+
+export function later(): number {
+  const n = count ?? 0;
+  // default-ok: too far from a use that is not flagged anyway
+  return n;
+}
+
+export function stillBare(): number {
+  // default-ok:
+  return count ?? 0;
+}

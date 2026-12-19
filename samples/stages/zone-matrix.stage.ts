@@ -131,7 +131,7 @@ export function specsReaching(
   for (let file = queue.shift(); file !== undefined; file = queue.shift()) {
     for (const importer of importers.get(file) ?? []) {
       if (depth.has(importer)) continue;
-      depth.set(importer, (depth.get(file) ?? 0) + 1);
+      depth.set(importer, (depth.get(file) ?? 0) + 1); // default-ok: a trigger starts at depth 0
       queue.push(importer);
     }
   }
