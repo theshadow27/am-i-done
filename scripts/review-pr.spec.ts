@@ -137,8 +137,7 @@ describe("parseReviewArgs", () => {
 
 describe("reviewerArgv", () => {
   it("uses non-interactive headless invocations", () => {
-    expect(reviewerArgv("claude")[0]).toBe("claude");
-    expect(reviewerArgv("claude")).toContain("-p");
+    expect(reviewerArgv("claude").slice(0, 4)).toEqual(["claude", "--model", "sonnet", "-p"]);
     expect(reviewerArgv("claude")).toContain("--bare");
     expect(reviewerArgv("claude")).toContain("--no-session-persistence");
     expect(reviewerArgv("codex").slice(0, 2)).toEqual(["codex", "exec"]);
@@ -174,6 +173,9 @@ describe("assemblePrompt", () => {
     expect(prompt).toContain("best judgment for nits");
     expect(prompt).toContain("strictly generic");
     expect(prompt).toContain("Never mention any specific consumer repository, private project");
+    expect(prompt).toContain("audit the entire diff thoroughly");
+    expect(prompt).toContain("report all material issues in a single pass");
+    expect(prompt).toContain("Do not stop after finding the first problem");
     expect(prompt).not.toContain("codex said");
   });
 

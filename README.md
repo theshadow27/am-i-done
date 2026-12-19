@@ -57,8 +57,9 @@ bun run review-pr 12 --post --repo example/repo --reviewers claude,codex
 The report names the reviewed head SHA, each reviewer's verdict, material issues, and non-blocking
 notes, and ends with a machine-readable disposition (`PASS` or `CHANGES_REQUESTED`). Exit 0 means
 every reviewer returned `PASS` with no material issues. `--post` comments the report on the PR.
-Reviewers are told to block on material problems only, to treat nits as non-blocking, and to keep
-comments generic: this is a public repository.
+Reviewers are told to block on material problems only, to treat nits as non-blocking, to audit the
+entire diff and report every material issue in one pass, and to keep comments generic: this is a
+public repository. Claude is invoked as `claude --model sonnet -p`.
 
 ## What it runs
 
