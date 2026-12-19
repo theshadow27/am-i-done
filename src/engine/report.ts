@@ -1,12 +1,54 @@
-import type { Style } from "../log.js";
-import type { EngineResult } from "./engine.js";
+import { formatDuration, type Style } from "../log.js";
+import type { EngineResult, RuleTiming } from "./engine.js";
 import type { Rule, Violation } from "./rule.js";
 
 /** Violations shown per rule unless `--all`. */
 export const SHOWN_PER_RULE = 10;
 
+/** How many slowest rules a summary names. */
+export const SLOWEST_RULES = 5;
+
+export interface FormatOptions {
+  all: boolean;
+  style: Style;
+  /** Print every rule's wall time, files visited and files checked. */
+  timings?: boolean;
+  /** Name a rule whose time exceeds this. 0: no slow-rule warning. */
+  slowRuleMs?: number;
+}
+
+/** Rules whose wall time is over `budget`. Empty when the budget is 0. */
+export function slowRules(timings: readonly RuleTiming[], budget: number): RuleTiming[] {
+  return budget > 0 ? timings.filter((t) => t.ms > budget) : [];
+}
+
+/** Slowest first. */
+export const bySlowest = (timings: readonly RuleTiming[]): RuleTiming[] => [...timings].sort((a, b) => b.ms - a.ms);
+
+/** One line per rule: time, files visited, files checked. */
+export function formatTimings(timings: readonly RuleTiming[], style: Style): string[] {
+  return [
+    style.dim("rule timings (slowest first):"),
+    ...bySlowest(timings).map(
+      (t) => `  ${t.id.padEnd(32)} ${formatDuration(t.ms).padStart(6)}  ${t.visited} visited, ${t.checked} checked`,
+    ),
+  ];
+}
+
+/** A rule over the budget, with the files that took longest. */
+export function formatSlowRule(timing: RuleTiming, budget: number): string {
+  const files = timing.slowest
+    .slice(0, 3)
+    .map((f) => `${f.path} ${formatDuration(f.ms)}`)
+    .join(", ");
+  const slowest = files === "" ? "" : `; slowest files: ${files}`;
+  return `rule "${timing.id}" took ${formatDuration(timing.ms)} (budget ${formatDuration(budget)})${slowest}`;
+}
+
 /** The report: each rule's violations with its fix, then problems, then one line of counts. */
-export function formatResult(result: EngineResult, { all, style }: { all: boolean; style: Style }): string {
+export function formatResult(result: EngineResult, options: FormatOptions): string {
+  const { all, style } = options;
+  const budget = options.slowRuleMs ?? 0;
   const lines = [
     ...groups(result.violations, "✗", style.red, all, style),
     ...groups(result.warnings, "⚠", style.yellow, all, style),
@@ -15,6 +57,9 @@ export function formatResult(result: EngineResult, { all, style }: { all: boolea
     lines.push(style.red("✗ the rules themselves:"));
     for (const problem of result.problems) lines.push(`  ${problem}`);
   }
+  const slow = slowRules(result.timings, budget);
+  for (const timing of slow) lines.push(style.yellow(`⚠ ${formatSlowRule(timing, budget)}`));
+  if (options.timings === true || slow.length > 0) lines.push(...formatTimings(result.timings, style));
   const counts = [
     `${result.violations.length} violation(s)`,
     ...(result.warnings.length > 0 ? [`${result.warnings.length} warning(s)`] : []),

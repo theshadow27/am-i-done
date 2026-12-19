@@ -9,8 +9,9 @@ import { today } from "../today.js";
 import { warnUntilProblems, warnUntilSchema } from "../waivers.js";
 import { chooseParser, loadParser, type Parser } from "./ast.js";
 import { evaluate, wantsTests, type Workspace, workspace } from "./evaluate.js";
-import { fileMeta, listFiles, matchesAny } from "./files.js";
+import { listFiles, matchesAny } from "./files.js";
 import { checkFixtures, FIXTURE_DIR, loadFixtures } from "./fixtures.js";
+import { type GraphCache, openGraphCache } from "./graph-cache.js";
 import type { FileMeta, Rule, Violation } from "./rule.js";
 
 /** Where the built-in rules live. */
@@ -84,6 +85,26 @@ export interface EngineOptions {
   paths?: readonly string[];
   /** Today, `YYYY-MM-DD`, for `warnUntil`. */
   today: string;
+  /** The clock rule timings are measured on, in ms. Default `performance.now`. */
+  now?: () => number;
+}
+
+/** Wall time of one file under one rule. */
+export interface FileTiming {
+  path: string;
+  ms: number;
+}
+
+/** Wall time of one rule over the files it visits. */
+export interface RuleTiming {
+  id: string;
+  ms: number;
+  /** Files the rule's globs and `tests` setting selected. */
+  visited: number;
+  /** Files the rule `checked()`. */
+  checked: number;
+  /** The slowest files, longest first. */
+  slowest: FileTiming[];
 }
 
 export interface EngineResult {
@@ -94,6 +115,7 @@ export interface EngineResult {
   problems: string[];
   rules: Rule[];
   files: number;
+  timings: RuleTiming[];
 }
 
 /**
@@ -107,14 +129,21 @@ export async function runEngine(config: Config, set: RuleSet, options: EngineOpt
   if (unknown.length > 0) throw new Error(`no rule named ${unknown.map((id) => `"${id}"`).join(", ")}`);
   const rules = options.only ? set.rules.filter((r) => options.only?.includes(r.id)) : set.rules;
   const paths = options.paths?.map((p) => p.replace(/\/+$/, ""));
-  const files = await loadProject(config, set, rules, paths);
+  const listed = listFiles(config.root);
+  const cache = openGraphCache(config.root, config.run.out_dir, listed);
+  const files = await loadProject(config, set, rules, paths, listed, cache);
   const parser = rules.some((r) => r.type === "check" && r.ast)
     ? chooseParser(config.rules.parser, config.root)
     : undefined;
   if (parser !== undefined) await loadParser(parser);
   const requireIssue = config.suppression.require_issue;
-  const ws = workspace(config.root, files, { requireIssue, ...(parser === undefined ? {} : { parser }) });
-  const scanned = scan(rules, ws, config, options.today);
+  const ws = workspace(config.root, files, {
+    requireIssue,
+    ...(parser === undefined ? {} : { parser }),
+    build: () => cache.graph(files),
+  });
+  const scanned = scan(rules, ws, config, options.today, options.now ?? (() => performance.now()));
+  cache.save(files);
   const full = options.only === undefined && options.paths === undefined;
   const waived = applyWaivers(config.suppression.waive, scanned, files, rules, full);
   // A path that exists but holds nothing the rules check (a README a hook passes on) is fine; one
@@ -130,7 +159,14 @@ export async function runEngine(config: Config, set: RuleSet, options: EngineOpt
     ...(full ? liveness(rules, scanned.counts, files) : []),
     ...fixtureProblems(rules, set, config, parser),
   ];
-  return { violations: waived.violations, warnings: waived.warnings, problems, rules, files: files.size };
+  return {
+    violations: waived.violations,
+    warnings: waived.warnings,
+    problems,
+    rules,
+    files: files.size,
+    timings: scanned.timings,
+  };
 }
 
 /**
@@ -195,38 +231,61 @@ function applyWaivers(
   return { violations, warnings, unused: [...unused, ...unknown] };
 }
 
-/** Every rule over every file it wants: violations, early warnings, and how many files each rule inspected. */
-function scan(rules: readonly Rule[], ws: Workspace, config: Config, today: string) {
+/** How many slow files a timing line names. */
+const SLOWEST_FILES = 5;
+
+/** Every rule over every file it wants: violations, early warnings, how many files each rule inspected, and timings. */
+function scan(rules: readonly Rule[], ws: Workspace, config: Config, today: string, now: () => number) {
   const violations: Violation[] = [];
   const warnings: Violation[] = [];
   const crashes: string[] = [];
   const counts = new Map<string, number>();
+  const timings: RuleTiming[] = [];
   for (const rule of rules) {
-    const result = runRule(rule, ws, rule.files ?? config.rules.include);
+    const result = runRule(rule, ws, rule.files ?? config.rules.include, now);
     (rule.warnUntil !== undefined && today < rule.warnUntil.date ? warnings : violations).push(...result.violations);
     counts.set(rule.id, result.checked);
+    timings.push(result.timing);
     const [first, ...rest] = result.failed;
     if (first !== undefined)
       crashes.push(
         `rule "${rule.id}" failed on ${first}${rest.length > 0 ? ` (and ${rest.length} more file(s))` : ""}`,
       );
   }
-  return { violations, warnings, counts, crashes };
+  return { violations, warnings, counts, crashes, timings };
 }
 
 /** One rule over the files its globs and `tests` setting select. */
-function runRule(rule: Rule, ws: Workspace, patterns: readonly string[]) {
+function runRule(rule: Rule, ws: Workspace, patterns: readonly string[], now: () => number) {
+  const started = now();
   const violations: Violation[] = [];
   const failed: string[] = [];
+  const slowest: FileTiming[] = [];
   let checked = 0;
+  let visited = 0;
   for (const file of ws.files.values()) {
     if (!matchesAny(patterns, file.relativePath) || !wantsTests(rule, file)) continue;
+    visited++;
+    const at = now();
     const result = evaluate(rule, file, ws);
+    slowest.push({ path: file.relativePath, ms: now() - at });
     violations.push(...result.violations);
     if (result.error !== undefined) failed.push(`${file.relativePath}: ${result.error}`);
     if (result.checked) checked++;
   }
-  return { violations, failed, checked };
+  slowest.sort((a, b) => b.ms - a.ms);
+  return {
+    violations,
+    failed,
+    checked,
+    timing: {
+      id: rule.id,
+      ms: now() - started,
+      visited,
+      checked,
+      slowest: slowest.slice(0, SLOWEST_FILES),
+    },
+  };
 }
 
 /** Rules that inspected fewer files than their floor, and anchors that found nothing. */
@@ -263,10 +322,12 @@ async function loadProject(
   set: RuleSet,
   rules: readonly Rule[],
   paths: readonly string[] | undefined,
+  listed: readonly string[],
+  cache: GraphCache,
 ): Promise<Map<string, FileMeta>> {
   const wanted = [...new Set([...config.rules.include, ...rules.flatMap((r) => r.files ?? [])])];
   const fixtureDirs = set.dirs.map((d) => `${relative(config.root, join(d, FIXTURE_DIR))}/`);
-  const selected = listFiles(config.root).filter(
+  const selected = listed.filter(
     (path) =>
       matchesAny(wanted, path) &&
       !matchesAny(config.rules.exclude, path) &&
@@ -274,5 +335,5 @@ async function loadProject(
       (paths === undefined || paths.some((p) => under(path, p))),
   );
   const contents = await Promise.all(selected.map((path) => Bun.file(join(config.root, path)).text()));
-  return new Map(selected.map((path, i) => [path, fileMeta(config.root, path, contents[i] ?? "")]));
+  return new Map(selected.map((path, i) => [path, cache.file(path, contents[i] ?? "")]));
 }

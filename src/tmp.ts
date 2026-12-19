@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, rmSync } from "node:fs";
+import { constants, existsSync, mkdtempSync, openSync, readdirSync, readlinkSync, realpathSync, rmSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -147,6 +147,16 @@ export class TmpFile implements Disposable, AsyncDisposable {
 }
 
 export const tmpFile = (name?: string): TmpFile => new TmpFile(name);
+
+/**
+ * An exclusive file in `dir`, for an atomic replace of a sibling. The name is random, the create
+ * fails if the path already exists, and a symlink is not followed. The caller writes and renames.
+ */
+export function exclusiveTemp(dir: string, prefix: string): { path: string; fd: number } {
+  const path = join(dir, `${prefix}${crypto.randomUUID()}.tmp`);
+  const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o644);
+  return { path, fd };
+}
 
 /**
  * Many temporary things, released together, newest first, when the scope ends. Every cleanup runs

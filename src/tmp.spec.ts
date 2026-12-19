@@ -1,9 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
 import {
   closeTmpRoot,
+  exclusiveTemp,
   leftovers,
   missingPath,
   pidNamespace,
@@ -257,5 +258,18 @@ describe("pidNamespace", () => {
 
   it("is absent where the namespace link is", () => {
     expect(pidNamespace("/nonexistent/ns/pid")).toBeUndefined();
+  });
+});
+
+describe("exclusiveTemp", () => {
+  it("creates a new file in the given directory under a fresh name", () => {
+    using dir = tmpDir("excl-");
+    const made = exclusiveTemp(dir.path, "cache-");
+    expect(made.path.startsWith(dir.path)).toBe(true);
+    expect(existsSync(made.path)).toBe(true);
+    closeSync(made.fd);
+    const again = exclusiveTemp(dir.path, "cache-");
+    expect(again.path).not.toBe(made.path);
+    closeSync(again.fd);
   });
 });

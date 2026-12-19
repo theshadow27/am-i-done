@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { extname, join, relative } from "node:path";
 
-import { fileMeta, listFiles } from "./engine/files.js";
-import { buildGraph } from "./engine/graph.js";
+import { listFiles } from "./engine/files.js";
+import { openGraphCache } from "./engine/graph-cache.js";
 import { SCRIPT_EXTENSIONS } from "./engine/rule.js";
 import { dotenvLines, envLines, fileHash, sha } from "./fingerprint.js";
 
@@ -50,11 +50,18 @@ export function localPreloads(root: string): string[] {
 }
 
 /** Each spec's input hash. */
-export function specHashes(root: string, env: Record<string, string | undefined>): Map<string, string> {
+export function specHashes(
+  root: string,
+  env: Record<string, string | undefined>,
+  outDir = ".am-i-done",
+): Map<string, string> {
   const listed = listFiles(root);
   const paths = listed.filter((p) => SCRIPT_EXTENSIONS.has(extname(p).slice(1)));
-  const files = new Map(paths.map((p) => [p, fileMeta(root, p, read(join(root, p)))]));
-  const graph = buildGraph(root, files, new Set(listed));
+  const cache = openGraphCache(root, outDir, listed);
+  const files = new Map(paths.map((p) => [p, cache.file(p, read(join(root, p)))]));
+  const known = new Set(listed);
+  const graph = cache.graph(files, known);
+  cache.save(files);
   const shared = sha(
     [
       `bun=${Bun.version}`,
@@ -94,7 +101,7 @@ export interface SpecPlan {
 export function planSpecs(root: string, outDir: string, env: Record<string, string | undefined>): SpecPlan {
   const path = join(root, outDir, SPEC_CACHE_FILE);
   const passed = existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as Record<string, string>) : {};
-  const hashes = specHashes(root, env);
+  const hashes = specHashes(root, env, outDir);
   const specs = [...hashes.keys()];
   const fresh = specs.filter((s) => passed[s] === hashes.get(s));
   return {
