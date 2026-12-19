@@ -7,6 +7,7 @@ import { recordingLogger } from "../testing.js";
 import { tmpDir } from "../tmp.js";
 import type { Stage } from "../types.js";
 import { amIDone, type CliProcess, type Io, listPlan, runCli, select, stripEnv, without } from "./am-i-done.js";
+import { doctor } from "./doctor.js";
 import { doingItWrong } from "./doing-it-wrong.js";
 import { init, SCRIPTS } from "./init.js";
 
@@ -48,6 +49,14 @@ describe("am-i-done", () => {
     const run = io("/");
     expect(await amIDone(["--help"], run)).toBe(0);
     expect(run.console.text()).toContain("Usage: am-i-done");
+    expect(run.console.text()).toContain("am-i-done doctor");
+  });
+
+  it("does not mention doctor on a normal run", async () => {
+    using dir = project();
+    const run = io(dir.path);
+    expect(await amIDone([], run)).toBe(0);
+    expect(run.console.text().toLowerCase()).not.toContain("doctor");
   });
 
   it("runs the mode's stages and passes", async () => {
@@ -335,6 +344,39 @@ describe("doing-it-wrong", () => {
     // A file that exists but that no rule checks, as a hook passes on, is not an error.
     writeFileSync(join(dirty.path, "NOTES.txt"), "notes\n");
     expect(await doingItWrong(["NOTES.txt"], io(dirty.path))).toBe(0);
+  });
+});
+
+describe("doctor", () => {
+  it("prints help", async () => {
+    const run = io("/");
+    expect(await doctor(["--help"], run)).toBe(0);
+    expect(run.console.text()).toContain("Usage: am-i-done doctor");
+  });
+
+  it("scans a tree, prints recommendations, and still exits 0", async () => {
+    using dir = tmpDir();
+    writeFileSync(join(dir.path, "package.json"), JSON.stringify({ name: "tiny-cli" }));
+    writeFileSync(join(dir.path, "index.ts"), "export {};\n");
+    const run = io(dir.path);
+    expect(await doctor([], run)).toBe(0);
+    expect(run.console.text()).toContain("missing-done-toml");
+    expect(run.console.text()).toContain("Detected:");
+    const json = io(dir.path);
+    expect(await doctor(["--json"], json)).toBe(0);
+    const payload = json.console.lines[0]?.slice("info ".length) ?? "";
+    expect(JSON.parse(payload).findings.length).toBeGreaterThan(0);
+  });
+
+  it("accepts a path, refuses two paths, and refuses an unreadable target", async () => {
+    using dir = tmpDir();
+    writeFileSync(join(dir.path, "package.json"), JSON.stringify({ name: "tiny-cli" }));
+    const run = io("/");
+    expect(await doctor([dir.path], run)).toBe(0);
+    await expect(doctor([dir.path, dir.path], io(dir.path))).rejects.toThrow("at most one path");
+    await expect(doctor([join(dir.path, "missing")], io(dir.path))).rejects.toThrow("cannot read");
+    writeFileSync(join(dir.path, "file.txt"), "x");
+    await expect(doctor([join(dir.path, "file.txt")], io(dir.path))).rejects.toThrow("not a directory");
   });
 });
 

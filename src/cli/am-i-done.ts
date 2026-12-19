@@ -29,6 +29,9 @@ Runs every stage of the project's definition of done, and says whether the work 
   -v, --verbose                    Show passing stages' output too
   -h, --help                       Show this help
 
+  am-i-done init                   Set up a project
+  am-i-done doctor                 Scan for upgrade and best-practice recommendations
+
 Configuration: done.toml. Set up a project: am-i-done init`;
 
 export interface Io {
