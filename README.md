@@ -59,7 +59,9 @@ notes, and ends with a machine-readable disposition (`PASS` or `CHANGES_REQUESTE
 every reviewer returned `PASS` with no material issues. `--post` comments the report on the PR.
 Reviewers are told to block on material problems only, to treat nits as non-blocking, to audit the
 entire diff and report every material issue in one pass, and to keep comments generic: this is a
-public repository. Claude is invoked as `claude --model sonnet -p`.
+public repository. Claude is invoked as `claude --model sonnet -p` with tools disabled. Reviewers
+run in an empty temporary directory, and `CLAUDE.md` is read from the target repository's base
+branch. Posted failure comments name only the exit status, never raw CLI output.
 
 ## What it runs
 
