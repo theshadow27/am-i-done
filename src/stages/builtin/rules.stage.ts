@@ -10,17 +10,20 @@ export default {
   id: "rules",
   description: "Check the project's rules (doing-it-wrong)",
   command: async ({ root, args, verbose }) => {
+    const started = performance.now();
     const config = await loadConfig(root);
     const result = await runEngine(config, await loadRules(config), { today: today() });
     const budget = config.rules.slowRuleMs;
     const slow = slowRules(result.timings, budget);
+    // The stage can be slow because many rules are each under the per-rule budget.
+    const stageSlow = budget > 0 && performance.now() - started > budget;
     const asked = (args ?? []).includes("--timings") || verbose === true;
     const warnings = [
       ...(result.warnings.length > 0 ? [`${result.warnings.length} rule violation(s) that do not block yet`] : []),
       ...slow.map((timing) => formatSlowRule(timing, budget)),
     ];
     // A passing stage hides its output, so a slow run also names its slowest rules in the warnings.
-    if (slow.length > 0) {
+    if (slow.length > 0 || stageSlow) {
       const named = bySlowest(result.timings)
         .slice(0, SLOWEST_RULES)
         .map((t) => `${t.id} ${Math.round(t.ms)}ms`)
@@ -32,7 +35,7 @@ export default {
       output: formatResult(result, {
         all: false,
         style: PLAIN,
-        timings: asked || slow.length > 0,
+        timings: asked || slow.length > 0 || stageSlow,
         slowRuleMs: budget,
       }),
       warnings,

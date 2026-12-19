@@ -87,7 +87,7 @@ export function resolveImports(
       seen.add(to);
       edges.push({ to, specifier });
     }
-    edges.sort((a, b) => a.to.localeCompare(b.to));
+    edges.sort((a, b) => (a.to < b.to ? -1 : a.to > b.to ? 1 : 0));
     out.set(file.relativePath, edges);
   }
   return out;

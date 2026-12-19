@@ -1,18 +1,19 @@
 import {
   closeSync,
-  constants,
   existsSync,
+  lstatSync,
   mkdirSync,
-  openSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
-  unlinkSync,
-  writeSync,
+  rmSync,
+  writeFileSync,
 } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 
 import { gitIn, sha } from "../fingerprint.js";
+import { exclusiveTemp } from "../tmp.js";
 import { fileMeta, rememberedImports } from "./files.js";
 import { graphFromResolved, type ImportGraph, resolveImports } from "./graph.js";
 import { type FileMeta, SCRIPT_EXTENSIONS } from "./rule.js";
@@ -28,8 +29,9 @@ import { type FileMeta, SCRIPT_EXTENSIONS } from "./rule.js";
  *
  * The cache lives under the run's `out_dir` (`.am-i-done` by default). It is written only when
  * that path is gitignored, or the tree is not a git repository, so a run never dirties the
- * working tree. The temp file is created exclusively, under a random name, so a planted symlink
- * cannot redirect the write.
+ * working tree. A cache is read only from a location the run is allowed to write, so a checked-in
+ * file cannot supply fabricated imports. The temp file is created exclusively, under a random
+ * name, and a symlinked `out_dir` is refused, so a planted link cannot redirect the write.
  */
 
 export const GRAPH_CACHE_FILE = "import-graph.json";
@@ -79,7 +81,23 @@ function parseCache(text: string): Cache | undefined {
 
 const cachePath = (root: string, outDir: string): string => join(root, outDir, GRAPH_CACHE_FILE);
 
+/** A real directory inside the project, not a symlink to somewhere else. */
+function safeCacheDir(root: string, outDir: string): boolean {
+  const dir = join(root, outDir);
+  if (!existsSync(dir)) return true;
+  try {
+    if (lstatSync(dir).isSymbolicLink() || !lstatSync(dir).isDirectory()) return false;
+    const real = realpathSync(dir);
+    const base = realpathSync(root);
+    return real === base || real.startsWith(`${base}${sep}`);
+  } catch {
+    return false;
+  }
+}
+
 function readCache(root: string, outDir: string): Cache | undefined {
+  // A cache the repository controls can hide a cycle: trust it only where a write would be allowed.
+  if (!cacheWriteAllowed(root, outDir) || !safeCacheDir(root, outDir)) return undefined;
   const path = cachePath(root, outDir);
   if (!existsSync(path)) return undefined;
   try {
@@ -105,22 +123,21 @@ export function cacheWriteAllowed(root: string, outDir: string): boolean {
 function writeCache(root: string, outDir: string, cache: Cache): void {
   if (!cacheWriteAllowed(root, outDir)) return;
   const dest = cachePath(root, outDir);
-  const tmp = `${dest}.${process.pid}.${crypto.randomUUID()}.tmp`;
+  let tmp: string | undefined;
   let fd: number | undefined;
   try {
     mkdirSync(join(root, outDir), { recursive: true });
-    fd = openSync(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o644);
-    writeSync(fd, `${JSON.stringify(cache)}\n`);
+    if (!safeCacheDir(root, outDir)) return;
+    const made = exclusiveTemp(join(root, outDir), `${GRAPH_CACHE_FILE}.`);
+    tmp = made.path;
+    fd = made.fd;
+    writeFileSync(fd, `${JSON.stringify(cache)}\n`);
     closeSync(fd);
     fd = undefined;
     renameSync(tmp, dest);
   } catch {
     if (fd !== undefined) closeSync(fd);
-    try {
-      unlinkSync(tmp);
-    } catch {
-      // The temp file may never have been created.
-    }
+    if (tmp !== undefined) rmSync(tmp, { force: true });
     // The cache is an optimisation: a run that cannot write it still checks the tree.
   }
 }

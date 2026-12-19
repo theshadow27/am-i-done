@@ -1,7 +1,9 @@
-import { describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { describe, expect, it, spyOn } from "bun:test";
+import * as fs from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { sha } from "../fingerprint.js";
 import { tmpDir } from "../tmp.js";
 import { importScans, resetImportScans } from "./files.js";
 import {
@@ -223,6 +225,71 @@ describe("openGraphCache", () => {
     dirty.cache.save(dirty.metas);
     expect(existsSync(join(repo.path, ".am-i-done", GRAPH_CACHE_FILE))).toBe(false);
 
+    mkdirSync(join(repo.path, ".am-i-done"), { recursive: true });
+    const fabricated = {
+      version: 4,
+      bun: Bun.version,
+      files: Object.fromEntries(
+        Object.entries(sources).map(([path, content]) => [path, { hash: sha(content), imports: [] }]),
+      ),
+    };
+    writeFileSync(join(repo.path, ".am-i-done", GRAPH_CACHE_FILE), `${JSON.stringify(fabricated)}\n`);
+    Bun.spawnSync(["git", "add", "-f", join(".am-i-done", GRAPH_CACHE_FILE)], {
+      cwd: repo.path,
+      env: { PATH: process.env["PATH"] },
+    });
+    resetGraphCacheStats();
+    const tracked = load(repo.path, sources);
+    const trackedGraph = tracked.cache.graph(tracked.metas);
+    expect(graphCacheStats.reusedImports).toBe(0);
+    expect(trackedGraph.edges.get("src/a.ts")).toEqual(["src/b.ts"]);
+
+    using outside = tmpDir("out-");
+    writeFileSync(join(outside.path, GRAPH_CACHE_FILE), "sentinel\n");
+    using linked = tree(sources);
+    symlinkSync(outside.path, join(linked.path, ".am-i-done"));
+    const redirected = load(linked.path, sources);
+    redirected.cache.graph(redirected.metas);
+    redirected.cache.save(redirected.metas);
+    expect(readFileSync(join(outside.path, GRAPH_CACHE_FILE), "utf8")).toBe("sentinel\n");
+
+    using blocked = tree(sources);
+    writeFileSync(join(blocked.path, ".am-i-done"), "not a directory\n");
+    const asFile = load(blocked.path, sources);
+    asFile.cache.graph(asFile.metas);
+    asFile.cache.save(asFile.metas);
+    expect(readFileSync(join(blocked.path, ".am-i-done"), "utf8")).toBe("not a directory\n");
+
+    using locked = tree(sources);
+    mkdirSync(join(locked.path, ".am-i-done"));
+    chmodSync(join(locked.path, ".am-i-done"), 0);
+    const unreadDir = load(locked.path, sources);
+    unreadDir.cache.graph(unreadDir.metas);
+    unreadDir.cache.save(unreadDir.metas);
+    chmodSync(join(locked.path, ".am-i-done"), 0o755);
+
+    using broken = tree(sources);
+    mkdirSync(join(broken.path, ".am-i-done"));
+    const realpath = spyOn(fs, "realpathSync").mockImplementation((() => {
+      throw new Error("no realpath");
+    }) as unknown as typeof fs.realpathSync);
+    const unreadable = load(broken.path, sources);
+    unreadable.cache.graph(unreadable.metas);
+    unreadable.cache.save(unreadable.metas);
+    realpath.mockRestore();
+    expect(existsSync(join(broken.path, ".am-i-done", GRAPH_CACHE_FILE))).toBe(false);
+
+    using destDir = tree(sources);
+    mkdirSync(join(destDir.path, ".am-i-done", GRAPH_CACHE_FILE), { recursive: true });
+    const blockedDest = load(destDir.path, sources);
+    blockedDest.cache.graph(blockedDest.metas);
+    blockedDest.cache.save(blockedDest.metas);
+    expect(existsSync(join(destDir.path, ".am-i-done", GRAPH_CACHE_FILE))).toBe(true);
+
+    Bun.spawnSync(["git", "rm", "--cached", "-q", join(".am-i-done", GRAPH_CACHE_FILE)], {
+      cwd: repo.path,
+      env: { PATH: process.env["PATH"] },
+    });
     writeFileSync(join(repo.path, ".gitignore"), ".am-i-done/\n");
     expect(cacheWriteAllowed(repo.path, ".am-i-done")).toBe(true);
     const ignored = load(repo.path, sources);

@@ -73,4 +73,24 @@ describe("the rules stage", () => {
     expect(timed.output).toContain("rule timings (slowest first):");
     expect(timed.output).toContain("no-todo");
   });
+
+  it("names the slowest rules when the stage is slow even if no rule is over the budget", async () => {
+    using dir = project("const a = 1;\n");
+    writeFileSync(join(dir.path, "done.toml"), "[rules]\nrecommended = false\nslowRuleMs = 40\n");
+    for (const id of ["slow-a", "slow-b"]) {
+      writeFileSync(
+        join(dir.path, `scripts/rules/${id}.rule.ts`),
+        `export default { id: "${id}", type: "check", category: "conventions", scold: "slow", guidance: ["go"], check(ctx) { if (ctx.file.relativePath.startsWith("src/")) Bun.sleepSync(25); if (ctx.file.relativePath.endsWith("hit.ts")) ctx.violated(1, 1, "hit"); return ctx.checked(); } };\n`,
+      );
+      writeFileSync(
+        join(dir.path, `scripts/rules/fixtures/${id}__a.ts.fixture`),
+        "// @expect 1\n// @path src/hit.ts\nexport {};\n",
+      );
+    }
+    const result = await rules.command({ root: dir.path, args: [], verbose: false } as unknown as StageOptions);
+    expect(result.success).toBe(true);
+    expect(result.warnings?.some((w) => w.includes("took"))).toBe(false);
+    expect(result.warnings?.some((w) => w.startsWith("slowest rules:"))).toBe(true);
+    expect(result.output).toContain("rule timings (slowest first):");
+  });
 });

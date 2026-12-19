@@ -218,8 +218,9 @@ when that directory is gitignored, or the tree is not a git repository.
 
 **Timings.** Each rule's wall time is measured. `doing-it-wrong --timings` prints the breakdown.
 A rule slower than `[rules] slowRuleMs` (default 5000; 0 turns the warning off) is named with its
-time even when the run passes, and does not fail the gate. When the `rules` stage is slow, its
-output (and a passing run's warnings) name the slowest rules.
+time even when the run passes, and does not fail the gate. When the `rules` stage itself takes
+longer than that budget, its output (and a passing run's warnings) name the slowest rules, even
+if no single rule is over the budget.
 
 **Liveness.** On a full run every rule must `checked()` at least `expected` files (default 1), and
 every `anchors` predicate must find its marker somewhere in the tree. A rule whose target moved

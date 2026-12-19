@@ -473,7 +473,7 @@ describe("rule timings and the graph cache", () => {
       { cwd: root.path, env: { PATH: process.env["PATH"] }, stdout: "pipe", stderr: "pipe" },
     );
     expect(warm.exitCode).toBe(1);
-    expect(warm.stdout.toString() + warm.stderr.toString()).toContain("src/a.ts");
+    expect(warm.stdout.toString() + warm.stderr.toString()).toContain("import each other");
   });
 
   const warmCycles = (root: string, extra: string[] = []) =>
@@ -523,7 +523,7 @@ describe("rule timings and the graph cache", () => {
     );
     const warm = warmCycles(root.path);
     expect(warm.exitCode).toBe(1);
-    expect(warm.stdout.toString() + warm.stderr.toString()).toContain("src/a.ts");
+    expect(warm.stdout.toString() + warm.stderr.toString()).toContain("import each other");
   });
 
   it("invalidates the cache when a gitignored tsconfig.json changes, and then finds the new cycle", async () => {
@@ -548,6 +548,7 @@ describe("rule timings and the graph cache", () => {
     );
     const warm = warmCycles(root.path);
     expect(warm.exitCode).toBe(1);
+    expect(warm.stdout.toString() + warm.stderr.toString()).toContain("import each other");
   });
 
   it("invalidates the cache when a nested node_modules link is retargeted, and then finds the new cycle", async () => {
@@ -571,6 +572,7 @@ describe("rule timings and the graph cache", () => {
     symlinkSync(join(root.path, "pkg-b"), join(root.path, "app/node_modules/lib"));
     const warm = warmCycles(root.path);
     expect(warm.exitCode).toBe(1);
+    expect(warm.stdout.toString() + warm.stderr.toString()).toContain("import each other");
   });
 
   it("does not reuse edges resolved under different --conditions", async () => {
@@ -592,6 +594,7 @@ describe("rule timings and the graph cache", () => {
     ).toEqual([]);
     const warm = warmCycles(root.path, ["--conditions=custom"]);
     expect(warm.exitCode).toBe(1);
+    expect(warm.stdout.toString() + warm.stderr.toString()).toContain("import each other");
   });
 
   it("finishes when workspace packages link to each other", async () => {
@@ -641,6 +644,9 @@ describe("rule timings and the graph cache", () => {
     unlinkSync(join(root.path, "node_modules"));
     symlinkSync(join(root.path, "store-b"), join(root.path, "node_modules"));
     expect(warmCycles(root.path).exitCode).toBe(1);
+    expect(warmCycles(root.path).stderr.toString() + warmCycles(root.path).stdout.toString()).toContain(
+      "import each other",
+    );
   });
 
   it("finds a cycle after an installed package manifest changes", async () => {
@@ -661,6 +667,9 @@ describe("rule timings and the graph cache", () => {
     ).toEqual([]);
     writeFileSync(join(root.path, "vendor/lib/package.json"), '{ "name": "lib", "main": "./cycle.ts" }\n');
     expect(warmCycles(root.path).exitCode).toBe(1);
+    expect(warmCycles(root.path).stderr.toString() + warmCycles(root.path).stdout.toString()).toContain(
+      "import each other",
+    );
   });
 
   it("finds a cycle after a gitignored resolution target is removed", async () => {
@@ -682,6 +691,9 @@ describe("rule timings and the graph cache", () => {
     ).toEqual([]);
     unlinkSync(join(root.path, "shadow.ts"));
     expect(warmCycles(root.path).exitCode).toBe(1);
+    expect(warmCycles(root.path).stderr.toString() + warmCycles(root.path).stdout.toString()).toContain(
+      "import each other",
+    );
   });
 
   it("finds a cycle after a parent tsconfig.json changes, and after a BOM-prefixed extends target changes", async () => {
@@ -710,6 +722,7 @@ describe("rule timings and the graph cache", () => {
       '{ "compilerOptions": { "baseUrl": ".", "paths": { "@lib/*": ["./proj/src/lib/*"] } } }\n',
     );
     expect(warmCycles(root).exitCode).toBe(1);
+    expect(warmCycles(root).stderr.toString() + warmCycles(root).stdout.toString()).toContain("import each other");
 
     const { root: bomRoot, config: bomConfig } = project(
       {
@@ -730,6 +743,9 @@ describe("rule timings and the graph cache", () => {
       '{ "compilerOptions": { "baseUrl": ".", "paths": { "@lib/*": ["./src/lib/*"] } } }\n',
     );
     expect(warmCycles(bomRoot.path).exitCode).toBe(1);
+    expect(warmCycles(bomRoot.path).stderr.toString() + warmCycles(bomRoot.path).stdout.toString()).toContain(
+      "import each other",
+    );
   });
 
   it("does not crash on an unreadable tsconfig.json", async () => {
