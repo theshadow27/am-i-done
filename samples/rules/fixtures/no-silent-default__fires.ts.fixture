@@ -1,0 +1,139 @@
+// @expect 33
+declare const subtotal: number;
+declare const discount: number | undefined;
+declare const flag: boolean | undefined;
+declare const items: string[] | undefined;
+declare const label: string | undefined;
+declare const count: number | undefined;
+declare let slot: number;
+
+export function billed(): number {
+  const total = subtotal - Number(discount ?? 0);
+  return total;
+}
+
+export function added(): number {
+  return (count ?? 0) + 1;
+}
+
+export function scaled(): number {
+  return (count ?? 0) * 2;
+}
+
+export function divided(): number {
+  return 10 / (count ?? 0);
+}
+
+export function remainder(): number {
+  return (count ?? 0) % 3;
+}
+
+export function powered(): number {
+  return (count ?? 0) ** 2;
+}
+
+export function negated(): number {
+  return -(count ?? 0);
+}
+
+export function plusUnary(): number {
+  return +(count ?? 0);
+}
+
+export function inverted(): number {
+  return ~(count ?? 0);
+}
+
+export function compared(): boolean {
+  return (count ?? 0) === 0;
+}
+
+export function ordered(): boolean {
+  return (count ?? 0) > 1;
+}
+
+export function loose(): boolean {
+  return (count ?? 0) != 1;
+}
+
+export function orZero(): number {
+  return (count || 0) + 1;
+}
+
+export function orReturned(): number {
+  return count || 0;
+}
+
+export function flagReturned(): boolean {
+  return flag ?? false;
+}
+
+export function listReturned(): string[] {
+  return items ?? [];
+}
+
+export function textReturned(): string {
+  return label ?? "";
+}
+
+export function textSingle(): string {
+  return label ?? '';
+}
+
+export const implicit = (): number => count ?? 0;
+
+export async function waited(): Promise<number> {
+  return (await Promise.resolve(count)) ?? 0;
+}
+
+export function asserted(): number {
+  return (count ?? 0) as number;
+}
+
+export function bang(): number {
+  return count! ?? 0;
+}
+
+export function converted(): string {
+  return String(label ?? "");
+}
+
+export function parsed(): number {
+  return parseInt(label ?? "", 10);
+}
+
+export function assigned(): number {
+  return (slot = count ?? 0);
+}
+
+export function sequenced(): number {
+  return (0, count ?? 0);
+}
+
+export function ternary(): number {
+  return flag ? (count ?? 0) : 1;
+}
+
+export function bitwiseReturned(): number {
+  return (count ?? 0) | 1;
+}
+
+export function notReturned(): boolean {
+  return !(flag ?? false);
+}
+
+export async function awaitDefault(): Promise<number> {
+  return await (count ?? 0);
+}
+
+export function satisfiedDefault(): number {
+  return (count ?? 0) satisfies number;
+}
+
+export function wrappedLiteral(): number {
+  return count ?? (0 as number);
+}
+
+export function oldAssert(): number {
+  return count ?? (<number>0);
+}

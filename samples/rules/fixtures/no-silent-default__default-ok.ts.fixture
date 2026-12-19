@@ -1,0 +1,20 @@
+declare const count: number | undefined;
+declare const label: string | undefined;
+
+export function trailing(): number {
+  return (count ?? 0) + 1; // default-ok: a missing count is zero by contract
+}
+
+export function previous(): number {
+  // default-ok: absent means none by contract
+  return count ?? 0;
+}
+
+export function block(): string {
+  /* default-ok: empty label is the documented fallback */
+  return label ?? "";
+}
+
+export function sameLineBlock(): number {
+  return count || 0; /* default-ok: the or-zero form is required by the encoder */
+}

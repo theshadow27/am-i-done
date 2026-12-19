@@ -72,7 +72,7 @@ const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"'
 function reportedFiles(xml: string): Set<string> {
   const files = new Set<string>();
   for (const [, value] of xml.matchAll(/<testcase\b[^>]*?\sfile="([^"]*)"/g)) {
-    files.add((value ?? "").replace(/&(amp|lt|gt|quot|apos);/g, (_, name: string) => ENTITIES[name] ?? ""));
+    files.add((value ?? "").replace(/&(amp|lt|gt|quot|apos);/g, (_, name: string) => ENTITIES[name] ?? "")); // default-ok: an unknown entity is left blank
   }
   return files;
 }
