@@ -1,8 +1,10 @@
 import {
   closeSync,
+  constants,
   existsSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -10,9 +12,9 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 
-import { gitIn, sha } from "../fingerprint.js";
+import { gitlessEnv, sha } from "../fingerprint.js";
 import { exclusiveTemp } from "../tmp.js";
 import { fileMeta, rememberedImports } from "./files.js";
 import { graphFromResolved, type ImportGraph, resolveImports } from "./graph.js";
@@ -30,8 +32,10 @@ import { type FileMeta, SCRIPT_EXTENSIONS } from "./rule.js";
  * The cache lives under the run's `out_dir` (`.am-i-done` by default). It is written only when
  * that path is gitignored, or the tree is not a git repository, so a run never dirties the
  * working tree. A cache is read only from a location the run is allowed to write, so a checked-in
- * file cannot supply fabricated imports. The temp file is created exclusively, under a random
- * name, and a symlinked `out_dir` is refused, so a planted link cannot redirect the write.
+ * file cannot supply fabricated imports. The cache file itself must be a regular file, opened
+ * without following a symlink. The temp file is created exclusively, under a random name, and
+ * every existing component of `out_dir` is checked before any directory is created, so a planted
+ * link cannot redirect the write or create directories outside the project.
  */
 
 export const GRAPH_CACHE_FILE = "import-graph.json";
@@ -81,53 +85,94 @@ function parseCache(text: string): Cache | undefined {
 
 const cachePath = (root: string, outDir: string): string => join(root, outDir, GRAPH_CACHE_FILE);
 
-/** A real directory inside the project, not a symlink to somewhere else. */
-function safeCacheDir(root: string, outDir: string): boolean {
-  const dir = join(root, outDir);
-  if (!existsSync(dir)) return true;
+/**
+ * Every existing component of `outDir` is a real directory inside the project. A missing tail is
+ * fine: nothing is created until this returns true. Symlinks and `..` are refused so a nested
+ * `out_dir` cannot land outside the root.
+ */
+function cacheDirReady(root: string, outDir: string): boolean {
+  if (outDir === "" || isAbsolute(outDir)) return false;
+  const parts = outDir.split(/[/\\]/).filter((part) => part !== "" && part !== ".");
+  if (parts.length === 0 || parts.includes("..")) return false;
   try {
-    if (lstatSync(dir).isSymbolicLink() || !lstatSync(dir).isDirectory()) return false;
-    const real = realpathSync(dir);
     const base = realpathSync(root);
-    return real === base || real.startsWith(`${base}${sep}`);
+    let current = root;
+    for (const part of parts) {
+      current = join(current, part);
+      let st;
+      try {
+        st = lstatSync(current);
+      } catch (error) {
+        return (error as NodeJS.ErrnoException).code === "ENOENT";
+      }
+      if (st.isSymbolicLink() || !st.isDirectory()) return false;
+      const real = realpathSync(current);
+      if (real !== base && !real.startsWith(`${base}${sep}`)) return false;
+    }
+    return true;
   } catch {
     return false;
   }
 }
 
-function readCache(root: string, outDir: string): Cache | undefined {
-  // A cache the repository controls can hide a cycle: trust it only where a write would be allowed.
-  if (!cacheWriteAllowed(root, outDir) || !safeCacheDir(root, outDir)) return undefined;
-  const path = cachePath(root, outDir);
-  if (!existsSync(path)) return undefined;
+/** Read a regular file without following a symlink at the cache path. */
+function readRegularFile(path: string): string | undefined {
   try {
-    return parseCache(readFileSync(path, "utf8"));
+    if (!lstatSync(path).isFile()) return undefined;
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      return readFileSync(fd, "utf8");
+    } finally {
+      closeSync(fd);
+    }
   } catch {
     return undefined;
   }
 }
 
+function readCache(root: string, outDir: string): Cache | undefined {
+  // A cache the repository controls can hide a cycle: trust it only where a write would be allowed.
+  if (!cacheWriteAllowed(root, outDir) || !cacheDirReady(root, outDir)) return undefined;
+  const text = readRegularFile(cachePath(root, outDir));
+  return text === undefined ? undefined : parseCache(text);
+}
+
+function gitResult(root: string, args: string[]): { code: number | null; stdout: string; stderr: string } {
+  try {
+    const ran = Bun.spawnSync(["git", ...args], {
+      cwd: root,
+      env: { ...gitlessEnv(), LC_ALL: "C", LANG: "C" },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    return { code: ran.exitCode, stdout: ran.stdout.toString().trim(), stderr: ran.stderr.toString() };
+  } catch {
+    // git missing from PATH throws rather than returning a failed probe.
+    return { code: null, stdout: "", stderr: "" };
+  }
+}
+
 /**
  * Whether writing the cache would leave an untracked file git does not ignore. Outside a git
- * repository there is no working tree to dirty.
+ * repository there is no working tree to dirty. A Git failure is not treated as "not a repository":
+ * a nested project has no `.git` of its own, and a failed probe must not trust a tracked cache.
  */
 export function cacheWriteAllowed(root: string, outDir: string): boolean {
-  const git = gitIn(root);
-  const inside = git.run(["rev-parse", "--is-inside-work-tree"]);
-  // A failed rev-parse is "not a repo" only when there is no .git; otherwise do not write.
-  if (inside !== "true") return inside === undefined && !existsSync(join(root, ".git"));
+  const probe = gitResult(root, ["rev-parse", "--is-inside-work-tree"]);
+  if (probe.code !== 0) return probe.code !== null && /not a git repository/i.test(probe.stderr);
+  if (probe.stdout !== "true") return false;
   const rel = relative(root, cachePath(root, outDir));
-  return git.run(["check-ignore", "-q", "--", rel === "" ? GRAPH_CACHE_FILE : rel]) !== undefined;
+  return gitResult(root, ["check-ignore", "-q", "--", rel === "" ? GRAPH_CACHE_FILE : rel]).code === 0;
 }
 
 function writeCache(root: string, outDir: string, cache: Cache): void {
-  if (!cacheWriteAllowed(root, outDir)) return;
+  if (!cacheWriteAllowed(root, outDir) || !cacheDirReady(root, outDir)) return;
   const dest = cachePath(root, outDir);
   let tmp: string | undefined;
   let fd: number | undefined;
   try {
     mkdirSync(join(root, outDir), { recursive: true });
-    if (!safeCacheDir(root, outDir)) return;
+    if (!cacheDirReady(root, outDir)) return;
     const made = exclusiveTemp(join(root, outDir), `${GRAPH_CACHE_FILE}.`);
     tmp = made.path;
     fd = made.fd;
@@ -136,7 +181,13 @@ function writeCache(root: string, outDir: string, cache: Cache): void {
     fd = undefined;
     renameSync(tmp, dest);
   } catch {
-    if (fd !== undefined) closeSync(fd);
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        // Closing a failed write must not escape this best-effort path.
+      }
+    }
     if (tmp !== undefined) rmSync(tmp, { force: true });
     // The cache is an optimisation: a run that cannot write it still checks the tree.
   }

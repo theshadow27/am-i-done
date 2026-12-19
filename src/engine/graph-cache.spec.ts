@@ -286,6 +286,26 @@ describe("openGraphCache", () => {
     blockedDest.cache.save(blockedDest.metas);
     expect(existsSync(join(destDir.path, ".am-i-done", GRAPH_CACHE_FILE))).toBe(true);
 
+    using writeFail = tree(sources);
+    const write = spyOn(fs, "writeFileSync").mockImplementation((() => {
+      throw new Error("no write");
+    }) as unknown as typeof fs.writeFileSync);
+    const failedWrite = load(writeFail.path, sources);
+    failedWrite.cache.graph(failedWrite.metas);
+    failedWrite.cache.save(failedWrite.metas);
+    write.mockRestore();
+    expect(existsSync(join(writeFail.path, ".am-i-done", GRAPH_CACHE_FILE))).toBe(false);
+
+    using closeFail = tree(sources);
+    const close = spyOn(fs, "closeSync").mockImplementation((() => {
+      throw new Error("no close");
+    }) as unknown as typeof fs.closeSync);
+    const failedClose = load(closeFail.path, sources);
+    failedClose.cache.graph(failedClose.metas);
+    failedClose.cache.save(failedClose.metas);
+    close.mockRestore();
+    expect(existsSync(join(closeFail.path, ".am-i-done", GRAPH_CACHE_FILE))).toBe(false);
+
     Bun.spawnSync(["git", "rm", "--cached", "-q", join(".am-i-done", GRAPH_CACHE_FILE)], {
       cwd: repo.path,
       env: { PATH: process.env["PATH"] },
@@ -313,9 +333,68 @@ describe("openGraphCache", () => {
     const partial = new Map([["src/a.ts", again.file("src/a.ts", sources["src/a.ts"])]]);
     again.save(partial);
     const third = openGraphCache(dir.path, ".am-i-done", listed);
+    resetGraphCacheStats();
     resetImportScans();
     third.file("src/b.ts", sources["src/b.ts"]);
-    expect(graphCacheStats.reusedImports).toBeGreaterThan(0);
+    expect(graphCacheStats.reusedImports).toBe(1);
     expect(importScans()).toBe(0);
+  });
+
+  it("does not reuse a cache reached through a symlink at import-graph.json", () => {
+    const files = { "src/a.ts": 'import "./b";\n', "src/b.ts": 'import "./a";\n' };
+    using dir = tree(files);
+    mkdirSync(join(dir.path, ".am-i-done"), { recursive: true });
+    using outside = tmpDir("linked-cache-");
+    const fabricated = {
+      version: 4,
+      bun: Bun.version,
+      files: Object.fromEntries(
+        Object.entries(files).map(([path, content]) => [path, { hash: sha(content), imports: [] }]),
+      ),
+    };
+    writeFileSync(join(outside.path, GRAPH_CACHE_FILE), `${JSON.stringify(fabricated)}\n`);
+    symlinkSync(join(outside.path, GRAPH_CACHE_FILE), join(dir.path, ".am-i-done", GRAPH_CACHE_FILE));
+    resetGraphCacheStats();
+    const loaded = load(dir.path, files);
+    expect(loaded.cache.graph(loaded.metas).cycles()).toEqual([["src/a.ts", "src/b.ts"]]);
+    expect(graphCacheStats.reusedImports).toBe(0);
+    expect(readFileSync(join(outside.path, GRAPH_CACHE_FILE), "utf8")).toContain('"imports":[]');
+  });
+
+  it("does not trust or write the cache when git cannot confirm the tree is outside a repository", () => {
+    using repo = tmpDir("repo-");
+    Bun.spawnSync(["git", "init", "-q"], { cwd: repo.path, env: { PATH: process.env["PATH"] } });
+    const nested = join(repo.path, "pkg");
+    mkdirSync(join(nested, "src"), { recursive: true });
+    writeFileSync(join(nested, "src/a.ts"), sources["src/a.ts"]);
+    writeFileSync(join(nested, "src/b.ts"), sources["src/b.ts"]);
+    writeFileSync(join(nested, "src/c.ts"), sources["src/c.ts"]);
+    expect(cacheWriteAllowed(nested, ".am-i-done")).toBe(false);
+
+    const previous = process.env["PATH"];
+    process.env["PATH"] = "/nonexistent";
+    try {
+      expect(cacheWriteAllowed(nested, ".am-i-done")).toBe(false);
+      const loaded = load(nested, sources);
+      loaded.cache.graph(loaded.metas);
+      loaded.cache.save(loaded.metas);
+      expect(existsSync(join(nested, ".am-i-done", GRAPH_CACHE_FILE))).toBe(false);
+    } finally {
+      if (previous === undefined) delete process.env["PATH"];
+      else process.env["PATH"] = previous;
+    }
+  });
+
+  it("does not create directories outside the project when a nested out_dir parent is a symlink", () => {
+    using outside = tmpDir("escape-");
+    using dir = tree(sources);
+    symlinkSync(outside.path, join(dir.path, "cache"));
+    const listed = listedOf(sources);
+    const cache = openGraphCache(dir.path, "cache/nested", listed);
+    const metas = new Map(listed.map((p) => [p, cache.file(p, sources[p as keyof typeof sources] ?? "")]));
+    cache.graph(metas);
+    cache.save(metas);
+    expect(readdirSync(outside.path)).toEqual([]);
+    expect(existsSync(join(outside.path, "nested"))).toBe(false);
   });
 });

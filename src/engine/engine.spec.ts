@@ -643,10 +643,9 @@ describe("rule timings and the graph cache", () => {
     ).toEqual([]);
     unlinkSync(join(root.path, "node_modules"));
     symlinkSync(join(root.path, "store-b"), join(root.path, "node_modules"));
-    expect(warmCycles(root.path).exitCode).toBe(1);
-    expect(warmCycles(root.path).stderr.toString() + warmCycles(root.path).stdout.toString()).toContain(
-      "import each other",
-    );
+    const warm = warmCycles(root.path);
+    expect(warm.exitCode).toBe(1);
+    expect(warm.stderr.toString() + warm.stdout.toString()).toContain("import each other");
   });
 
   it("finds a cycle after an installed package manifest changes", async () => {
@@ -666,10 +665,9 @@ describe("rule timings and the graph cache", () => {
       (await runEngine(config, await loadRules(config), { today: TODAY, only: ["no-import-cycles"] })).violations,
     ).toEqual([]);
     writeFileSync(join(root.path, "vendor/lib/package.json"), '{ "name": "lib", "main": "./cycle.ts" }\n');
-    expect(warmCycles(root.path).exitCode).toBe(1);
-    expect(warmCycles(root.path).stderr.toString() + warmCycles(root.path).stdout.toString()).toContain(
-      "import each other",
-    );
+    const warm = warmCycles(root.path);
+    expect(warm.exitCode).toBe(1);
+    expect(warm.stderr.toString() + warm.stdout.toString()).toContain("import each other");
   });
 
   it("finds a cycle after a gitignored resolution target is removed", async () => {
@@ -690,10 +688,9 @@ describe("rule timings and the graph cache", () => {
       (await runEngine(config, await loadRules(config), { today: TODAY, only: ["no-import-cycles"] })).violations,
     ).toEqual([]);
     unlinkSync(join(root.path, "shadow.ts"));
-    expect(warmCycles(root.path).exitCode).toBe(1);
-    expect(warmCycles(root.path).stderr.toString() + warmCycles(root.path).stdout.toString()).toContain(
-      "import each other",
-    );
+    const warm = warmCycles(root.path);
+    expect(warm.exitCode).toBe(1);
+    expect(warm.stderr.toString() + warm.stdout.toString()).toContain("import each other");
   });
 
   it("finds a cycle after a parent tsconfig.json changes, and after a BOM-prefixed extends target changes", async () => {
@@ -721,8 +718,9 @@ describe("rule timings and the graph cache", () => {
       join(parent.path, "tsconfig.json"),
       '{ "compilerOptions": { "baseUrl": ".", "paths": { "@lib/*": ["./proj/src/lib/*"] } } }\n',
     );
-    expect(warmCycles(root).exitCode).toBe(1);
-    expect(warmCycles(root).stderr.toString() + warmCycles(root).stdout.toString()).toContain("import each other");
+    const warm = warmCycles(root);
+    expect(warm.exitCode).toBe(1);
+    expect(warm.stderr.toString() + warm.stdout.toString()).toContain("import each other");
 
     const { root: bomRoot, config: bomConfig } = project(
       {
@@ -742,10 +740,9 @@ describe("rule timings and the graph cache", () => {
       join(bomRoot.path, "base.json"),
       '{ "compilerOptions": { "baseUrl": ".", "paths": { "@lib/*": ["./src/lib/*"] } } }\n',
     );
-    expect(warmCycles(bomRoot.path).exitCode).toBe(1);
-    expect(warmCycles(bomRoot.path).stderr.toString() + warmCycles(bomRoot.path).stdout.toString()).toContain(
-      "import each other",
-    );
+    const warmBom = warmCycles(bomRoot.path);
+    expect(warmBom.exitCode).toBe(1);
+    expect(warmBom.stderr.toString() + warmBom.stdout.toString()).toContain("import each other");
   });
 
   it("does not crash on an unreadable tsconfig.json", async () => {

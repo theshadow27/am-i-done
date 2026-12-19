@@ -262,7 +262,7 @@ describe("pidNamespace", () => {
 });
 
 describe("exclusiveTemp", () => {
-  it("creates a new file in the given directory and refuses to replace one", () => {
+  it("creates a new file in the given directory under a fresh name", () => {
     using dir = tmpDir("excl-");
     const made = exclusiveTemp(dir.path, "cache-");
     expect(made.path.startsWith(dir.path)).toBe(true);
