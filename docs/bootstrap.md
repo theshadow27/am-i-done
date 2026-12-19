@@ -2,9 +2,12 @@
 
 This guide takes a project from nothing (or from a gate of its own) to `bun run am-i-done` being its
 definition of done. Most of it is about choosing: which built-ins to keep, which samples to copy,
-what to write yourself, and what to leave alone. It comes from moving several real projects onto
-the package, from a 60-file CLI to a 3,600-file data monorepo, so where it says "usually", that is
-what happened.
+what to write yourself, and what to leave alone. It also covers two habits that keep the gate
+honest once agents write much of the code: Zod schemas in a `types` package (or a shared `types`
+module), and the workflow that takes a change from build through review to merge. It comes from
+moving several real projects
+onto the package, from a 60-file CLI to a 3,600-file data monorepo, so where it says "usually",
+that is what happened.
 
 ## 1. Install, and run the rules first
 
@@ -97,7 +100,8 @@ The rules that earned their keep in real projects were about the project's own s
 general linter knows:
 
 - **Layering:** which package may import which, written as an allow-list. Include type-only
-  imports: a layer violation through a type still couples the code.
+  imports: a layer violation through a type still couples the code. A leaf `types` package of Zod
+  schemas (section 7) is the usual first entry on that list.
 - **Ownership:** only one module may call an API, mint a branded type, or read a config key.
 - **Config drift:** a Dockerfile's `COPY` lines against package.json `workspaces`; pinned tool
   versions in an image.
@@ -230,8 +234,91 @@ few check scripts, maybe a rule engine. Moving it over:
   `[suppression] require_issue = false` keeps the reason and drops the issue. Every other check
   stays (missing reason, unused suppression). Choose it deliberately and write down why.
 
-## 7. Afterwards
+## 7. Start with Zod in a types package
+
+A TypeScript interface is gone at runtime. At every I/O boundary (an API payload, JSON config, a
+database row, IPC, a tool input) the value arrives as data the compiler never saw. The type the
+rest of the code trusts is only as good as the check that produced it. When that check is missing,
+the usual repair is `as any`, and the types drift from the data.
+
+Start a new TypeScript project by defining the domain schemas with Zod in one place, and inferring
+the TypeScript types from them:
+
+```ts
+import { z } from "zod";
+
+export const Order = z.object({
+  id: z.string().min(1),
+  total: z.number().nonnegative(),
+});
+export type Order = z.infer<typeof Order>;
+```
+
+Where that place lives:
+
+- **A workspace:** a dedicated `types` package that is a leaf. It depends on Zod, and on no other
+  package of yours. Every other package imports the schemas and the inferred types from it. With
+  no internal dependencies, it cannot sit on an import cycle, which is the usual way domain types
+  tangle a multi-package tree.
+- **A single-package repo:** a shared `types` module (`src/types.ts`, or `src/types/`) that the
+  rest of the package imports. Same rule: schemas and inferred types live there.
+
+Parse at the boundary, then pass the inferred type inward. One schema is the source of both the
+runtime check and the type: a second `interface Order` beside it will drift. `z.infer<typeof Order>`
+is the type.
+
+That is what keeps `no-as-any` quiet later. A value that has been parsed is typed. A value that
+has not is `unknown`, which is the honest type until it is parsed. The defensive checks that
+otherwise pile up at every caller live once, in the schema.
+
+On an existing codebase, start at the boundaries that already lie: the config file, the API
+client, the row mapper. Move one boundary at a time onto a schema, and delete the interface that
+duplicated it. A large composite project monorepo for a web service usually finds the first drift
+in the payloads that cross a process, not in the types that never leave one.
+
+## 8. Agent-driven workflow
+
+The gate says whether the tree is finished. It does not say whether the work was the right work,
+or whether review is done. When agents run most of the changes, write the workflow down (CLAUDE.md,
+AGENTS.md, or a skill they load) so every agent does the same thing. The baseline:
+
+- **One PR per issue.** The PR does what the issue asked. A finding outside that scope becomes a
+  new issue. Extra commits on this one are scope creep.
+- **Review until findings converge.** Keep reviewing while the blocking count drops and the areas
+  under discussion stop shifting. When they stop converging (the same findings return, or new
+  areas keep opening), the orchestrator decides: fix, merge with the remaining gap recorded,
+  escalate, or rescope. Looping forever, and merging because the last round was quiet, both skip
+  that decision.
+- **Machine-readable review disposition.** Each finding is recorded as accept, reject, or defer,
+  in a form a checker can read (a JSON file, a structured comment, a label). A status checker on
+  the merge path reads that disposition and blocks merge while a blocking finding has none. A
+  review that lives only in prose is a review the merge path cannot enforce.
+- **Bot reviewer comments are input.** Triage them: reproduce, decide, reply. Apply a comment
+  when it holds. Leave one that does not, with the reason. Do not obey them unread, and do not
+  ignore them unread.
+- **Adversarial review for shared rules and principles.** A change to a shared rule, a principle,
+  or the gate itself is reviewed by someone (or an agent) whose brief is to find how the change
+  can be gamed, or how it weakens the rule. Confirming the author's intent is a different job.
+- **A standing completeness checklist in every reviewer brief.** The brief lists what "complete"
+  means for this project: the gate passed, tests cover the change, docs match, the issue's "done
+  when" is met. Reviewers check the list, and the diff.
+- **Fail-first tests.** A new test should fail on the base ref without the change. A test that
+  already passes on the base ref tests something that was already true, and tells the reviewer
+  nothing about the change. Write the test first. If it passes before the change, it is not a
+  test of the change.
+- **CI jobs that pass without doing the work.** A scheduled job that exits 0 when credentials
+  are missing, a check skipped because a secret is unset, a matrix cell that never runs: these
+  look green and check nothing. Read the job log, and the status. A job that cannot run should
+  fail, or say it was left out. `--skip <stage>` is that second path: the run names what it left
+  out, and is never cached.
+
+The orchestrator is whoever merges: a person, or an agent given that role. The implementer does
+not merge their own unreviewed work.
+
+## 9. Afterwards
 
 - Put the definition of done in CLAUDE.md (or AGENTS.md); the README has a paragraph to paste.
+- Put the agent workflow (section 8) in the same place, so every agent that runs the gate also
+  knows how a change is reviewed and merged.
 - When an agent says "done", the gate has said it first.
 - When a mistake happens twice, write the rule, starting from its fixture.
