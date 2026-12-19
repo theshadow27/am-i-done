@@ -7,13 +7,24 @@ permissions:
 jobs:
   gate:
     strategy:
-      fail-fast: false # a failure on one OS must not hide the other
+      fail-fast: false # a failure on one OS or Bun must not hide the others
       matrix:
         os: [ubuntu-latest, macos-latest]
+        bun: ["1.4.5", "1.5.0"]
+    name: ${{ matrix.os }} / bun ${{ matrix.bun }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
-        with: { bun-version-file: package.json }
+        with:
+          bun-version: ${{ matrix.bun }}
       - run: bun install --frozen-lockfile
-      - run: bun run am-i-done
+      # packageManager pins 1.5.0, so bun-version only passes there. That job is the definition of
+      # done. 1.4.5 is the oldest engines.bun allows: skip the pin and still run lint, the rules
+      # (doing-it-wrong), typecheck and test. A consumer on 1.4.5 pins their own packageManager.
+      - name: Full gate
+        if: matrix.bun == '1.5.0'
+        run: bun run am-i-done
+      - name: Compatibility
+        if: matrix.bun == '1.4.5'
+        run: bun run am-i-done --skip bun-version

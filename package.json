@@ -19,7 +19,7 @@
     "definition-of-done"
   ],
   "type": "module",
-  "packageManager": "bun@1.4.5",
+  "packageManager": "bun@1.5.0",
   "os": [
     "darwin",
     "linux"
@@ -66,6 +66,7 @@
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
     "@types/bun": "1.4.5",
+    "bun-types": "1.5.0",
     "typescript": "5.9.3"
   },
   "peerDependencies": {
@@ -75,5 +76,8 @@
     "typescript": {
       "optional": true
     }
+  },
+  "overrides": {
+    "bun-types": "1.5.0"
   }
 }
