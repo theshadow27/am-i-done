@@ -6,7 +6,7 @@ import { tmpDir } from "../../tmp.js";
 import { today } from "../../today.js";
 import type { StageOptions } from "../../types.js";
 import { addDays } from "../../waivers.js";
-import rules from "./rules.stage.js";
+import rules, { runRulesStage } from "./rules.stage.js";
 
 const RULE =
   'export default { id: "no-todo", type: "pattern", category: "conventions", pattern: /TODO/g, scold: "No TODOs.", guidance: ["Do it."] WARN };\n';
@@ -76,18 +76,22 @@ describe("the rules stage", () => {
 
   it("names the slowest rules when the stage is slow even if no rule is over the budget", async () => {
     using dir = project("const a = 1;\n");
-    writeFileSync(join(dir.path, "done.toml"), "[rules]\nrecommended = false\nslowRuleMs = 40\n");
+    // On a clock that ticks 1ms per reading, each rule here takes 9ms and the stage 31ms (config and
+    // rule loading included), so a budget of 15ms is above every rule and below the stage, whatever
+    // the machine's load.
+    writeFileSync(join(dir.path, "done.toml"), "[rules]\nrecommended = false\nslowRuleMs = 15\n");
     for (const id of ["slow-a", "slow-b"]) {
       writeFileSync(
         join(dir.path, `scripts/rules/${id}.rule.ts`),
-        `export default { id: "${id}", type: "check", category: "conventions", scold: "slow", guidance: ["go"], check(ctx) { if (ctx.file.relativePath.startsWith("src/")) Bun.sleepSync(25); if (ctx.file.relativePath.endsWith("hit.ts")) ctx.violated(1, 1, "hit"); return ctx.checked(); } };\n`,
+        `export default { id: "${id}", type: "check", category: "conventions", scold: "slow", guidance: ["go"], check(ctx) { if (ctx.file.relativePath.endsWith("hit.ts")) ctx.violated(1, 1, "hit"); return ctx.checked(); } };\n`,
       );
       writeFileSync(
         join(dir.path, `scripts/rules/fixtures/${id}__a.ts.fixture`),
         "// @expect 1\n// @path src/hit.ts\nexport {};\n",
       );
     }
-    const result = await rules.command({ root: dir.path, args: [], verbose: false } as unknown as StageOptions);
+    let ticks = 0;
+    const result = await runRulesStage({ root: dir.path, args: [], verbose: false }, () => (ticks += 1));
     expect(result.success).toBe(true);
     expect(result.warnings?.some((w) => w.includes("took"))).toBe(false);
     expect(result.warnings?.some((w) => w.startsWith("slowest rules:"))).toBe(true);

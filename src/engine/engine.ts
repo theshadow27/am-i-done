@@ -85,6 +85,8 @@ export interface EngineOptions {
   paths?: readonly string[];
   /** Today, `YYYY-MM-DD`, for `warnUntil`. */
   today: string;
+  /** The clock rule timings are measured on, in ms. Default `performance.now`. */
+  now?: () => number;
 }
 
 /** Wall time of one file under one rule. */
@@ -140,7 +142,7 @@ export async function runEngine(config: Config, set: RuleSet, options: EngineOpt
     ...(parser === undefined ? {} : { parser }),
     build: () => cache.graph(files),
   });
-  const scanned = scan(rules, ws, config, options.today);
+  const scanned = scan(rules, ws, config, options.today, options.now ?? (() => performance.now()));
   cache.save(files);
   const full = options.only === undefined && options.paths === undefined;
   const waived = applyWaivers(config.suppression.waive, scanned, files, rules, full);
@@ -233,14 +235,14 @@ function applyWaivers(
 const SLOWEST_FILES = 5;
 
 /** Every rule over every file it wants: violations, early warnings, how many files each rule inspected, and timings. */
-function scan(rules: readonly Rule[], ws: Workspace, config: Config, today: string) {
+function scan(rules: readonly Rule[], ws: Workspace, config: Config, today: string, now: () => number) {
   const violations: Violation[] = [];
   const warnings: Violation[] = [];
   const crashes: string[] = [];
   const counts = new Map<string, number>();
   const timings: RuleTiming[] = [];
   for (const rule of rules) {
-    const result = runRule(rule, ws, rule.files ?? config.rules.include);
+    const result = runRule(rule, ws, rule.files ?? config.rules.include, now);
     (rule.warnUntil !== undefined && today < rule.warnUntil.date ? warnings : violations).push(...result.violations);
     counts.set(rule.id, result.checked);
     timings.push(result.timing);
@@ -254,8 +256,8 @@ function scan(rules: readonly Rule[], ws: Workspace, config: Config, today: stri
 }
 
 /** One rule over the files its globs and `tests` setting select. */
-function runRule(rule: Rule, ws: Workspace, patterns: readonly string[]) {
-  const started = performance.now();
+function runRule(rule: Rule, ws: Workspace, patterns: readonly string[], now: () => number) {
+  const started = now();
   const violations: Violation[] = [];
   const failed: string[] = [];
   const slowest: FileTiming[] = [];
@@ -264,9 +266,9 @@ function runRule(rule: Rule, ws: Workspace, patterns: readonly string[]) {
   for (const file of ws.files.values()) {
     if (!matchesAny(patterns, file.relativePath) || !wantsTests(rule, file)) continue;
     visited++;
-    const at = performance.now();
+    const at = now();
     const result = evaluate(rule, file, ws);
-    slowest.push({ path: file.relativePath, ms: performance.now() - at });
+    slowest.push({ path: file.relativePath, ms: now() - at });
     violations.push(...result.violations);
     if (result.error !== undefined) failed.push(`${file.relativePath}: ${result.error}`);
     if (result.checked) checked++;
@@ -278,7 +280,7 @@ function runRule(rule: Rule, ws: Workspace, patterns: readonly string[]) {
     checked,
     timing: {
       id: rule.id,
-      ms: performance.now() - started,
+      ms: now() - started,
       visited,
       checked,
       slowest: slowest.slice(0, SLOWEST_FILES),
