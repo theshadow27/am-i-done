@@ -1,0 +1,25 @@
+declare function readCount(input: string): number | undefined;
+
+export function wrappedCall(input: string): number {
+  return readCount(
+    input,
+  ) ?? 0; // default-ok: absent means none by contract
+}
+
+export function splitFallback(input: string): number {
+  return readCount(input) ??
+    0; // default-ok: absent means none by contract
+}
+
+export function markerAboveFallback(input: string): number {
+  return readCount(
+    input,
+  )
+    // default-ok: absent means none by contract
+    ?? 0;
+}
+
+export function markerOnOperator(input: string): number {
+  return readCount(input) ?? // default-ok: absent means none by contract
+    0;
+}

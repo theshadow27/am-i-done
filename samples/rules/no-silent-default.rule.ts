@@ -14,12 +14,13 @@ import { type Rule, type TSESTree, walk } from "am-i-done";
  * `String`, `Boolean`, `BigInt`, `parseInt`, `parseFloat`).
  *
  * A default that is the contract carries a decision, not a suppression:
- * `// default-ok: absent means none by contract` on the same line, or on the line above when that
- * marker sits on its own line. A trailing marker does not cover the next line. The reason after
- * the colon is required; a bare `// default-ok:` still flags. Deliberately not caught: a default
- * stored in a variable and used later, a default passed to a call that is not a conversion,
- * `|| false` / `|| []` / `|| ""`, `?? 1` and other non-listed fallbacks, and test files, where a
- * stand-in zero is usually fixture data rather than a reported number.
+ * `// default-ok: absent means none by contract` on the expression's start line, the operator
+ * line, or the fallback line, or on the standalone line immediately above one of those. A trailing
+ * marker does not cover the next line. The reason after the colon is required; a bare
+ * `// default-ok:` still flags. Deliberately not caught: a default stored in a variable and used
+ * later, a default passed to a call that is not a conversion, `|| false` / `|| []` / `|| ""`,
+ * `?? 1` and other non-listed fallbacks, and test files, where a stand-in zero is usually fixture
+ * data rather than a reported number.
  */
 const ARITHMETIC: ReadonlySet<string> = new Set(["+", "-", "*", "/", "%", "**"]);
 const COMPOUND_ARITHMETIC: ReadonlySet<string> = new Set(["+=", "-=", "*=", "/=", "%=", "**="]);
@@ -124,6 +125,17 @@ function standalone(comment: TSESTree.Comment, lines: readonly string[]): boolea
   return text.slice(0, comment.loc.start.column).trim() === "";
 }
 
+/** 1-based line of `offset` in `content`. */
+function lineAt(content: string, offset: number): number {
+  return content.slice(0, offset).split("\n").length;
+}
+
+/** The line of `??` or `||`, which may sit after a multi-line left-hand side. */
+function operatorLine(node: TSESTree.LogicalExpression, content: string): number {
+  const between = content.slice(node.left.range[1], node.right.range[0]);
+  return lineAt(content, node.left.range[1] + Math.max(between.indexOf(node.operator), 0));
+}
+
 /** A `default-ok:` comment with a non-empty reason, on this line or a standalone line above. */
 function decided(comments: readonly TSESTree.Comment[], lines: readonly string[], line: number): boolean {
   return comments.some((comment) => {
@@ -134,6 +146,17 @@ function decided(comments: readonly TSESTree.Comment[], lines: readonly string[]
     if (comment.loc.start.line === line) return true;
     return comment.loc.end.line === line - 1 && standalone(comment, lines);
   });
+}
+
+/** Whether a marker covers the start, the operator, or the fallback of `node`. */
+function marked(
+  comments: readonly TSESTree.Comment[],
+  lines: readonly string[],
+  node: TSESTree.LogicalExpression,
+  content: string,
+): boolean {
+  const spots = new Set([node.loc.start.line, operatorLine(node, content), node.right.loc.start.line]);
+  return [...spots].some((line) => decided(comments, lines, line));
 }
 
 export default {
@@ -155,7 +178,7 @@ export default {
     walk(ctx.ast().program, (node) => {
       if (node.type !== "LogicalExpression" || !silentDefault(node) || !flowsIntoUse(node)) return;
       const { line, column } = node.loc.start;
-      if (decided(comments, lines, line)) return;
+      if (marked(comments, lines, node, ctx.file.content)) return;
       ctx.violated(line, column + 1, (lines[line - 1] ?? "").trim());
     });
     return ctx.checked();
