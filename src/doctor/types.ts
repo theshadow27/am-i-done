@@ -49,6 +49,7 @@ export interface DoctorSnapshot {
   bunfig: string | undefined;
   /** Parsed `bunfig.toml`, or `undefined` when the file is missing or not TOML. */
   bunfigData: Record<string, unknown> | undefined;
+  bunfigError: string | undefined;
   workflows: readonly TextFile[];
   agentFiles: readonly TextFile[];
   reviewFiles: readonly TextFile[];

@@ -368,6 +368,20 @@ describe("doctor", () => {
     expect(JSON.parse(payload).findings.length).toBeGreaterThan(0);
   });
 
+  it("as a real process, prints JSON for doctor --json", async () => {
+    using dir = tmpDir();
+    writeFileSync(join(dir.path, "package.json"), JSON.stringify({ name: "tiny-cli" }));
+    const proc = Bun.spawn(["bun", join(import.meta.dir, "../../bin/am-i-done.ts"), "doctor", "--json"], {
+      cwd: dir.path,
+      env: { PATH: process.env["PATH"] },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(await proc.exited).toBe(0);
+    const report = JSON.parse(await new Response(proc.stdout).text()) as { findings: unknown[] };
+    expect(report.findings.length).toBeGreaterThan(0);
+  });
+
   it("accepts a path, refuses two paths, and refuses an unreadable target", async () => {
     using dir = tmpDir();
     writeFileSync(join(dir.path, "package.json"), JSON.stringify({ name: "tiny-cli" }));

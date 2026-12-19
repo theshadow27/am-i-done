@@ -1,6 +1,9 @@
 import { parseConfig } from "../config.js";
+import { hookCommands, invokesGate, workflowRuns } from "./command.js";
 import { allDeps, bunfigHas, bunfigPreloadsTmp, workspaceManifests, workspacePackageCount } from "./inspect.js";
 import type { DoctorCheck, DoctorFinding, DoctorSnapshot } from "./types.js";
+
+export { invokesGate } from "./command.js";
 
 const WEB = [
   "react",
@@ -26,6 +29,7 @@ export const CHECKS: readonly DoctorCheck[] = [
   check("invalid-package-json", "toolchain", invalidPackageJson),
   check("missing-done-toml", "toolchain", missingDoneToml),
   check("invalid-done-toml", "toolchain", invalidDoneToml),
+  check("invalid-bunfig", "toolchain", invalidBunfig),
   check("missing-am-i-done-dependency", "toolchain", missingDependency),
   check("outdated-am-i-done", "toolchain", outdatedPackage),
   check("missing-am-i-done-script", "toolchain", missingScript),
@@ -168,6 +172,21 @@ function invalidDoneToml(snapshot: DoctorSnapshot): DoctorFinding[] {
   ];
 }
 
+function invalidBunfig(snapshot: DoctorSnapshot): DoctorFinding[] {
+  if (snapshot.bunfigError === undefined) return [];
+  return [
+    finding(
+      "invalid-bunfig",
+      "toolchain",
+      "high",
+      "bunfig.toml cannot be parsed",
+      `bunfig.toml: ${snapshot.bunfigError}`,
+      "bun-lint, bun-fmt, and the tmp preload turn on from tables in bunfig.toml. A broken file is not the same as a missing table.",
+      "Fix bunfig.toml so it is valid TOML, then rerun `am-i-done doctor`.",
+    ),
+  ];
+}
+
 function missingDependency(snapshot: DoctorSnapshot): DoctorFinding[] {
   const manifest = snapshot.rootManifest;
   if (manifest === undefined || manifest.name === "am-i-done") return [];
@@ -197,13 +216,22 @@ function outdatedPackage(snapshot: DoctorSnapshot): DoctorFinding[] {
       ),
     ];
   }
-  if (!rangeIsBehind(spec, snapshot.packageVersion)) return [];
+  if (!rangeBehind(spec, snapshot.packageVersion)) return [];
   return [
     outdatedFinding(
       snapshot,
       `package.json declares am-i-done@${spec}, which cannot resolve to ${snapshot.packageVersion}`,
     ),
   ];
+}
+
+/** True when `spec` cannot resolve to `current` and sits entirely below it. */
+export function rangeBehind(spec: string, current: string): boolean {
+  if (/^(?:workspace|file|link|github):/.test(spec.trim())) return false;
+  if (Bun.semver.satisfies(current, spec)) return false;
+  const min = /(\d+\.\d+\.\d+)/.exec(spec)?.[1];
+  if (min === undefined) return true;
+  return Bun.semver.order(min, current) < 0;
 }
 
 function outdatedFinding(snapshot: DoctorSnapshot, detected: string): DoctorFinding {
@@ -294,6 +322,7 @@ function legacyLinter(snapshot: DoctorSnapshot): DoctorFinding[] {
 }
 
 function missingBunLint(snapshot: DoctorSnapshot): DoctorFinding[] {
+  if (snapshot.bunfigError !== undefined) return [];
   if (bunfigHas(snapshot.bunfigData, "lint") || snapshot.biomeConfig !== undefined || snapshot.hasEslint) return [];
   if (snapshot.rootManifest === undefined && snapshot.sourceFileCount === 0) return [];
   return [
@@ -310,6 +339,7 @@ function missingBunLint(snapshot: DoctorSnapshot): DoctorFinding[] {
 }
 
 function missingBunFmt(snapshot: DoctorSnapshot): DoctorFinding[] {
+  if (snapshot.bunfigError !== undefined) return [];
   if (bunfigHas(snapshot.bunfigData, "fmt") || snapshot.biomeConfig !== undefined) return [];
   if (snapshot.rootManifest === undefined && snapshot.sourceFileCount === 0) return [];
   return [
@@ -368,7 +398,7 @@ function loosenedGate(snapshot: DoctorSnapshot): DoctorFinding[] {
 }
 
 function missingTmpPreload(snapshot: DoctorSnapshot): DoctorFinding[] {
-  if (snapshot.doneToml === undefined || snapshot.testFileCount === 0) return [];
+  if (snapshot.doneToml === undefined || snapshot.testFileCount === 0 || snapshot.bunfigError !== undefined) return [];
   if (bunfigPreloadsTmp(snapshot.bunfigData)) return [];
   return [
     finding(
@@ -387,7 +417,12 @@ function missingTmpPreload(snapshot: DoctorSnapshot): DoctorFinding[] {
 
 function missingHooks(snapshot: DoctorSnapshot): DoctorFinding[] {
   if (snapshot.doneToml === undefined) return [];
-  if (snapshot.hookFiles.some((file) => hookInvokesGate(file.text, snapshot.rootManifest?.scripts))) return [];
+  if (
+    snapshot.hookFiles.some((file) =>
+      hookCommands(file.path, file.text).some((command) => invokesGate(command, snapshot.rootManifest?.scripts)),
+    )
+  )
+    return [];
   return [
     finding(
       "missing-hooks",
@@ -461,10 +496,10 @@ function silentSkips(path: string, text: string): string[] {
   const scheduled = stripped.some((line) => /^\s*schedule\s*:/.test(line) || /^\s*-\s*cron\s*:/.test(line));
   for (const [index, code] of stripped.entries()) {
     if (/continue-on-error:\s*true/.test(code)) hits.push(`${path}:${index + 1} continue-on-error: true`);
-    if (/\|\|\s*true\b/.test(code)) hits.push(`${path}:${index + 1} || true`);
+    if (swallowsCheck(code)) hits.push(`${path}:${index + 1} || true`);
     if (scheduled && /if:.*secrets\./.test(code))
       hits.push(`${path}:${index + 1} scheduled job conditioned on a secret`);
-    if (/if\s+\[\[?\s+-z\s+/.test(code)) {
+    if (/if\s+\[\[?\s+-z\s+/.test(code) && credentialRef(code)) {
       const window: string[] = [];
       for (const line of stripped.slice(index, index + 6)) {
         window.push(line);
@@ -486,7 +521,7 @@ function missingAgentInstructions(snapshot: DoctorSnapshot): DoctorFinding[] {
       "agents",
       "high",
       "No written agent instructions",
-      "no CLAUDE.md, AGENTS.md, .claude/*.md, skills/, or copilot instructions",
+      "no CLAUDE.md, AGENTS.md, .claude/*.md, .cursor/rules/, skills/, or copilot instructions",
       "When agents write much of the code, an unwritten workflow is a different workflow on every run.",
       "Add CLAUDE.md with the definition of done (`bun run am-i-done`) and the review workflow in docs/bootstrap.md.",
     ),
@@ -495,7 +530,7 @@ function missingAgentInstructions(snapshot: DoctorSnapshot): DoctorFinding[] {
 
 function omitDefinitionOfDone(snapshot: DoctorSnapshot): DoctorFinding[] {
   if (!hasAgentInstructions(snapshot)) return [];
-  if (/am-i-done|definition of done/i.test(agentCorpus(snapshot))) return [];
+  if (documentsGate(agentCorpus(snapshot))) return [];
   return [
     finding(
       "agent-omit-definition-of-done",
@@ -524,7 +559,9 @@ function missingPractice(
 
 function missingReviewSkill(snapshot: DoctorSnapshot): DoctorFinding[] {
   if (!hasAgentInstructions(snapshot)) return [];
-  const skill = snapshot.reviewFiles.find((file) => /disposition|CHANGES_REQUESTED|\bPASS\b/.test(file.text));
+  const skill = snapshot.reviewFiles.find(
+    (file) => /review/i.test(file.path) && /disposition|CHANGES_REQUESTED|\bPASS\b/.test(file.text),
+  );
   if (skill !== undefined) return [];
   return [
     finding(
@@ -599,149 +636,27 @@ function webDependencies(snapshot: DoctorSnapshot): string[] {
   return [...names].sort();
 }
 
-/** True when `command` runs the gate, not doctor, init, or an echo of the name. */
-export function invokesGate(
-  command: string,
-  scripts: Record<string, string> | undefined,
-  seen: Set<string> = new Set(),
-): boolean {
-  for (const segment of command.split(/\n|&&|\|\||;/)) {
-    const part = segment.trim().replace(/^['"]|['"]$/g, "");
-    if (part === "" || /^(?:echo|printf)\b/.test(part)) continue;
-    if (/(?:^|\/)am-i-done\.ts\b/.test(part)) return true;
-    const direct = /^(?:bunx\s+|bun\s+x\s+)?am-i-done(?:\s+(\S+))?/.exec(part);
-    if (direct !== null) {
-      const sub = direct[1];
-      if (sub === undefined || sub.startsWith("-")) return true;
-      continue;
-    }
-    const run = /^bun\s+run\s+(\S+)/.exec(part);
-    if (run === null) continue;
-    const name = run[1] ?? "";
-    if (name === "am-i-done") return true;
-    if (scripts === undefined || seen.has(name)) continue;
-    const nested = scripts[name];
-    if (nested === undefined) continue;
-    seen.add(name);
-    if (invokesGate(nested, scripts, seen)) return true;
-  }
-  return false;
-}
-
-function hookInvokesGate(text: string, scripts: Record<string, string> | undefined): boolean {
-  return text
-    .split("\n")
-    .map((line) => line.replace(/#.*$/, "").trim())
-    .some((line) => line !== "" && invokesGate(line, scripts));
-}
-
-function workflowRuns(text: string): string[] {
-  const lines = text.split("\n");
-  const runs: string[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = stripYamlComment(lines[i] ?? "");
-    const match = /^\s*(?:-\s+)?run:\s*(.*)$/.exec(line);
-    if (match === null) continue;
-    const value = (match[1] ?? "").trim();
-    if (value === "|" || value === ">" || value === "|-" || value === ">-") {
-      const block: string[] = [];
-      const indent = (lines[i] ?? "").match(/^\s*/)?.[0].length ?? 0;
-      for (i += 1; i < lines.length; i++) {
-        const next = lines[i] ?? "";
-        if (next.trim() === "") {
-          block.push("");
-          continue;
-        }
-        const nextIndent = next.match(/^\s*/)?.[0].length ?? 0;
-        if (nextIndent <= indent) {
-          i -= 1;
-          break;
-        }
-        block.push(stripYamlComment(next).trim());
-      }
-      runs.push(block.join("\n"));
-    } else if (value !== "") {
-      runs.push(value.replace(/^['"]|['"]$/g, ""));
-    }
-  }
-  return runs;
-}
-
 function stripYamlComment(line: string): string {
   return line.replace(/(?:^|\s)#.*$/, "");
 }
 
 function older(left: string, right: string): boolean {
-  const compared = compareVer(left, right);
-  return compared !== undefined && compared < 0;
+  return Bun.semver.order(left, right) < 0;
 }
 
-function compareVer(left: string, right: string): number | undefined {
-  const a = parseVer(left);
-  const b = parseVer(right);
-  if (a === undefined || b === undefined) return undefined;
-  for (let i = 0; i < 3; i++) {
-    const delta = (a[i] ?? 0) - (b[i] ?? 0);
-    if (delta !== 0) return delta;
-  }
-  return 0;
+function documentsGate(text: string): boolean {
+  if (/\bdefinition of done\b/i.test(text)) return true;
+  return /(?:^|[^\w./-])(?:bun(?:x|\s+run)?\s+)?am-i-done(?!\s+(?:doctor|init)\b)/im.test(text);
 }
 
-function parseVer(text: string): [number, number, number] | undefined {
-  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(text);
-  if (match === null) return undefined;
-  return [Number(match[1]), Number(match[2]), Number(match[3])];
+function credentialRef(line: string): boolean {
+  return /secrets\.|secrets\[|\b(?:GH_TOKEN|GITHUB_TOKEN|NPM_TOKEN|NPM_.*|.*_TOKEN|.*_KEY|.*_SECRET|.*CREDENTIAL.*)\b/.test(
+    line,
+  );
 }
 
-/** True when `spec` cannot resolve to `current` because the range sits entirely below it. */
-export function rangeIsBehind(spec: string, current: string): boolean {
-  if (rangeCanSatisfy(spec, current)) return false;
-  const lower = /(\d+\.\d+\.\d+)/.exec(spec)?.[1];
-  return lower !== undefined && older(lower, current);
-}
-
-/** Whether `spec` can resolve to `current`. Unparsed specs are treated as able, to avoid a false outdated finding. */
-export function rangeCanSatisfy(spec: string, current: string): boolean {
-  const cur = parseVer(current);
-  if (cur === undefined) return true;
-  if (spec.trim() === "") return true;
-  const trimmed = spec.trim().replace(/^v/, "");
-  if (trimmed === "*" || trimmed === "latest" || trimmed === "x" || trimmed === "") return true;
-  const parts = trimmed.split(/\s+/);
-  return parts.every((part) => comparatorSatisfies(part, cur));
-}
-
-function comparatorSatisfies(part: string, current: [number, number, number]): boolean {
-  const match = /^(<=|>=|<|>|\^|~|=)?\s*v?(\d+)(?:\.(\d+|x|\*))?(?:\.(\d+|x|\*))?/.exec(part);
-  if (match === null) return true;
-  const op = match[1] ?? "=";
-  const major = Number(match[2]);
-  const minor = match[3] === undefined || match[3] === "x" || match[3] === "*" ? 0 : Number(match[3]);
-  const patch = match[4] === undefined || match[4] === "x" || match[4] === "*" ? 0 : Number(match[4]);
-  const base: [number, number, number] = [major, minor, patch];
-  const compared = compareTuple(current, base);
-  if (op === ">") return compared > 0;
-  if (op === ">=") return compared >= 0;
-  if (op === "<") return compared < 0;
-  if (op === "<=") return compared <= 0;
-  if (op === "^") return compared >= 0 && compareTuple(current, caretUpper(base)) < 0;
-  if (op === "~") return compared >= 0 && compareTuple(current, [major, minor + 1, 0]) < 0;
-  if (match[3] === undefined || match[3] === "x" || match[3] === "*") return current[0] === major;
-  if (match[4] === undefined || match[4] === "x" || match[4] === "*")
-    return current[0] === major && current[1] === minor;
-  return compared === 0;
-}
-
-function caretUpper(base: [number, number, number]): [number, number, number] {
-  if (base[0] > 0) return [base[0] + 1, 0, 0];
-  if (base[1] > 0) return [0, base[1] + 1, 0];
-  return [0, 0, base[2] + 1];
-}
-
-function compareTuple(left: [number, number, number], right: [number, number, number]): number {
-  for (let i = 0; i < 3; i++) {
-    const delta = (left[i] ?? 0) - (right[i] ?? 0);
-    if (delta !== 0) return delta;
-  }
-  return 0;
+function swallowsCheck(line: string): boolean {
+  if (/^\s*(?:-\s+)?(?:run:\s*)?(?:echo|printf)\b/.test(line)) return false;
+  if (!/\|\|\s*true\b/.test(line)) return false;
+  return /\b(?:bun\s+(?:test|lint|fmt|check)|am-i-done|tsc|biome)\b/.test(line);
 }

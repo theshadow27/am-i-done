@@ -3,9 +3,17 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { tmpDir, tmpFile } from "../tmp.js";
-import { CHECKS, invokesGate, rangeCanSatisfy, rangeIsBehind } from "./checks.js";
+import { CHECKS, invokesGate, rangeBehind } from "./checks.js";
 import { formatHuman, formatJson } from "./format.js";
-import { bunfigHas, bunfigPreloadsTmp, inspect, parseBunfig, targetRoot, workspacePackageCount } from "./inspect.js";
+import {
+  bunfigHas,
+  bunfigPreloadsTmp,
+  inspect,
+  lockfileVersion,
+  parseBunfig,
+  targetRoot,
+  workspacePackageCount,
+} from "./inspect.js";
 import { runDoctor, sortFindings } from "./run.js";
 import type { DoctorCheck, DoctorFinding } from "./types.js";
 
@@ -163,15 +171,28 @@ describe("inspect", () => {
     writeTree(brokenInstall.path, {
       "package.json": JSON.stringify({ name: "p" }),
       "node_modules/am-i-done/package.json": "{",
-      "bun.lock": '[["am-i-done@0.2.0"]]\n',
+      "bun.lock": `{
+  "packages": {
+    "@example/am-i-done": ["@example/am-i-done@0.1.0"],
+    "am-i-done": ["am-i-done@0.2.0", "", {}, ""]
+  }
+}
+`,
     });
     expect(inspect(brokenInstall.path).resolvedAmIDone).toBe("0.2.0");
 
-    expect(parseBunfig("[[[")).toBeUndefined();
-    expect(parseBunfig("[]\n")).toBeUndefined();
-    expect(bunfigPreloadsTmp(parseBunfig('[test]\npreload = "am-i-done/tmp/preload"\n'))).toBe(true);
-    expect(bunfigPreloadsTmp(parseBunfig("# preload = ['am-i-done/tmp/preload']\n[test]\n"))).toBe(false);
+    expect(parseBunfig("[[[").error).toBeDefined();
+    expect(parseBunfig(undefined).data).toBeUndefined();
+    expect(bunfigPreloadsTmp(parseBunfig('[test]\npreload = "am-i-done/tmp/preload"\n').data)).toBe(true);
+    expect(bunfigPreloadsTmp(parseBunfig("# preload = ['am-i-done/tmp/preload']\n[test]\n").data)).toBe(false);
+    expect(bunfigPreloadsTmp(parseBunfig('[test]\npreload = ["am-i-done/tmp"]\n').data)).toBe(false);
+    expect(bunfigPreloadsTmp(parseBunfig('[test]\npreload = ["./unrelated-tmp-preload-helper.ts"]\n').data)).toBe(
+      false,
+    );
     expect(bunfigPreloadsTmp(undefined)).toBe(false);
+    expect(bunfigHas(parseBunfig("lint = false\n").data, "lint")).toBe(false);
+    expect(lockfileVersion("not json")).toBeUndefined();
+    expect(lockfileVersion('{"packages":{"@example/am-i-done":["@example/am-i-done@0.1.0"]}}')).toBeUndefined();
   });
 });
 
@@ -506,6 +527,83 @@ jobs:
     });
     expect(ids(dir.path)).toContain("ci-silent-skip");
   });
+
+  it("accepts a lefthook gate and ignores unrelated silent-skip patterns", () => {
+    using hook = tmpDir();
+    const files = wellConfigured();
+    delete files[".githooks/pre-commit"];
+    writeTree(hook.path, {
+      ...files,
+      "lefthook.yml": "pre-commit:\n  commands:\n    gate:\n      run: bun run am-i-done --pre-commit\n",
+    });
+    expect(ids(hook.path)).not.toContain("missing-hooks");
+
+    using idle = tmpDir();
+    writeTree(idle.path, {
+      ...files,
+      "lefthook.yml": "pre-commit:\n  commands:\n    lint:\n      run: echo lint\n",
+    });
+    expect(ids(idle.path)).toContain("missing-hooks");
+
+    using quiet = tmpDir();
+    writeTree(quiet.path, {
+      ...wellConfigured(),
+      ".github/workflows/ci.yml": `jobs:
+  gate:
+    steps:
+      - run: bun run am-i-done
+      - run: |
+          if [ -z "$CHANGED" ]; then
+            exit 0
+          fi
+      - run: rm -rf coverage || true
+      - run: echo "bun test || true"
+`,
+    });
+    expect(ids(quiet.path)).not.toContain("ci-silent-skip");
+  });
+
+  it("does not treat doctor mentions, testing skills, or fixture configs as the real setup", () => {
+    using dir = tmpDir();
+    writeTree(dir.path, {
+      ...wellConfigured(),
+      "CLAUDE.md": "Run `am-i-done doctor` when you want advice.\n",
+      "skills/review.md": "Look at the diff.\n",
+      "skills/testing.md": "PASS the suite.\n",
+      "templates/CLAUDE.md": AGENT_DOC,
+      "samples/eslint.config.js": "export default [];\n",
+    });
+    const found = ids(dir.path);
+    expect(found).toContain("agent-omit-definition-of-done");
+    expect(found).toContain("missing-review-skill");
+  });
+
+  it("reports a broken bunfig and ignores a types package whose only Zod use is a spec", () => {
+    using broken = tmpDir();
+    writeTree(broken.path, { ...wellConfigured(), "bunfig.toml": "[[[\n" });
+    const found = ids(broken.path);
+    expect(found).toContain("invalid-bunfig");
+    expect(found).not.toContain("missing-bun-lint");
+
+    using specOnly = tmpDir();
+    writeTree(specOnly.path, {
+      ...wellConfigured(),
+      "package.json": JSON.stringify({
+        name: "example-web",
+        packageManager: "bun@1.5.0",
+        workspaces: ["packages/*"],
+        scripts: { "am-i-done": "am-i-done" },
+        dependencies: { react: "19.0.0" },
+        devDependencies: { "am-i-done": VERSION },
+      }),
+      "packages/api/package.json": JSON.stringify({ name: "api" }),
+      "packages/types/package.json": JSON.stringify({ name: "types", dependencies: { zod: "4.0.0" } }),
+      "packages/types/src/index.spec.ts":
+        'import { z } from "zod";\nexport const Order = z.object({ id: z.string() });\n',
+      "packages/web/package.json": JSON.stringify({ name: "web" }),
+    });
+    expect(ids(specOnly.path)).toContain("monorepo-missing-zod-types");
+  });
 });
 
 describe("helpers", () => {
@@ -515,25 +613,28 @@ describe("helpers", () => {
     expect(invokesGate("am-i-done doctor", undefined)).toBe(false);
     expect(invokesGate("echo am-i-done", undefined)).toBe(false);
     expect(invokesGate("bun run gate", { gate: "am-i-done" })).toBe(true);
-    expect(rangeCanSatisfy(`^${VERSION}`, VERSION)).toBe(true);
-    expect(rangeCanSatisfy("^0.1.0", VERSION)).toBe(false);
-    expect(rangeCanSatisfy(`~${VERSION}`, VERSION)).toBe(true);
-    expect(rangeCanSatisfy(`>=${VERSION}`, VERSION)).toBe(true);
-    expect(rangeCanSatisfy("0.0.1", VERSION)).toBe(false);
-    expect(rangeCanSatisfy("*", VERSION)).toBe(true);
-    expect(rangeCanSatisfy("not-a-range", VERSION)).toBe(true);
-    expect(rangeCanSatisfy(">0.0.1", VERSION)).toBe(true);
-    expect(rangeCanSatisfy("<0.0.1", VERSION)).toBe(false);
-    expect(rangeCanSatisfy("<=0.0.1", VERSION)).toBe(false);
-    expect(rangeCanSatisfy("0.12", VERSION)).toBe(VERSION.startsWith("0.12"));
-    expect(rangeCanSatisfy("0", VERSION)).toBe(VERSION.startsWith("0."));
-    expect(rangeCanSatisfy("^0.0.1", "0.0.1")).toBe(true);
-    expect(rangeCanSatisfy("^0.0.1", "0.0.2")).toBe(false);
-    expect(rangeCanSatisfy("1.x", "1.2.3")).toBe(true);
-    expect(rangeCanSatisfy("not-a-version", "nope")).toBe(true);
-    expect(rangeIsBehind("^0.1.0", VERSION)).toBe(true);
-    expect(rangeIsBehind("9.0.0", VERSION)).toBe(false);
-    expect(rangeIsBehind(`^${VERSION}`, VERSION)).toBe(false);
+    expect(invokesGate("bun run am-i-done doctor", undefined)).toBe(false);
+    expect(invokesGate("bun run am-i-done init", undefined)).toBe(false);
+    expect(invokesGate("bun bin/am-i-done.ts doctor", undefined)).toBe(false);
+    expect(invokesGate("bun am-i-done", undefined)).toBe(true);
+    expect(invokesGate("bun run --silent am-i-done", undefined)).toBe(true);
+    expect(invokesGate("exec bun run am-i-done --pre-commit", undefined)).toBe(true);
+    expect(invokesGate("CI=1 bun run am-i-done", undefined)).toBe(true);
+    expect(invokesGate("am-i-done-other", undefined)).toBe(false);
+    expect(invokesGate("cat bin/am-i-done.ts", undefined)).toBe(false);
+    expect(invokesGate("./node_modules/.bin/am-i-done --ci", undefined)).toBe(true);
+    expect(invokesGate("bunx am-i-done", undefined)).toBe(true);
+    expect(invokesGate('bun run "am-i-done" --ci', undefined)).toBe(true);
+    expect(invokesGate("bun run --cwd . am-i-done", undefined)).toBe(true);
+    expect(invokesGate("bun run am-i-done", { "am-i-done": "echo skip" })).toBe(false);
+    expect(invokesGate("bun run loop", { loop: "bun run loop" })).toBe(false);
+    expect(rangeBehind("^0.1.0", VERSION)).toBe(true);
+    expect(rangeBehind("9.0.0", VERSION)).toBe(false);
+    expect(rangeBehind(`^${VERSION}`, VERSION)).toBe(false);
+    expect(rangeBehind(">= 0.1.0", VERSION)).toBe(false);
+    expect(rangeBehind(`^0.1.0 || ^${VERSION}`, VERSION)).toBe(false);
+    expect(rangeBehind("0.1.x", VERSION)).toBe(true);
+    expect(rangeBehind("^0", VERSION)).toBe(false);
   });
 });
 
