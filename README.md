@@ -43,6 +43,23 @@ The `am-i-done` script it adds is `bun install --frozen-lockfile --silent && am-
 checkout or worktree has no `node_modules`, so it has no `am-i-done` binary until it installs. With
 nothing to install, that install returns in milliseconds.
 
+## Reviewing a pull request
+
+This repository's own `review-pr` script runs an unshared-priors review: `claude` and `codex` each
+see the PR title, body, diff, `CLAUDE.md`, and a standing checklist, never the author's session and
+never each other's output.
+
+```sh
+bun run review-pr 12
+bun run review-pr 12 --post --repo example/repo --reviewers claude,codex
+```
+
+The report names the reviewed head SHA, each reviewer's verdict, material issues, and non-blocking
+notes, and ends with a machine-readable disposition (`PASS` or `CHANGES_REQUESTED`). Exit 0 means
+every reviewer returned `PASS` with no material issues. `--post` comments the report on the PR.
+Reviewers are told to block on material problems only, to treat nits as non-blocking, and to keep
+comments generic: this is a public repository.
+
 ## What it runs
 
 Stages, in an order derived from what each declares. The built-ins load where their tool is set up:

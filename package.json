@@ -56,7 +56,8 @@
     "typecheck": "bun check --no-script",
     "lint": "bun lint --no-script --fix --max-warnings 0 && bun fmt --no-script",
     "format": "bun fmt --no-script",
-    "test": "bun test"
+    "test": "bun test",
+    "review-pr": "bun scripts/review-pr.ts"
   },
   "dependencies": {
     "@typescript-eslint/types": "8.74.0",
