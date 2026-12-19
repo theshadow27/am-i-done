@@ -210,13 +210,11 @@ native import scanner, with no parser: `edges`, `importers(file)`, `closure(file
 Relative imports resolve the way TypeScript's bundler resolution does (`.js` written for `.ts`,
 `index` files); a workspace package resolves through Bun to the project file behind it.
 `import type` is not an edge, since it never runs. The built-in `no-import-cycles` uses it.
-Parsed imports and the resolved graph are cached under `.am-i-done` (or `[run] out_dir`), keyed on
-each file's content hash, Bun's version and `--conditions`, every `package.json`, every
-`tsconfig*.json` and `jsconfig*.json` on disk (including gitignored ones and every file they
-`extends`), and workspace links in every `node_modules`. An
-unchanged tree or a one-file edit does not re-parse the rest; a stale entry is never reused, so a
-cycle cannot hide. The cache is written only when that directory is gitignored, or the tree is not
-a git repository.
+Parsed imports are cached under `.am-i-done` (or `[run] out_dir`), keyed on each file's content
+hash and Bun's version. The resolved graph is built fresh every run, so a change to resolution
+(tsconfig, package manifests, workspace links, `--conditions`, a gitignored target) cannot hide a
+cycle. An unchanged tree or a one-file edit does not re-parse the rest. The cache is written only
+when that directory is gitignored, or the tree is not a git repository.
 
 **Timings.** Each rule's wall time is measured. `doing-it-wrong --timings` prints the breakdown.
 A rule slower than `[rules] slowRuleMs` (default 5000; 0 turns the warning off) is named with its

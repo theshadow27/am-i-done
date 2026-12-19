@@ -61,7 +61,7 @@ export function specHashes(
   const files = new Map(paths.map((p) => [p, cache.file(p, read(join(root, p)))]));
   const known = new Set(listed);
   const graph = cache.graph(files, known);
-  cache.save(files, known);
+  cache.save(files);
   const shared = sha(
     [
       `bun=${Bun.version}`,

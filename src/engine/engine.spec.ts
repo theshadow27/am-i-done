@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { mkdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { parseConfig } from "../config.js";
@@ -430,7 +430,7 @@ describe("rule timings and the graph cache", () => {
     expect(second.violations.map((v) => v.file)).toEqual(first.violations.map((v) => v.file));
     expect(graphCacheStats.parsed).toBe(0);
     expect(graphCacheStats.reusedImports).toBeGreaterThan(0);
-    expect(graphCacheStats.reusedEdges).toBeGreaterThan(0);
+    expect(graphCacheStats.resolved).toBeGreaterThan(0);
   });
 
   it("re-parses only the file that changed, and still finds a cycle the edit introduced", async () => {
@@ -592,5 +592,155 @@ describe("rule timings and the graph cache", () => {
     ).toEqual([]);
     const warm = warmCycles(root.path, ["--conditions=custom"]);
     expect(warm.exitCode).toBe(1);
+  });
+
+  it("finishes when workspace packages link to each other", async () => {
+    const { root, config } = project(
+      {
+        "packages/a/package.json": '{ "name": "a" }\n',
+        "packages/b/package.json": '{ "name": "b" }\n',
+        "packages/c/package.json": '{ "name": "c" }\n',
+        "src/a.ts": "export {};\n",
+      },
+      '[rules]\nrecommended = true\nskip = [{ id = "no-raw-temp", reason = "#1" }]\n',
+    );
+    using _ = root;
+    for (const [from, to] of [
+      ["a", "b"],
+      ["a", "c"],
+      ["b", "a"],
+      ["b", "c"],
+      ["c", "a"],
+      ["c", "b"],
+    ] as const) {
+      mkdirSync(join(root.path, "packages", from, "node_modules"), { recursive: true });
+      symlinkSync(join(root.path, "packages", to), join(root.path, "packages", from, "node_modules", to));
+    }
+    const started = Date.now();
+    const result = await runEngine(config, await loadRules(config), { today: TODAY, only: ["no-import-cycles"] });
+    expect(result.problems).toEqual([]);
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  it("finds a cycle after a symlinked node_modules is retargeted", async () => {
+    const { root, config } = project(
+      {
+        "store-a/lib/package.json": '{ "name": "lib", "main": "./index.ts" }\n',
+        "store-a/lib/index.ts": "export {};\n",
+        "store-b/lib/package.json": '{ "name": "lib", "main": "./index.ts" }\n',
+        "store-b/lib/index.ts": 'import "../../src/a";\n',
+        "src/a.ts": 'import "lib";\n',
+      },
+      '[rules]\nrecommended = true\nskip = [{ id = "no-raw-temp", reason = "#1" }]\n',
+    );
+    using _ = root;
+    symlinkSync(join(root.path, "store-a"), join(root.path, "node_modules"));
+    expect(
+      (await runEngine(config, await loadRules(config), { today: TODAY, only: ["no-import-cycles"] })).violations,
+    ).toEqual([]);
+    unlinkSync(join(root.path, "node_modules"));
+    symlinkSync(join(root.path, "store-b"), join(root.path, "node_modules"));
+    expect(warmCycles(root.path).exitCode).toBe(1);
+  });
+
+  it("finds a cycle after an installed package manifest changes", async () => {
+    const { root, config } = project(
+      {
+        "vendor/lib/package.json": '{ "name": "lib", "main": "./ok.ts" }\n',
+        "vendor/lib/ok.ts": "export {};\n",
+        "vendor/lib/cycle.ts": 'import "../../src/a";\n',
+        "src/a.ts": 'import "lib";\n',
+      },
+      '[rules]\nrecommended = true\nskip = [{ id = "no-raw-temp", reason = "#1" }]\n',
+    );
+    using _ = root;
+    mkdirSync(join(root.path, "node_modules"), { recursive: true });
+    symlinkSync(join(root.path, "vendor/lib"), join(root.path, "node_modules/lib"));
+    expect(
+      (await runEngine(config, await loadRules(config), { today: TODAY, only: ["no-import-cycles"] })).violations,
+    ).toEqual([]);
+    writeFileSync(join(root.path, "vendor/lib/package.json"), '{ "name": "lib", "main": "./cycle.ts" }\n');
+    expect(warmCycles(root.path).exitCode).toBe(1);
+  });
+
+  it("finds a cycle after a gitignored resolution target is removed", async () => {
+    const { root, config } = project(
+      {
+        "tsconfig.json":
+          '{ "compilerOptions": { "baseUrl": ".", "paths": { "lib": ["./shadow.ts", "./src/b.ts"] } } }\n',
+        ".gitignore": "shadow.ts\n.am-i-done/\n",
+        "shadow.ts": "export {};\n",
+        "src/b.ts": 'import "./a";\n',
+        "src/a.ts": 'import "lib";\n',
+      },
+      '[rules]\nrecommended = true\nskip = [{ id = "no-raw-temp", reason = "#1" }]\n',
+    );
+    using _ = root;
+    Bun.spawnSync(["git", "init", "-q"], { cwd: root.path, env: { PATH: process.env["PATH"] } });
+    expect(
+      (await runEngine(config, await loadRules(config), { today: TODAY, only: ["no-import-cycles"] })).violations,
+    ).toEqual([]);
+    unlinkSync(join(root.path, "shadow.ts"));
+    expect(warmCycles(root.path).exitCode).toBe(1);
+  });
+
+  it("finds a cycle after a parent tsconfig.json changes, and after a BOM-prefixed extends target changes", async () => {
+    const parent = tmpDir("parent-");
+    using _parent = parent;
+    const root = join(parent.path, "proj");
+    mkdirSync(join(root, "src/lib"), { recursive: true });
+    mkdirSync(join(root, "src/other"), { recursive: true });
+    writeFileSync(
+      join(parent.path, "tsconfig.json"),
+      '{ "compilerOptions": { "baseUrl": ".", "paths": { "@lib/*": ["./proj/src/other/*"] } } }\n',
+    );
+    writeFileSync(
+      join(root, "done.toml"),
+      '[rules]\nrecommended = true\nskip = [{ id = "no-raw-temp", reason = "#1" }]\n',
+    );
+    writeFileSync(join(root, "src/a.ts"), 'import "@lib/b";\n');
+    writeFileSync(join(root, "src/lib/b.ts"), 'import "../a";\n');
+    writeFileSync(join(root, "src/other/b.ts"), "export {};\n");
+    const config = parseConfig('[rules]\nrecommended = true\nskip = [{ id = "no-raw-temp", reason = "#1" }]\n', root);
+    expect(
+      (await runEngine(config, await loadRules(config), { today: TODAY, only: ["no-import-cycles"] })).violations,
+    ).toEqual([]);
+    writeFileSync(
+      join(parent.path, "tsconfig.json"),
+      '{ "compilerOptions": { "baseUrl": ".", "paths": { "@lib/*": ["./proj/src/lib/*"] } } }\n',
+    );
+    expect(warmCycles(root).exitCode).toBe(1);
+
+    const { root: bomRoot, config: bomConfig } = project(
+      {
+        "tsconfig.json": '\uFEFF{ "extends": "./base.json" }\n',
+        "base.json": '{ "compilerOptions": { "baseUrl": ".", "paths": { "@lib/*": ["./src/other/*"] } } }\n',
+        "src/a.ts": 'import "@lib/b";\n',
+        "src/lib/b.ts": 'import "../a";\n',
+        "src/other/b.ts": "export {};\n",
+      },
+      '[rules]\nrecommended = true\nskip = [{ id = "no-raw-temp", reason = "#1" }]\n',
+    );
+    using _bom = bomRoot;
+    expect(
+      (await runEngine(bomConfig, await loadRules(bomConfig), { today: TODAY, only: ["no-import-cycles"] })).violations,
+    ).toEqual([]);
+    writeFileSync(
+      join(bomRoot.path, "base.json"),
+      '{ "compilerOptions": { "baseUrl": ".", "paths": { "@lib/*": ["./src/lib/*"] } } }\n',
+    );
+    expect(warmCycles(bomRoot.path).exitCode).toBe(1);
+  });
+
+  it("does not crash on an unreadable tsconfig.json", async () => {
+    const { root, config } = project(
+      { "other/tsconfig.json": "{}\n", "src/a.ts": "export {};\n" },
+      '[rules]\nrecommended = true\nskip = [{ id = "no-raw-temp", reason = "#1" }]\n',
+    );
+    using _ = root;
+    chmodSync(join(root.path, "other/tsconfig.json"), 0);
+    const result = await runEngine(config, await loadRules(config), { today: TODAY, only: ["no-import-cycles"] });
+    chmodSync(join(root.path, "other/tsconfig.json"), 0o644);
+    expect(result.problems).toEqual([]);
   });
 });
