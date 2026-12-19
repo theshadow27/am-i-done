@@ -1,7 +1,17 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  type Dirent,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 
-import { nodeModulesFingerprint } from "../cache.js";
 import { fileHash, gitIn, sha } from "../fingerprint.js";
 import { fileMeta, rememberedImports } from "./files.js";
 import { graphFromResolved, type ImportGraph, type ResolvedImport, resolveImports } from "./graph.js";
@@ -13,9 +23,10 @@ import { type FileMeta, SCRIPT_EXTENSIONS } from "./rule.js";
  * Each file's imports are keyed on its content hash and Bun's version: a scanner change between
  * versions must not reuse yesterday's parse. Resolved edges also depend on the set of project
  * files (a new `index.ts` can make `./dir` resolve) and on every file that decides how a bare
- * specifier lands: `package.json`, every `tsconfig*.json` / `jsconfig*.json` and the configs they
- * `extends`, plus workspace links under `node_modules`. A mismatch drops the stale part, so a
- * cycle cannot hide behind yesterday's graph.
+ * specifier lands: `package.json`, every `tsconfig*.json` / `jsconfig*.json` (even when gitignored)
+ * and every file they `extends`, workspace links in every `node_modules`, and the `--conditions`
+ * flags Bun was started with. A mismatch drops the stale part, so a cycle cannot hide behind
+ * yesterday's graph.
  *
  * The cache lives under the run's `out_dir` (`.am-i-done` by default). It is written only when
  * that path is gitignored, or the tree is not a git repository, so a run never dirties the
@@ -24,7 +35,7 @@ import { type FileMeta, SCRIPT_EXTENSIONS } from "./rule.js";
  */
 
 export const GRAPH_CACHE_FILE = "import-graph.json";
-const VERSION = 2;
+const VERSION = 3;
 
 /** How the last load used the cache. Tests read this to see that a second run did not re-parse. */
 export const graphCacheStats = { parsed: 0, reusedImports: 0, reusedEdges: 0, resolved: 0 };
@@ -137,59 +148,158 @@ const extendsOf = (text: string): string[] => {
   }
 };
 
-/** The file an `extends` specifier names, if it exists. */
+const SKIP_WALK = new Set([".git", "node_modules", "dist", "build", "coverage", ".next", ".am-i-done"]);
+
+/** A regular file, following a symlink. Directories and unreadable paths are not hashed. */
+function isRegularFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** The file an `extends` specifier names, if it is a regular file. A directory means its tsconfig. */
 function resolveExtends(fromFile: string, spec: string, root: string): string | undefined {
   const candidates: string[] = [];
+  const add = (base: string) => {
+    candidates.push(base, `${base}.json`, join(base, "tsconfig.json"), join(base, "jsconfig.json"));
+  };
   if (spec.startsWith(".") || spec.startsWith("/")) {
-    const base = spec.startsWith("/") ? spec : join(dirname(fromFile), spec);
-    candidates.push(base, `${base}.json`, join(base, "tsconfig.json"));
+    add(spec.startsWith("/") ? spec : join(dirname(fromFile), spec));
   } else {
     try {
-      candidates.push(Bun.resolveSync(spec, dirname(fromFile)));
+      add(Bun.resolveSync(spec, dirname(fromFile)));
     } catch {
       // A package config that is not installed cannot change resolution.
     }
-    candidates.push(join(root, "node_modules", spec), join(root, "node_modules", spec, "tsconfig.json"));
+    add(join(root, "node_modules", spec));
     if (!spec.endsWith(".json")) candidates.push(join(root, "node_modules", `${spec}.json`));
   }
-  return candidates.find((path) => existsSync(path));
+  return candidates.find((path) => isRegularFile(path));
+}
+
+const configKey = (root: string, path: string): string =>
+  path.startsWith(root) ? relative(root, path) || basename(path) : path;
+
+/** Config files on disk, including ones git ignores. `listFiles` never sees those. */
+function configsOnDisk(root: string): string[] {
+  const found: string[] = [];
+  const walk = (dir: string, rel: string) => {
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (SKIP_WALK.has(entry.name)) continue;
+      const child = rel === "" ? entry.name : `${rel}/${entry.name}`;
+      if (entry.isDirectory()) walk(join(dir, entry.name), child);
+      else if (entry.isFile() && (entry.name === "package.json" || CONFIG_NAME.test(entry.name))) found.push(child);
+    }
+  };
+  if (existsSync(root)) walk(root, "");
+  return found;
 }
 
 /** Every config file resolution reads, including those reached through `extends`. */
 export function resolutionFiles(listed: readonly string[], root: string): string[] {
   const found = new Set<string>();
-  const queue = listed.filter((path) => {
+  const queue: string[] = [];
+  const enqueue = (path: string) => {
+    if (found.has(path)) return;
+    found.add(path);
+    queue.push(path);
+  };
+  for (const path of [...listed, ...configsOnDisk(root)]) {
     const base = basename(path);
-    return base === "package.json" || CONFIG_NAME.test(base);
-  });
-  for (const path of queue) found.add(path);
+    if (base === "package.json" || CONFIG_NAME.test(base)) enqueue(path);
+  }
   for (let path = queue.shift(); path !== undefined; path = queue.shift()) {
-    if (!CONFIG_NAME.test(basename(path))) continue;
-    const abs = join(root, path);
-    if (!existsSync(abs)) continue;
+    const abs = path.startsWith("/") ? path : join(root, path);
+    if (!isRegularFile(abs)) continue;
+    // An inherited config may have any name, so every file reached through extends is read.
+    if (basename(path) === "package.json") continue;
     for (const spec of extendsOf(readFileSync(abs, "utf8"))) {
       const target = resolveExtends(abs, spec, root);
       if (target === undefined) continue;
-      const key = target.startsWith(root) ? relative(root, target) : target;
-      if (found.has(key)) continue;
-      found.add(key);
-      queue.push(key);
+      enqueue(configKey(root, target));
     }
   }
   return [...found].sort();
 }
 
 /**
- * What bare-specifier resolution reads: Bun's version, every package.json, every tsconfig or
- * jsconfig (and the configs they extend), and workspace links under node_modules.
+ * Symlink targets in every `node_modules`, including nested workspace installs. The local skip's
+ * fingerprint only reads the root.
+ */
+export function workspaceLinks(root: string): string {
+  const lines: string[] = [];
+  const walk = (dir: string, rel: string) => {
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name === ".git") continue;
+      const child = rel === "" ? entry.name : `${rel}/${entry.name}`;
+      if (entry.name === "node_modules" && entry.isDirectory()) {
+        recordNodeModules(join(dir, entry.name), child, lines);
+        continue;
+      }
+      if (entry.isDirectory()) walk(join(dir, entry.name), child);
+    }
+  };
+  if (existsSync(root)) walk(root, "");
+  return sha(lines.join("\n"));
+}
+
+function recordNodeModules(dir: string, rel: string, lines: string[]): void {
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const abs = join(dir, entry.name);
+    const child = `${rel}/${entry.name}`;
+    if (entry.isSymbolicLink()) lines.push(`${child}->${readlinkSync(abs)}`);
+    else lines.push(child);
+    if (entry.name.startsWith("@") && entry.isDirectory()) {
+      recordNodeModules(abs, child, lines);
+      continue;
+    }
+    // A linked package may itself contain node_modules; record those links too.
+    if (entry.isDirectory() || entry.isSymbolicLink()) {
+      const nested = join(abs, "node_modules");
+      try {
+        if (statSync(nested).isDirectory()) recordNodeModules(nested, `${child}/node_modules`, lines);
+      } catch {
+        // No nested install.
+      }
+    }
+  }
+}
+
+/**
+ * What bare-specifier resolution reads: Bun's version and `--conditions`, every package.json,
+ * every tsconfig or jsconfig on disk (and the configs they extend), and workspace links.
  */
 export function resolutionConfig(listed: readonly string[], root: string): string {
   const names = resolutionFiles(listed, root);
   return sha(
     [
       `bun=${Bun.version}`,
-      `node_modules=${nodeModulesFingerprint(root)}`,
-      ...names.map((path) => `${path}=${fileHash(path.startsWith("/") ? path : join(root, path))}`),
+      `execArgv=${process.execArgv.join("\0")}`,
+      `links=${workspaceLinks(root)}`,
+      ...names.map((path) => {
+        const abs = path.startsWith("/") ? path : join(root, path);
+        return `${path}=${isRegularFile(abs) ? fileHash(abs) : "absent"}`;
+      }),
     ].join("\n"),
   );
 }
@@ -214,7 +324,9 @@ function readCache(root: string, outDir: string): Cache | undefined {
  */
 export function cacheWriteAllowed(root: string, outDir: string): boolean {
   const git = gitIn(root);
-  if (git.run(["rev-parse", "--is-inside-work-tree"]) !== "true") return true;
+  const inside = git.run(["rev-parse", "--is-inside-work-tree"]);
+  // A failed rev-parse is "not a repo" only when there is no .git; otherwise do not write.
+  if (inside !== "true") return inside === undefined && !existsSync(join(root, ".git"));
   const rel = relative(root, cachePath(root, outDir));
   return git.run(["check-ignore", "-q", "--", rel === "" ? GRAPH_CACHE_FILE : rel]) !== undefined;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { parseConfig } from "../config.js";
@@ -474,5 +474,123 @@ describe("rule timings and the graph cache", () => {
     );
     expect(warm.exitCode).toBe(1);
     expect(warm.stdout.toString() + warm.stderr.toString()).toContain("src/a.ts");
+  });
+
+  const warmCycles = (root: string, extra: string[] = []) =>
+    Bun.spawnSync(
+      ["bun", ...extra, join(import.meta.dir, "../../bin/doing-it-wrong.ts"), "--rule", "no-import-cycles"],
+      {
+        cwd: root,
+        env: { PATH: process.env["PATH"] },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+
+  it("does not crash when tsconfig extends a directory", async () => {
+    const { root, config } = project(
+      {
+        "tsconfig.json": '{ "extends": "./cfg" }\n',
+        "cfg/tsconfig.json": "{}\n",
+        "src/a.ts": "export {};\n",
+      },
+      '[rules]\nrecommended = true\nskip = [{ id = "no-raw-temp", reason = "#1" }]\n',
+    );
+    using _ = root;
+    const result = await runEngine(config, await loadRules(config), { today: TODAY, only: ["no-import-cycles"] });
+    expect(result.problems).toEqual([]);
+  });
+
+  it("invalidates the cache when a non-tsconfig extends target changes, and then finds the new cycle", async () => {
+    const { root, config } = project(
+      {
+        "tsconfig.json": '{ "extends": "./middle.json" }\n',
+        "middle.json": '{ "extends": "./base.json" }\n',
+        "base.json": '{ "compilerOptions": { "baseUrl": ".", "paths": { "@lib/*": ["./src/other/*"] } } }\n',
+        "src/a.ts": 'import "@lib/b";\n',
+        "src/lib/b.ts": 'import "../a";\n',
+        "src/other/b.ts": "export {};\n",
+      },
+      '[rules]\nrecommended = true\nskip = [{ id = "no-raw-temp", reason = "#1" }]\n',
+    );
+    using _ = root;
+    expect(
+      (await runEngine(config, await loadRules(config), { today: TODAY, only: ["no-import-cycles"] })).violations,
+    ).toEqual([]);
+    writeFileSync(
+      join(root.path, "base.json"),
+      '{ "compilerOptions": { "baseUrl": ".", "paths": { "@lib/*": ["./src/lib/*"] } } }\n',
+    );
+    const warm = warmCycles(root.path);
+    expect(warm.exitCode).toBe(1);
+    expect(warm.stdout.toString() + warm.stderr.toString()).toContain("src/a.ts");
+  });
+
+  it("invalidates the cache when a gitignored tsconfig.json changes, and then finds the new cycle", async () => {
+    const { root, config } = project(
+      {
+        "tsconfig.json": '{ "compilerOptions": { "baseUrl": ".", "paths": { "@lib/*": ["./src/other/*"] } } }\n',
+        ".gitignore": "tsconfig.json\n.am-i-done/\n",
+        "src/a.ts": 'import "@lib/b";\n',
+        "src/lib/b.ts": 'import "../a";\n',
+        "src/other/b.ts": "export {};\n",
+      },
+      '[rules]\nrecommended = true\nskip = [{ id = "no-raw-temp", reason = "#1" }]\n',
+    );
+    using _ = root;
+    Bun.spawnSync(["git", "init", "-q"], { cwd: root.path, env: { PATH: process.env["PATH"] } });
+    expect(
+      (await runEngine(config, await loadRules(config), { today: TODAY, only: ["no-import-cycles"] })).violations,
+    ).toEqual([]);
+    writeFileSync(
+      join(root.path, "tsconfig.json"),
+      '{ "compilerOptions": { "baseUrl": ".", "paths": { "@lib/*": ["./src/lib/*"] } } }\n',
+    );
+    const warm = warmCycles(root.path);
+    expect(warm.exitCode).toBe(1);
+  });
+
+  it("invalidates the cache when a nested node_modules link is retargeted, and then finds the new cycle", async () => {
+    const { root, config } = project(
+      {
+        "app/src/a.ts": 'import "lib";\n',
+        "pkg-a/package.json": '{ "name": "lib", "main": "./index.ts" }\n',
+        "pkg-a/index.ts": "export {};\n",
+        "pkg-b/package.json": '{ "name": "lib", "main": "./index.ts" }\n',
+        "pkg-b/index.ts": 'import "../app/src/a";\n',
+      },
+      '[rules]\nrecommended = true\nskip = [{ id = "no-raw-temp", reason = "#1" }]\n',
+    );
+    using _ = root;
+    mkdirSync(join(root.path, "app/node_modules"), { recursive: true });
+    symlinkSync(join(root.path, "pkg-a"), join(root.path, "app/node_modules/lib"));
+    expect(
+      (await runEngine(config, await loadRules(config), { today: TODAY, only: ["no-import-cycles"] })).violations,
+    ).toEqual([]);
+    unlinkSync(join(root.path, "app/node_modules/lib"));
+    symlinkSync(join(root.path, "pkg-b"), join(root.path, "app/node_modules/lib"));
+    const warm = warmCycles(root.path);
+    expect(warm.exitCode).toBe(1);
+  });
+
+  it("does not reuse edges resolved under different --conditions", async () => {
+    const { root, config } = project(
+      {
+        "vendor/lib/package.json":
+          '{ "name": "lib", "exports": { ".": { "custom": "./custom.ts", "default": "./default.ts" } } }\n',
+        "vendor/lib/default.ts": "export {};\n",
+        "vendor/lib/custom.ts": 'import "../../src/a";\n',
+        "src/a.ts": 'import "lib";\n',
+      },
+      '[rules]\nrecommended = true\nskip = [{ id = "no-raw-temp", reason = "#1" }]\n',
+    );
+    using _ = root;
+    mkdirSync(join(root.path, "node_modules"), { recursive: true });
+    symlinkSync(join(root.path, "vendor/lib"), join(root.path, "node_modules/lib"));
+    expect(
+      (await runEngine(config, await loadRules(config), { today: TODAY, only: ["no-import-cycles"] })).violations,
+    ).toEqual([]);
+    const warm = warmCycles(root.path, ["--conditions=custom"]);
+    expect(warm.exitCode).toBe(1);
   });
 });

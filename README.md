@@ -211,8 +211,9 @@ Relative imports resolve the way TypeScript's bundler resolution does (`.js` wri
 `index` files); a workspace package resolves through Bun to the project file behind it.
 `import type` is not an edge, since it never runs. The built-in `no-import-cycles` uses it.
 Parsed imports and the resolved graph are cached under `.am-i-done` (or `[run] out_dir`), keyed on
-each file's content hash, Bun's version, every `package.json`, every `tsconfig*.json` and
-`jsconfig*.json` (including configs they `extends`), and workspace links under `node_modules`. An
+each file's content hash, Bun's version and `--conditions`, every `package.json`, every
+`tsconfig*.json` and `jsconfig*.json` on disk (including gitignored ones and every file they
+`extends`), and workspace links in every `node_modules`. An
 unchanged tree or a one-file edit does not re-parse the rest; a stale entry is never reused, so a
 cycle cannot hide. The cache is written only when that directory is gitignored, or the tree is not
 a git repository.

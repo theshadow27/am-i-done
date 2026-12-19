@@ -1,5 +1,14 @@
 import { describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 
 import { tmpDir } from "../tmp.js";
@@ -83,13 +92,64 @@ describe("resolutionConfig", () => {
     expect(files).toContain("tsconfig.a.json");
     expect(files.some((p) => p.includes("@cfg/base"))).toBe(true);
     writeFileSync(join(dir.path, "tsconfig.broken.json"), "{");
-    expect(resolutionFiles(["tsconfig.broken.json"], dir.path)).toEqual(["tsconfig.broken.json"]);
+    expect(resolutionFiles(["tsconfig.broken.json"], dir.path)).toContain("tsconfig.broken.json");
     writeFileSync(join(dir.path, "tsconfig.plain.json"), '{ "extends": 1 }\n');
-    expect(resolutionFiles(["tsconfig.plain.json"], dir.path)).toEqual(["tsconfig.plain.json"]);
+    expect(resolutionFiles(["tsconfig.plain.json"], dir.path)).toContain("tsconfig.plain.json");
     mkdirSync(join(dir.path, "shared"));
     writeFileSync(join(dir.path, "shared/tsconfig.json"), "{}\n");
     writeFileSync(join(dir.path, "tsconfig.dir.json"), '{ "extends": "./shared" }\n');
-    expect(resolutionFiles(["tsconfig.dir.json"], dir.path).some((p) => p.includes("shared"))).toBe(true);
+    expect(resolutionFiles(["tsconfig.dir.json"], dir.path)).toContain("shared/tsconfig.json");
+    expect(resolutionFiles(["tsconfig.dir.json"], dir.path)).not.toContain("shared");
+  });
+
+  it("does not crash when extends names a directory, and follows a chain of any filename", () => {
+    using dir = tree({
+      "tsconfig.json": '{ "extends": "./cfg" }\n',
+      "cfg/tsconfig.json": '{ "extends": "../middle.json" }\n',
+      "middle.json": '{ "extends": "./common.json" }\n',
+      "common.json": '{ "compilerOptions": {} }\n',
+    });
+    expect(() => resolutionConfig(["tsconfig.json"], dir.path)).not.toThrow();
+    expect(resolutionFiles(["tsconfig.json"], dir.path)).toEqual([
+      "cfg/tsconfig.json",
+      "common.json",
+      "middle.json",
+      "tsconfig.json",
+    ]);
+    const before = resolutionConfig(["tsconfig.json"], dir.path);
+    writeFileSync(join(dir.path, "common.json"), '{ "compilerOptions": { "baseUrl": "." } }\n');
+    expect(resolutionConfig(["tsconfig.json"], dir.path)).not.toBe(before);
+  });
+
+  it("hashes a gitignored tsconfig.json", () => {
+    using dir = tree({ "tsconfig.json": "{}\n", "src/a.ts": "" });
+    Bun.spawnSync(["git", "init", "-q"], { cwd: dir.path, env: { PATH: process.env["PATH"] } });
+    writeFileSync(join(dir.path, ".gitignore"), "tsconfig.json\n");
+    const before = resolutionConfig(["src/a.ts"], dir.path);
+    writeFileSync(join(dir.path, "tsconfig.json"), '{ "compilerOptions": { "baseUrl": "." } }\n');
+    expect(resolutionConfig(["src/a.ts"], dir.path)).not.toBe(before);
+  });
+
+  it("changes when a nested node_modules link is retargeted", () => {
+    using dir = tree({ "app/src/a.ts": "", "pkg-a/index.ts": "", "pkg-b/index.ts": "" });
+    mkdirSync(join(dir.path, "app/node_modules"), { recursive: true });
+    symlinkSync(join(dir.path, "pkg-a"), join(dir.path, "app/node_modules/lib"));
+    const listed = ["app/src/a.ts", "pkg-a/index.ts", "pkg-b/index.ts"];
+    const before = resolutionConfig(listed, dir.path);
+    unlinkSync(join(dir.path, "app/node_modules/lib"));
+    symlinkSync(join(dir.path, "pkg-b"), join(dir.path, "app/node_modules/lib"));
+    expect(resolutionConfig(listed, dir.path)).not.toBe(before);
+  });
+
+  it("treats a missing or unreadable root as having no config files or links", () => {
+    expect(resolutionFiles([], "/no/such/am-i-done-root")).toEqual([]);
+    using dir = tree({ "note.txt": "x\n" });
+    expect(resolutionFiles([], join(dir.path, "note.txt"))).toEqual([]);
+    expect(resolutionConfig([], join(dir.path, "note.txt"))).toEqual(expect.any(String));
+    mkdirSync(join(dir.path, "node_modules"));
+    chmodSync(join(dir.path, "node_modules"), 0);
+    expect(resolutionConfig([], dir.path)).toEqual(expect.any(String));
+    chmodSync(join(dir.path, "node_modules"), 0o755);
   });
 });
 
@@ -187,33 +247,33 @@ describe("openGraphCache", () => {
       "not json",
       "[]",
       JSON.stringify({ version: 0, bun: "x", config: "c", known: "k", files: {} }),
-      JSON.stringify({ version: 2, bun: 1, config: "c", known: "k", files: {} }),
-      JSON.stringify({ version: 2, bun: "x", config: 1, known: "k", files: {} }),
-      JSON.stringify({ version: 2, bun: "x", config: "c", known: 1, files: {} }),
-      JSON.stringify({ version: 2, bun: "x", config: "c", known: "k", files: [] }),
+      JSON.stringify({ version: 3, bun: 1, config: "c", known: "k", files: {} }),
+      JSON.stringify({ version: 3, bun: "x", config: 1, known: "k", files: {} }),
+      JSON.stringify({ version: 3, bun: "x", config: "c", known: 1, files: {} }),
+      JSON.stringify({ version: 3, bun: "x", config: "c", known: "k", files: [] }),
       JSON.stringify({
-        version: 2,
+        version: 3,
         bun: "x",
         config: "c",
         known: "k",
         files: { "src/a.ts": { hash: 1, imports: [] } },
       }),
       JSON.stringify({
-        version: 2,
+        version: 3,
         bun: "x",
         config: "c",
         known: "k",
         files: { "src/a.ts": { hash: "h", imports: [1] } },
       }),
       JSON.stringify({
-        version: 2,
+        version: 3,
         bun: "x",
         config: "c",
         known: "k",
         files: { "src/a.ts": { hash: "h", imports: [], edges: [{ to: 1, specifier: "./b" }] } },
       }),
       JSON.stringify({
-        version: 2,
+        version: 3,
         bun: "x",
         config: "c",
         known: "k",
