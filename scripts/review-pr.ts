@@ -12,6 +12,13 @@ import { tmpDir, tmpFile } from "../src/tmp.js";
  * PR title, body, diff, the repo's CLAUDE.md, and a standing checklist — never the author's session
  * and never another reviewer's output. Overall PASS requires every reviewer to return PASS with no
  * material issues.
+ *
+ * Isolation: both CLIs run in an empty temporary directory, with an allowlisted environment and
+ * per-run nonce framing around untrusted PR text. Claude is started with `--tools ""` and
+ * `--strict-mcp-config`. Codex has no no-tools mode beyond `codex exec --sandbox read-only`, and
+ * Claude still needs `$HOME` so an existing OAuth login can be read. `--post` is for trusted
+ * maintainer pull requests; do not post a review of an untrusted external pull request without a
+ * human reading it first.
  */
 
 export const USAGE = `Usage: bun run review-pr <pr-number> [options]
@@ -98,6 +105,7 @@ export interface ReviewerReport {
   verdict: Disposition;
   material: string[];
   nits: string[];
+  summary?: string;
   failure?: string;
   raw: string;
 }
@@ -298,6 +306,8 @@ export function reviewerArgv(id: ReviewerId, lastMessagePath?: string): string[]
         "read-only",
         "--skip-git-repo-check",
         "--ignore-user-config",
+        "-c",
+        "mcp_servers={}",
         "--output-last-message",
         lastMessagePath,
         "-",
@@ -342,6 +352,7 @@ function reportFromJson(id: ReviewerId, value: unknown, raw: string): ReviewerRe
     verdict: blocked || verdict === "CHANGES_REQUESTED" ? "CHANGES_REQUESTED" : "PASS",
     material,
     nits,
+    summary: record["summary"],
     raw,
   };
 }
@@ -382,21 +393,25 @@ function hasDuplicateKeys(text: string): boolean {
   const skipWs = () => {
     while (i < text.length && /\s/.test(text[i] ?? "")) i += 1;
   };
-  const readString = (): string => {
+  const readString = (): string | undefined => {
+    const start = i;
     i += 1;
-    let out = "";
     while (i < text.length) {
       const ch = text[i] ?? "";
       i += 1;
       if (ch === "\\") {
-        out += text[i] ?? "";
         i += 1;
         continue;
       }
-      if (ch === '"') return out;
-      out += ch;
+      if (ch === '"') {
+        try {
+          return JSON.parse(text.slice(start, i)) as string;
+        } catch {
+          return undefined;
+        }
+      }
     }
-    return out;
+    return undefined;
   };
   while (i < text.length) {
     skipWs();
@@ -418,6 +433,7 @@ function hasDuplicateKeys(text: string): boolean {
     }
     if (ch === '"') {
       const value = readString();
+      if (value === undefined) return true;
       skipWs();
       if (text[i] === ":") {
         const keys = stack.at(-1);
@@ -481,12 +497,17 @@ export function formatReport(result: ReviewResult): string {
   for (const reviewer of reviewers) {
     const verdict = reviewer.failure === undefined ? reviewer.verdict : `FAILED (${reviewer.verdict})`;
     lines.push(`| ${reviewer.id} | ${verdict} | ${reviewer.material.length} | ${reviewer.nits.length} |`);
+    if (reviewer.summary !== undefined) lines.push("", `${reviewer.id}: ${safeReportText(reviewer.summary)}`);
   }
   lines.push("", "## Material issues", "");
-  const material = reviewers.flatMap((reviewer) => reviewer.material.map((issue) => `- **${reviewer.id}:** ${issue}`));
+  const material = reviewers.flatMap((reviewer) =>
+    reviewer.material.map((issue) => `- **${reviewer.id}:** ${safeReportText(issue)}`),
+  );
   lines.push(material.length === 0 ? "None." : material.join("\n"));
   lines.push("", "## Non-blocking notes", "");
-  const nits = reviewers.flatMap((reviewer) => reviewer.nits.map((nit) => `- **${reviewer.id}:** ${nit}`));
+  const nits = reviewers.flatMap((reviewer) =>
+    reviewer.nits.map((nit) => `- **${reviewer.id}:** ${safeReportText(nit)}`),
+  );
   lines.push(nits.length === 0 ? "None." : nits.join("\n"));
   const machine = {
     disposition,
@@ -495,8 +516,9 @@ export function formatReport(result: ReviewResult): string {
     reviewers: reviewers.map((reviewer) => ({
       id: reviewer.id,
       verdict: reviewer.verdict,
-      material: reviewer.material,
-      nits: reviewer.nits,
+      ...(reviewer.summary === undefined ? {} : { summary: safeReportText(reviewer.summary) }),
+      material: reviewer.material.map((issue) => safeReportText(issue)),
+      nits: reviewer.nits.map((nit) => safeReportText(nit)),
       ...(reviewer.failure === undefined ? {} : { failure: reviewer.failure }),
     })),
   };
@@ -560,7 +582,8 @@ export async function fetchPullRequest(pr: number, repo: string | undefined, io:
   const diffFail = commandFailure(diff, "gh pr diff", GH_TIMEOUT_MS);
   if (diffFail !== undefined) throw new Error(diffFail);
   const targetRepo = repo ?? repoFromUrl(url);
-  const checklist = targetRepo === undefined ? undefined : await fetchChecklist(targetRepo, baseRefName, io);
+  if (targetRepo === undefined) throw new Error("could not resolve the target repository for CLAUDE.md");
+  const checklist = await fetchChecklist(targetRepo, baseRefName, io);
   const pull: PullRequest = {
     number,
     title,
@@ -582,22 +605,29 @@ export function repoFromUrl(url: string): string | undefined {
 
 async function fetchChecklist(repo: string, baseRefName: string, io: ReviewIo): Promise<string | undefined> {
   const result = await io.run(
-    ["gh", "api", `repos/${repo}/contents/CLAUDE.md?ref=${encodeURIComponent(baseRefName)}`],
+    ["gh", "api", "-i", `repos/${repo}/contents/CLAUDE.md?ref=${encodeURIComponent(baseRefName)}`],
     { cwd: io.cwd, env: io.env, timeoutMs: GH_TIMEOUT_MS },
   );
-  if (isNotFound(result)) return undefined;
   if (result.aborted) throw new Error(`gh api CLAUDE.md timed out after ${GH_TIMEOUT_MS}ms`);
   if (result.error !== undefined) throw new Error("gh api CLAUDE.md failed to start");
-  if (result.code !== 0) throw new Error(`gh api CLAUDE.md exited ${result.code ?? "without a code"}`);
-  const decoded = decodeGithubContent(result.output);
+  const status = httpStatus(result.output);
+  if (status === 404) return undefined;
+  if (result.code !== 0 || status !== 200)
+    throw new Error(`gh api CLAUDE.md exited ${result.code ?? "without a code"}`);
+  const decoded = decodeGithubContent(httpBody(result.output));
   if (decoded === undefined) throw new Error("gh api CLAUDE.md returned an undecodable response");
   return decoded;
 }
 
-function isNotFound(result: CommandResult): boolean {
-  if (result.code === 0 || result.aborted || result.error !== undefined) return false;
-  const text = `${result.output}\n${result.stderr ?? ""}`;
-  return /\b404\b/.test(text) || /not found/i.test(text);
+/** The status from `gh api -i`, which prints the HTTP status line before the body. */
+export function httpStatus(raw: string): number | undefined {
+  const match = /^HTTP\/\S+\s+(\d{3})\b/m.exec(raw);
+  return match === null ? undefined : Number(match[1]);
+}
+
+export function httpBody(raw: string): string {
+  const split = raw.search(/\r?\n\r?\n/);
+  return split === -1 ? raw : raw.slice(split).trim();
 }
 
 export function decodeGithubContent(raw: string): string | undefined {
