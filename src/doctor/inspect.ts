@@ -8,18 +8,15 @@ import type { DoctorSnapshot, PackageManifest, TextFile } from "./types.js";
 const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const TEST = /\.(?:spec|test)\.[^/.]+$/;
 const WORKFLOW = /^\.github\/workflows\/[^/]+\.ya?ml$/;
-const IGNORED_TREE = /^(?:fixtures|samples|templates)\//;
+const IGNORED_TREE = /(?:^|\/)(?:fixtures|samples|templates)\//;
 /** Instruction and skill docs only: product source and settings JSON are not agent workflow. */
 const AGENT_FILE =
   /(?:^|\/)(?:CLAUDE|AGENTS)\.md$|^\.claude\/.+\.md$|^\.cursor\/rules\/|^\.github\/copilot-instructions\.md$|^skills\/.+\.md$/;
-const REVIEW_FILE =
-  /^scripts\/review-pr\.[^/]+$|^\.claude\/skills\/[^/]*review[^/]*$|^skills\/[^/]*review[^/]*$|^\.cursor\/skills\/[^/]*review[^/]*$/;
+const REVIEW_FILE = /^scripts\/review-pr\.[^/]+$|(?:^|\/)skills\/[^/]*review[^/]*(?:\/|$)/;
 const ESLINT = /(?:^|\/)(?:eslint\.config\.[^/]+|\.eslintrc(?:\.[^/]+)?)$/;
 const PRETTIER = /(?:^|\/)(?:\.prettierrc(?:\.[^/]+)?|prettier\.config\.[^/]+)$/;
 const RULE = /(?:^|\/)scripts\/rules\/[^/]+\.rule\.ts$/;
 const HOOK = /^(?:\.githooks|\.husky)\/(?:pre-commit|pre-push)$|^lefthook\.ya?ml$/;
-const ZOD_VALUE_IMPORT = /(?:^|\n)\s*import\s+(?!type\b)[\s\S]*?from\s+["']zod(?:\/v4)?["']/;
-const ZOD_SCHEMA = /\bz\.(?:object|string|number|enum|union|array|discriminatedUnion)\s*\(/;
 const TMP_PRELOAD = /^(?:am-i-done\/tmp\/preload|am-i-done\/tmp-preload|(?:.*\/)?tmp-preload\.[cm]?[jt]s)$/;
 
 /** The directory doctor will scan. A missing path, or a file, is unreadable as a target. */
@@ -73,8 +70,8 @@ export function inspect(root: string): DoctorSnapshot {
     agentFiles: readMatching(root, projectFiles, AGENT_FILE),
     reviewFiles: readMatching(root, projectFiles, REVIEW_FILE),
     hookFiles: readMatching(root, files, HOOK),
-    sourceFileCount: files.filter((file) => SOURCE.test(file) && !TEST.test(file)).length,
-    testFileCount: files.filter((file) => TEST.test(file)).length,
+    sourceFileCount: projectFiles.filter((file) => SOURCE.test(file) && !TEST.test(file)).length,
+    testFileCount: projectFiles.filter((file) => TEST.test(file)).length,
     hasTsconfig: files.includes("tsconfig.json"),
     biomeConfig: files.includes("biome.json")
       ? "biome.json"
@@ -84,9 +81,11 @@ export function inspect(root: string): DoctorSnapshot {
     hasEslint: projectFiles.some((file) => ESLINT.test(file)),
     hasPrettier:
       projectFiles.some((file) => PRETTIER.test(file)) ||
-      manifests.some(
-        (manifest) => "prettier" in allDeps(manifest) || manifest.scripts?.["format"]?.includes("prettier") === true,
-      ),
+      manifests
+        .filter((manifest) => !IGNORED_TREE.test(manifest.path))
+        .some(
+          (manifest) => "prettier" in allDeps(manifest) || manifest.scripts?.["format"]?.includes("prettier") === true,
+        ),
     hasProjectRules: projectFiles.some((file) => RULE.test(file)),
     sharedZodTypes: detectsSharedZodTypes(root, files, manifests, rootManifest),
     resolvedAmIDone: resolvedVersion(root),
@@ -191,7 +190,27 @@ function detectsSharedZodTypes(
 
 function definesZodSchemas(root: string, path: string): boolean {
   const text = stripComments(readFileSync(join(root, path), "utf8"));
-  return ZOD_VALUE_IMPORT.test(text) && ZOD_SCHEMA.test(text);
+  return zodBindings(text).some((binding) =>
+    new RegExp(`\\b${binding}\\.(?:object|string|number|enum|union|array|discriminatedUnion)\\s*\\(`).test(text),
+  );
+}
+
+/** Local names bound by a value import of `zod` or `zod/v4`. */
+export function zodBindings(text: string): string[] {
+  const names: string[] = [];
+  const named = /import\s+(?!type\b)\{([^}]+)\}\s+from\s+["']zod(?:\/v4)?["']/g;
+  for (const match of text.matchAll(named)) {
+    for (const part of (match[1] ?? "").split(",")) {
+      const piece = part.trim();
+      if (piece === "" || piece.startsWith("type ")) continue;
+      const alias = /\bas\s+([A-Za-z_$][\w$]*)$/.exec(piece);
+      const local = alias?.[1] ?? /^([A-Za-z_$][\w$]*)$/.exec(piece)?.[1];
+      if (local !== undefined) names.push(local);
+    }
+  }
+  const star = /import\s+\*\s+as\s+([A-Za-z_$][\w$]*)\s+from\s+["']zod(?:\/v4)?["']/g;
+  for (const match of text.matchAll(star)) if (match[1] !== undefined) names.push(match[1]);
+  return names;
 }
 
 function stripComments(text: string): string {
@@ -277,7 +296,7 @@ export function lockfileVersion(text: string): string | undefined {
   if (typeof packages !== "object" || packages === null) return undefined;
   const entry = (packages as Record<string, unknown>)["am-i-done"];
   const id = Array.isArray(entry) ? entry[0] : undefined;
-  return typeof id === "string" ? /^am-i-done@(\d+\.\d+\.\d+)/.exec(id)?.[1] : undefined;
+  return typeof id === "string" ? /^am-i-done@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/.exec(id)?.[1] : undefined;
 }
 
 function currentVersion(): string {

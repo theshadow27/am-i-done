@@ -227,11 +227,39 @@ function outdatedPackage(snapshot: DoctorSnapshot): DoctorFinding[] {
 
 /** True when `spec` cannot resolve to `current` and sits entirely below it. */
 export function rangeBehind(spec: string, current: string): boolean {
-  if (/^(?:workspace|file|link|github):/.test(spec.trim())) return false;
-  if (Bun.semver.satisfies(current, spec)) return false;
-  const min = /(\d+\.\d+\.\d+)/.exec(spec)?.[1];
-  if (min === undefined) return true;
-  return Bun.semver.order(min, current) < 0;
+  const trimmed = spec.trim();
+  if (!isSemverSpec(trimmed)) return false;
+  if (Bun.semver.satisfies(current, trimmed)) return false;
+  // A range that still accepts a newer release is not behind this one.
+  for (const probe of newerProbes(current)) {
+    if (Bun.semver.satisfies(probe, trimmed)) return false;
+  }
+  return versionsIn(trimmed).some(
+    (version) => Bun.semver.order(version, current) < 0 && Bun.semver.satisfies(version, trimmed),
+  );
+}
+
+function isSemverSpec(spec: string): boolean {
+  if (spec === "" || /^(?:workspace|file|link|github|catalog|npm|git\+|https?):/.test(spec)) return false;
+  return /[\d*]/.test(spec) || /^(?:latest|x)$/i.test(spec);
+}
+
+function versionsIn(spec: string): string[] {
+  const found = new Set(["0.0.0", "0.0.1"]);
+  for (const match of spec.matchAll(/\d+(?:\.\d+){0,2}(?:-[0-9A-Za-z.-]+)?/g)) {
+    const parts = (match[0] ?? "").split("-")[0]?.split(".") ?? [];
+    found.add(`${parts[0] ?? "0"}.${parts[1] ?? "0"}.${parts[2] ?? "0"}`);
+  }
+  return [...found];
+}
+
+function newerProbes(current: string): string[] {
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(current);
+  if (match === null) return ["9999.0.0"];
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const patch = Number(match[3]);
+  return [`${major}.${minor}.${patch + 1}`, `${major}.${minor + 1}.0`, `${major + 1}.0.0`, "9999.0.0"];
 }
 
 function outdatedFinding(snapshot: DoctorSnapshot, detected: string): DoctorFinding {
@@ -357,7 +385,12 @@ function missingBunFmt(snapshot: DoctorSnapshot): DoctorFinding[] {
 
 function missingTsconfig(snapshot: DoctorSnapshot): DoctorFinding[] {
   if (snapshot.hasTsconfig || snapshot.sourceFileCount === 0) return [];
-  const typed = snapshot.files.some((file) => /\.(?:ts|tsx|mts|cts)$/.test(file) && !/\.(?:spec|test)\./.test(file));
+  const typed = snapshot.files.some(
+    (file) =>
+      !/(?:^|\/)(?:fixtures|samples|templates)\//.test(file) &&
+      /\.(?:ts|tsx|mts|cts)$/.test(file) &&
+      !/\.(?:spec|test)\./.test(file),
+  );
   if (!typed) return [];
   return [
     finding(
@@ -503,7 +536,7 @@ function silentSkips(path: string, text: string): string[] {
       const window: string[] = [];
       for (const line of stripped.slice(index, index + 6)) {
         window.push(line);
-        if (/^\s*fi\b/.test(line)) break;
+        if (/^\s*fi\b/.test(line) || /\bfi\b/.test(line)) break;
       }
       if (window.some((line) => /\bexit\s+0\b/.test(line)))
         hits.push(`${path}:${index + 1} exits 0 when a credential is empty`);
@@ -645,12 +678,13 @@ function older(left: string, right: string): boolean {
 }
 
 function documentsGate(text: string): boolean {
-  if (/\bdefinition of done\b/i.test(text)) return true;
-  return /(?:^|[^\w./-])(?:bun(?:x|\s+run)?\s+)?am-i-done(?!\s+(?:doctor|init)\b)/im.test(text);
+  return /(?:^|[^\w./-])(?:bun(?:x|\s+run(?:\s+--[\w-]+)*)?\s+)?am-i-done(?![\w./-])(?!\s+(?:doctor|init)\b)/im.test(
+    text,
+  );
 }
 
 function credentialRef(line: string): boolean {
-  return /secrets\.|secrets\[|\b(?:GH_TOKEN|GITHUB_TOKEN|NPM_TOKEN|NPM_.*|.*_TOKEN|.*_KEY|.*_SECRET|.*CREDENTIAL.*)\b/.test(
+  return /secrets\.|secrets\[|\b(?:TOKEN|SECRET|API_KEY|GH_TOKEN|GITHUB_TOKEN|NPM_TOKEN|.*_TOKEN|.*_KEY|.*_SECRET|.*CREDENTIAL.*)\b/.test(
     line,
   );
 }

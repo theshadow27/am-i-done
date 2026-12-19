@@ -31,7 +31,7 @@ function segmentInvokesGate(segment: string, scripts: Record<string, string> | u
   if (tokens.length === 0) return false;
   const head = tokens[0] ?? "";
   if (head === "echo" || head === "printf" || head === "cat") return false;
-  if (isGateBinary(head)) return gateArgs(tokens.slice(1));
+  if (isGateBinary(head)) return gateInvocation(tokens.slice(1), scripts, seen);
   if (head === "bunx" || (head === "bun" && tokens[1] === "x")) {
     const start = head === "bunx" ? 1 : 2;
     const at = skipFlags(tokens, start);
@@ -52,8 +52,22 @@ function segmentInvokesGate(segment: string, scripts: Record<string, string> | u
     return resolveScript(name, args, scripts, seen);
   }
   const target = tokens[afterBun] ?? "";
-  if (isGateBinary(target) || isGateEntry(target)) return gateArgs(tokens.slice(afterBun + 1));
+  if (isGateEntry(target)) return gateArgs(tokens.slice(afterBun + 1));
+  if (isGateBinary(target)) return gateInvocation(tokens.slice(afterBun + 1), scripts, seen);
   return false;
+}
+
+function gateInvocation(
+  args: readonly string[],
+  scripts: Record<string, string> | undefined,
+  seen: Set<string>,
+): boolean {
+  if (!gateArgs(args)) return false;
+  // Inside the am-i-done script itself, the binary is the gate; resolving again would recurse.
+  if (seen.has("am-i-done")) return true;
+  if (scripts !== undefined && Object.hasOwn(scripts, "am-i-done"))
+    return resolveScript("am-i-done", args, scripts, seen);
+  return true;
 }
 
 function resolveScript(
@@ -62,9 +76,9 @@ function resolveScript(
   scripts: Record<string, string> | undefined,
   seen: Set<string>,
 ): boolean {
-  if (!gateArgs(args) || scripts === undefined || seen.has(name)) return false;
+  if (!gateArgs(args) || scripts === undefined || seen.has(name) || !Object.hasOwn(scripts, name)) return false;
   const body = scripts[name];
-  if (body === undefined) return false;
+  if (typeof body !== "string") return false;
   seen.add(name);
   return invokesGate(body, scripts, seen);
 }
@@ -79,6 +93,7 @@ function isGateEntry(token: string): boolean {
 
 /** doctor and init are not the gate; flags such as `--pre-commit` are. */
 function gateArgs(args: readonly string[]): boolean {
+  if (args.some((arg) => arg === "--help" || arg === "-h")) return false;
   const first = args.find((arg) => !arg.startsWith("-"));
   return first !== "doctor" && first !== "init";
 }
@@ -101,10 +116,40 @@ function skipFlags(tokens: readonly string[], start: number): number {
 }
 
 function splitSegments(command: string): string[] {
-  return command
-    .split(/\n|&&|\|\||;/)
-    .map((part) => part.trim())
-    .filter((part) => part !== "");
+  const segments: string[] = [];
+  let current = "";
+  let quote: '"' | "'" | undefined;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i] ?? "";
+    if (quote !== undefined) {
+      current += ch;
+      if (ch === quote) quote = undefined;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === "#" && (current === "" || /\s$/.test(current))) {
+      while (i + 1 < command.length && command[i + 1] !== "\n") i++;
+      continue;
+    }
+    if (ch === "\n" || ch === ";") {
+      if (current.trim() !== "") segments.push(current.trim());
+      current = "";
+      continue;
+    }
+    if ((ch === "&" || ch === "|") && command[i + 1] === ch) {
+      if (current.trim() !== "") segments.push(current.trim());
+      current = "";
+      i++;
+      continue;
+    }
+    current += ch;
+  }
+  if (current.trim() !== "") segments.push(current.trim());
+  return segments;
 }
 
 export function shellTokens(input: string): string[] {

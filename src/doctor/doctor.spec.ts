@@ -193,6 +193,7 @@ describe("inspect", () => {
     expect(bunfigHas(parseBunfig("lint = false\n").data, "lint")).toBe(false);
     expect(lockfileVersion("not json")).toBeUndefined();
     expect(lockfileVersion('{"packages":{"@example/am-i-done":["@example/am-i-done@0.1.0"]}}')).toBeUndefined();
+    expect(lockfileVersion('{"packages":{"am-i-done":["am-i-done@0.4.0-beta.1"]}}')).toBe("0.4.0-beta.1");
   });
 });
 
@@ -406,7 +407,8 @@ describe("detector precision", () => {
         devDependencies: { "am-i-done": VERSION },
       }),
       "packages/types/package.json": JSON.stringify({ name: "@example/types", dependencies: { zod: "4.0.0" } }),
-      "packages/types/src/index.ts": 'import { z } from "zod";\nexport const Order = z.object({ id: z.string() });\n',
+      "packages/types/src/index.ts":
+        'import { z as schema } from "zod";\nexport const Order = schema.object({ id: schema.string() });\n',
       "packages/api/package.json": JSON.stringify({ name: "api", dependencies: { hono: "4.0.0" } }),
       "packages/web/package.json": JSON.stringify({ name: "web", dependencies: { react: "19.0.0" } }),
       "scripts/rules/layers.rule.ts": "export default {};\n",
@@ -604,6 +606,50 @@ jobs:
     });
     expect(ids(specOnly.path)).toContain("monorepo-missing-zod-types");
   });
+
+  it("accepts a nested review skill and rejects tmp-only or bun-test definitions of done", () => {
+    using nested = tmpDir();
+    const files = wellConfigured();
+    delete files["skills/review.md"];
+    writeTree(nested.path, {
+      ...files,
+      ".claude/skills/review/SKILL.md": REVIEW_SKILL,
+    });
+    expect(ids(nested.path)).not.toContain("missing-review-skill");
+
+    using tmpOnly = tmpDir();
+    writeTree(tmpOnly.path, {
+      ...wellConfigured(),
+      "CLAUDE.md": "Temp files come from `am-i-done/tmp`. The definition of done is bun test.\n",
+    });
+    expect(ids(tmpOnly.path)).toContain("agent-omit-definition-of-done");
+  });
+
+  it("detects a standalone TOKEN skip and ignores a sample-only TypeScript tree", () => {
+    using token = tmpDir();
+    writeTree(token.path, {
+      ...wellConfigured(),
+      ".github/workflows/nightly.yml": `jobs:
+  scan:
+    steps:
+      - run: |
+          if [ -z "$TOKEN" ]; then
+            exit 0
+          fi
+`,
+    });
+    expect(ids(token.path)).toContain("ci-silent-skip");
+
+    using sample = tmpDir();
+    writeTree(sample.path, {
+      "package.json": JSON.stringify({ name: "host", packageManager: "bun@1.5.0" }),
+      "samples/demo/package.json": JSON.stringify({ name: "demo", devDependencies: { prettier: "3.0.0" } }),
+      "samples/demo/src/index.ts": "export {};\n",
+    });
+    const found = ids(sample.path);
+    expect(found).not.toContain("missing-tsconfig");
+    expect(found).not.toContain("legacy-linter");
+  });
 });
 
 describe("helpers", () => {
@@ -635,6 +681,18 @@ describe("helpers", () => {
     expect(rangeBehind(`^0.1.0 || ^${VERSION}`, VERSION)).toBe(false);
     expect(rangeBehind("0.1.x", VERSION)).toBe(true);
     expect(rangeBehind("^0", VERSION)).toBe(false);
+    expect(rangeBehind("^9", VERSION)).toBe(false);
+    expect(rangeBehind("~9.1", VERSION)).toBe(false);
+    expect(rangeBehind(">=1", VERSION)).toBe(false);
+    expect(rangeBehind("9.x", VERSION)).toBe(false);
+    expect(rangeBehind("catalog:", VERSION)).toBe(false);
+    expect(rangeBehind("latest", VERSION)).toBe(false);
+    expect(invokesGate("am-i-done --help", undefined)).toBe(false);
+    expect(invokesGate("echo 'example && am-i-done'", undefined)).toBe(false);
+    expect(invokesGate("echo skip # && am-i-done", undefined)).toBe(false);
+    expect(invokesGate("# am-i-done\nbun run am-i-done", undefined)).toBe(true);
+    expect(invokesGate("bun am-i-done", { "am-i-done": "echo skip" })).toBe(false);
+    expect(invokesGate("bun run constructor", { test: "bun test" })).toBe(false);
   });
 });
 
