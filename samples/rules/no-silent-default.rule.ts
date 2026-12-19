@@ -15,8 +15,9 @@ import { type Ast, type Rule, type TSESTree, walk } from "am-i-done";
  *
  * A default that is the contract carries a decision, not a suppression:
  * `// default-ok: absent means none by contract` on the expression's start line, the operator
- * line, or the fallback line, or on the standalone line immediately above one of those. A trailing
- * marker does not cover the next line. The reason after the colon is required; a bare
+ * line, or the fallback line, or on the line immediately above one of those when nothing but
+ * whitespace comes before `//`. Only that single-line form counts; a block comment does not.
+ * A trailing marker does not cover the next line. The reason after the colon is required; a bare
  * `// default-ok:` still flags. Deliberately not caught: a default stored in a variable and used
  * later, a default passed to a call that is not a conversion, `|| false` / `|| []` / `|| ""`,
  * `?? 1` and other non-listed fallbacks, and test files, where a stand-in zero is usually fixture
@@ -119,16 +120,10 @@ function flowsIntoUse(node: Expr): boolean {
   return false;
 }
 
-/** Whether `line` holds only whitespace and comments, so a marker there can cover the next line. */
-function commentsOnly(line: number, lines: readonly string[], comments: readonly TSESTree.Comment[]): boolean {
-  const chars = [...(lines[line - 1] ?? "")];
-  for (const comment of comments) {
-    if (comment.loc.end.line < line || comment.loc.start.line > line) continue;
-    const start = comment.loc.start.line === line ? comment.loc.start.column : 0;
-    const end = comment.loc.end.line === line ? comment.loc.end.column : chars.length;
-    for (let i = start; i < end && i < chars.length; i++) chars[i] = " ";
-  }
-  return chars.join("").trim() === "";
+/** Whether `//` is the first thing on its line, so the marker can cover the line below. */
+function standalone(comment: TSESTree.Comment, lines: readonly string[]): boolean {
+  const text = lines[comment.loc.start.line - 1] ?? "";
+  return text.slice(0, comment.loc.start.column).trim() === "";
 }
 
 /** 1-based line of `offset` in `content`. */
@@ -180,15 +175,16 @@ function operatorLine(
   return lineAt(content, found);
 }
 
-/** A `default-ok:` comment with a non-empty reason, on this line or a standalone line above. */
+/** A single-line `// default-ok:` comment with a non-empty reason, on this line or the line above. */
 function decided(comments: readonly TSESTree.Comment[], lines: readonly string[], line: number): boolean {
   return comments.some((comment) => {
+    if (comment.type !== "Line") return false;
     const match = MARKER.exec(comment.value);
     if (match === null) return false;
-    const reason = (match[1] ?? "").replace(/\*\/\s*$/, "").trim();
+    const reason = (match[1] ?? "").trim();
     if (reason === "") return false;
     if (comment.loc.start.line === line) return true;
-    return comment.loc.end.line === line - 1 && commentsOnly(comment.loc.end.line, lines, comments);
+    return comment.loc.start.line === line - 1 && standalone(comment, lines);
   });
 }
 

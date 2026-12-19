@@ -1,8 +1,10 @@
-// @expect 1
-declare const first: number | undefined;
-declare const second: number | undefined;
+// @expect 3
+export function leak(x?: number, y?: number): number {
+  const a = (x ?? 0) + 1; /* default-ok: x is optional
+  */
+  return y ?? 0;
+}
 
-export function h(): number {
-  /* default-ok: first is optional */ const a = (first ?? 0) + 1;
-  return second ?? 0;
+export function sameLineBlock(x?: number): number {
+  return (x ?? 0) + 1; /* default-ok: x is optional */
 }

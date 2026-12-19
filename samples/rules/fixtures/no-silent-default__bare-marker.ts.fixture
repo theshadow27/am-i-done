@@ -30,6 +30,6 @@ export function later(): number {
 }
 
 export function stillBare(): number {
-  /* default-ok: */
+  // default-ok:
   return count ?? 0;
 }

@@ -10,11 +10,11 @@ export function previous(): number {
   return count ?? 0;
 }
 
-export function block(): string {
-  /* default-ok: empty label is the documented fallback */
+export function previousLabel(): string {
+  // default-ok: empty label is the documented fallback
   return label ?? "";
 }
 
-export function sameLineBlock(): number {
-  return count || 0; /* default-ok: the or-zero form is required by the encoder */
+export function trailingOr(): number {
+  return count || 0; // default-ok: the or-zero form is required by the encoder
 }
