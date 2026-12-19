@@ -1,7 +1,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+
 import type { Parser } from "./ast.js";
-import { type Evaluation, evaluate, wantsTests, workspace } from "./evaluate.js";
+import { evaluate, type Evaluation, wantsTests, workspace } from "./evaluate.js";
 import { fileMeta, matchesAny } from "./files.js";
 import type { FileMeta, Rule } from "./rule.js";
 

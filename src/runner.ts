@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { availableParallelism, loadavg } from "node:os";
+
 import { bufferedLogger, formatDuration, type Style } from "./log.js";
 import { describeFindings, scanOutput } from "./output-guard.js";
 import { schedule } from "./scheduler.js";

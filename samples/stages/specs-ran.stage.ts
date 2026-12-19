@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { type Stage, type StageOptions, type StageResult, spawnCaptured } from "am-i-done";
+
+import { spawnCaptured, type Stage, type StageOptions, type StageResult } from "am-i-done";
 import { tmpFile } from "am-i-done/tmp";
 
 /**

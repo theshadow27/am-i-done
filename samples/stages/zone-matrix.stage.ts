@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { type Stage, type StageOptions, type StageResult, spawnCaptured } from "am-i-done";
+
+import { spawnCaptured, type Stage, type StageOptions, type StageResult } from "am-i-done";
 
 /**
  * Date code that is right in one time zone and wrong in another passes every run on the machine it

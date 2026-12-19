@@ -1,5 +1,6 @@
 import { relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
+
 import { loadConfig } from "../config.js";
 import { loadRules, runEngine } from "../engine/engine.js";
 import { formatCatalog, formatResult, SHOWN_PER_RULE } from "../engine/report.js";

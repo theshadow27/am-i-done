@@ -1,4 +1,5 @@
 import { dirname, join, normalize, relative } from "node:path";
+
 import { type FileMeta, SCRIPT_EXTENSION_ORDER } from "./rule.js";
 
 /**

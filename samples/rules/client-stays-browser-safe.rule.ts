@@ -1,4 +1,5 @@
 import { builtinModules } from "node:module";
+
 import type { Rule, TSESTree } from "am-i-done";
 import { walk } from "am-i-done";
 

@@ -1,0 +1,5 @@
+// @expect 2
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const noReason = value as any;
+// eslint-disable-next-line no-console -- unrelated rule
+const otherRule = value as any;

@@ -1,12 +1,14 @@
 import { existsSync } from "node:fs";
 import { basename, join, relative } from "node:path";
+
 import { z } from "zod";
+
 import { type Config, DEFAULT_INCLUDE } from "../config.js";
 import { ID, loadModules } from "../modules.js";
 import { today } from "../today.js";
 import { warnUntilProblems, warnUntilSchema } from "../waivers.js";
 import { chooseParser, loadParser, type Parser } from "./ast.js";
-import { evaluate, type Workspace, wantsTests, workspace } from "./evaluate.js";
+import { evaluate, wantsTests, type Workspace, workspace } from "./evaluate.js";
 import { fileMeta, listFiles, matchesAny } from "./files.js";
 import { checkFixtures, FIXTURE_DIR, loadFixtures } from "./fixtures.js";
 import type { FileMeta, Rule, Violation } from "./rule.js";

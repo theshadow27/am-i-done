@@ -1,4 +1,5 @@
 import { join } from "node:path";
+
 import { maskComments, maskNonCode } from "../engine/mask.js";
 import { position, type Rule, snippetAt } from "../engine/rule.js";
 

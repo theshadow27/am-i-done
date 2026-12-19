@@ -1,6 +1,8 @@
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+
 import { z } from "zod";
+
 import { citesIssue } from "./waivers.js";
 
 export const CONFIG_FILE = "done.toml";
@@ -125,7 +127,9 @@ export function parseConfig(text: string, root: string): Config {
   try {
     raw = Bun.TOML.parse(text);
   } catch (error) {
-    throw new Error(`${CONFIG_FILE} is not valid TOML: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`${CONFIG_FILE} is not valid TOML: ${error instanceof Error ? error.message : String(error)}`, {
+      cause: error,
+    });
   }
   const parsed = schema.safeParse(raw);
   const problems = parsed.success

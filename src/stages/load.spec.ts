@@ -1,11 +1,14 @@
 import { describe, expect, it } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+
 import { parseConfig } from "../config.js";
 import { tmpDir } from "../tmp.js";
 import { today } from "../today.js";
 import type { StageOptions } from "../types.js";
 import { addDays } from "../waivers.js";
+import bunFmt from "./builtin/bun-fmt.stage.js";
+import bunLint from "./builtin/bun-lint.stage.js";
 import bunVersion, { bunPin } from "./builtin/bun-version.stage.js";
 import lint from "./builtin/lint.stage.js";
 import typecheck from "./builtin/typecheck.stage.js";
@@ -135,7 +138,15 @@ describe("planStages", () => {
     using dir = tmpDir();
     writeFileSync(join(dir.path, "tsconfig.json"), "{}");
     const { all } = await planStages(parseConfig("", dir.path), "default", BUILTIN_DIR);
-    expect(all.map((s) => s.id).sort()).toEqual(["bun-version", "lint", "rules", "test", "typecheck"]);
+    expect(all.map((s) => s.id).sort()).toEqual([
+      "bun-fmt",
+      "bun-lint",
+      "bun-version",
+      "lint",
+      "rules",
+      "test",
+      "typecheck",
+    ]);
   });
 });
 
@@ -169,10 +180,15 @@ describe("built-in stages", () => {
     using dir = tmpDir();
     expect(typecheck.enabled(dir.path)).toBe("no tsconfig.json");
     expect(lint.enabled(dir.path)).toBe("no biome.json");
+    expect(bunLint.enabled(dir.path)).toBe("no [lint] in bunfig.toml");
+    expect(bunFmt.enabled(dir.path)).toBe("no [fmt] in bunfig.toml");
     writeFileSync(join(dir.path, "tsconfig.json"), "{}");
     writeFileSync(join(dir.path, "biome.jsonc"), "{}");
+    writeFileSync(join(dir.path, "bunfig.toml"), "[lint]\n[fmt]\n");
     expect(typecheck.enabled(dir.path)).toBe(true);
     expect(lint.enabled(dir.path)).toBe(true);
+    expect(bunLint.enabled(dir.path)).toBe(true);
+    expect(bunFmt.enabled(dir.path)).toBe(true);
   });
 
   it("lint fixes locally, and only checks in CI and before a commit", () => {
@@ -181,6 +197,21 @@ describe("built-in stages", () => {
     for (const filter of [lint.sh, lint.ai]) {
       expect(filter(at("default"))).toBe(true);
       expect(filter(at("pre-commit"))).toMatchObject({ args: ["."] });
+    }
+  });
+
+  it("bun-lint and bun-fmt fix locally, and only check in CI and before a commit", () => {
+    const lintAt = (mode: string) => ({ args: ["--fix", "."], mode }) as StageOptions;
+    expect(bunLint.ci(lintAt("ci"))).toMatchObject({ args: ["."] });
+    for (const filter of [bunLint.sh, bunLint.ai]) {
+      expect(filter(lintAt("default"))).toBe(true);
+      expect(filter(lintAt("pre-commit"))).toMatchObject({ args: ["."] });
+    }
+    const fmtAt = (mode: string) => ({ args: ["."], mode }) as StageOptions;
+    expect(bunFmt.ci(fmtAt("ci"))).toMatchObject({ args: ["--check", "."] });
+    for (const filter of [bunFmt.sh, bunFmt.ai]) {
+      expect(filter(fmtAt("default"))).toBe(true);
+      expect(filter(fmtAt("pre-push"))).toMatchObject({ args: ["--check", "."] });
     }
   });
 });

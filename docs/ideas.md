@@ -61,7 +61,7 @@ is welcome: see [samples/README.md](../samples/README.md) for what a sample must
 - **agent-call-model**: a brief under `.claude/` that launches a subagent without naming its model,
   which then inherits the session's (usually the most expensive) model.
 - **agent-no-foreign-checkout**: an agent definition with shell access must say not to `git
-  checkout`, `switch`, `reset` or `stash` in a checkout it does not own. Parse the frontmatter; no
+checkout`, `switch`, `reset` or `stash` in a checkout it does not own. Parse the frontmatter; no
   `tools:` list means every tool.
 - **placeholder-values**: `"Unknown"`, `"N/A"` or `"TBD"` written as data, which hides a failed
   lookup as a value.

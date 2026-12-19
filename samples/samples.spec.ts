@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { join } from "node:path";
+
 import { parseConfig } from "../src/config.js";
 import { loadParser, type Parser } from "../src/engine/ast.js";
 import { loadRules, runEngine } from "../src/engine/engine.js";

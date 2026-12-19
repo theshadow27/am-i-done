@@ -62,7 +62,7 @@ function lex(source: string, { jsx = false }: MaskOptions): Lexed {
 
 function lexOnce(source: string, jsx: boolean): Lexed {
   const lexer = new Lexer(source, jsx);
-  for (let i = 0; i < source.length; ) i = lexer.step(i);
+  for (let i = 0; i < source.length;) i = lexer.step(i);
   return { code: lexer.code.join(""), comments: lexer.comments.join("") };
 }
 

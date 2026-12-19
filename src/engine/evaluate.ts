@@ -1,4 +1,4 @@
-import { type Ast, type Parser, parseLoaded } from "./ast.js";
+import { type Ast, parseLoaded, type Parser } from "./ast.js";
 import { buildGraph, type ImportGraph } from "./graph.js";
 import { jsxIn, maskComments, maskNonCode, maskNonComments } from "./mask.js";
 import {

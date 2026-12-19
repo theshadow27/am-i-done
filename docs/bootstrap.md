@@ -14,8 +14,8 @@ bunx am-i-done init            # done.toml, package.json scripts, .gitignore; ne
 bun run doing-it-wrong         # the rules alone, before anything else
 ```
 
-Start with the rules, not the stages. The built-in stages (bun-version, lint, rules, typecheck,
-test) need no setup and rarely need changing. The built-in rules are where the work is: on an
+Start with the rules, not the stages. The built-in stages (bun-version, lint, bun-lint, bun-fmt,
+rules, typecheck, test) need no setup beyond the tool's own config, and rarely need changing. The built-in rules are where the work is: on an
 existing codebase they find things in the first minutes, and most of what they find is real. In
 the projects this guide comes from:
 
@@ -43,6 +43,8 @@ covered below, but the place is never "the gate was red on day one".
 | ----------- | ------------------------------------------------------------------------------------- | ---------------------------------------- |
 | bun-version | checks the running Bun is `packageManager`'s                                          | package.json pins `bun@x.y.z`            |
 | lint        | `biome check --write --error-on-warnings` (check-only in CI, pre-commit and pre-push) | there is a biome.json                    |
+| bun-lint    | `bun lint --max-warnings 0` (`--fix` locally; check-only in CI, pre-commit, pre-push) | bunfig.toml has `[lint]`                 |
+| bun-fmt     | `bun fmt` (writes locally; `--check` in CI, pre-commit and pre-push)                  | bunfig.toml has `[fmt]`                  |
 | rules       | the rule engine                                                                       | always                                   |
 | typecheck   | `bun check --no-script`                                                               | there is a tsconfig.json                 |
 | test        | `bun test`, with a per-spec cache locally                                             | always; a project with no specs fails it |
@@ -166,6 +168,7 @@ few check scripts, maybe a rule engine. Moving it over:
 
    The steps map to stages. The behaviour around them is what has no direct equivalent, and is what
    gets lost.
+
 2. **Delete what the package does.** Typically:
    - the runner itself: modes, deadlines, process-group reaping, the agent log file;
    - the rule engine;
@@ -205,8 +208,8 @@ few check scripts, maybe a rule engine. Moving it over:
 
 ## 6. When a file cannot follow the rules
 
-- **Generated files:** list them in `[rules] exclude`, mirroring biome.json's ignores. They are build
-  output, so this is not loosening.
+- **Generated files:** list them in `[rules] exclude`, mirroring the linter's ignores (`biome.json`,
+  or `ignorePatterns` in bunfig.toml). They are build output, so this is not loosening.
 - **A project's own temp helper** (the one file that makes temp directories by hand, for the rest
   to use) gets one file waiver: `// doing-it-wrong-ignore-file no-raw-temp: <why> (#issue)`.
 - **A file that cannot carry a comment** (JSON, a published package whose comments are checked for
@@ -219,9 +222,10 @@ few check scripts, maybe a rule engine. Moving it over:
   untouched, so the port does not need that review. The edits that move the waivers back into the
   files go in a follow-up the owner reviews.
 - **A file that already waives the same thing its own way:** a `biome-ignore` with a reason for
-  Biome's `noExplicitAny` already waives an `as any`, and `no-as-any` honours it. Where a built-in
-  rule disagrees with a waiver the project already has, report it to the package rather than add
-  a second one on the same line.
+  Biome's `noExplicitAny`, or an `eslint-disable-next-line` with a reason for
+  `@typescript-eslint/no-explicit-any`, already waives an `as any`, and `no-as-any` honours both.
+  Where a built-in rule disagrees with a waiver the project already has, report it to the package
+  rather than add a second one on the same line.
 - **A project whose waivers are permanent, reasoned exceptions,** not debt:
   `[suppression] require_issue = false` keeps the reason and drops the issue. Every other check
   stays (missing reason, unused suppression). Choose it deliberately and write down why.

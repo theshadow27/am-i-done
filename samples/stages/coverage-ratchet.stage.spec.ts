@@ -1,11 +1,13 @@
 import { describe, expect, it } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+
 import type { StageOptions } from "am-i-done";
 import { tmpDir } from "am-i-done/tmp";
+
 import ratchet, {
-  type Coverage,
   compare,
+  type Coverage,
   DEFAULT_FLOOR,
   parseLcov,
   raise,

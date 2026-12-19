@@ -1,5 +1,6 @@
 import { isBuiltin } from "node:module";
 import { posix } from "node:path";
+
 import { type FileMeta, type Rule, type TSESTree, walk } from "am-i-done";
 
 /**

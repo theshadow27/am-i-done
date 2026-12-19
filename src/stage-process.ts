@@ -1,4 +1,5 @@
 import { writeFileSync } from "node:fs";
+
 import { consoleLogger } from "./log.js";
 import type { Context, Logger, Stage, StageResult } from "./types.js";
 

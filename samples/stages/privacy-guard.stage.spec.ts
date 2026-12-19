@@ -1,8 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+
 import type { StageOptions } from "am-i-done";
 import { tmpDir } from "am-i-done/tmp";
+
 import stage from "./privacy-guard.stage.js";
 
 // Built at run time so this spec holds no path of its own to match.

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+
 import type { Stage } from "../../types.js";
 
 /** `package.json`'s `packageManager` when it names Bun, else `undefined`. */

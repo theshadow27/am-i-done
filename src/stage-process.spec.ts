@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
-import { describeThrown, resultOf, runStageCall, type StageCall, stageArgv } from "./stage-process.js";
+
+import { describeThrown, resultOf, runStageCall, stageArgv, type StageCall } from "./stage-process.js";
 import { recordingLogger } from "./testing.js";
 import { tmpDir } from "./tmp.js";
 

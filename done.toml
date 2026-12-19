@@ -2,23 +2,23 @@
 # Reference: https://github.com/theshadow27/am-i-done#configuration
 
 [run]
-deadline_seconds = 1200   # the whole run; 0 disables
-timeout_seconds = 300     # each stage, unless it sets timeoutMs
-rerun = "diagnose"        # a failure is run again to see if it repeats, and fails either way ("off", "pass")
+deadline_seconds = 1200 # the whole run; 0 disables
+timeout_seconds = 300 # each stage, unless it sets timeoutMs
+rerun = "diagnose" # a failure is run again to see if it repeats, and fails either way ("off", "pass")
 
 [stages]
-recommended = true        # bun-version, typecheck, lint, rules, test: each where its tool is set up
+recommended = true # bun-version, typecheck, lint, bun-lint, bun-fmt, rules, test: each where its tool is set up
 dirs = ["scripts/stages"] # this project's *.stage.ts
 # modes = { lint = ["default", "ci"] }   # a built-in stage's modes, in place of its own
 # skip = [{ id = "lint", reason = "<why>, until #<issue>" }]
 
 [rules]
-recommended = true        # the built-in rules (doing-it-wrong --list)
-dirs = ["scripts/rules"]  # this project's *.rule.ts, with fixtures in scripts/rules/fixtures/
+recommended = true # the built-in rules (doing-it-wrong --list)
+dirs = ["scripts/rules"] # this project's *.rule.ts, with fixtures in scripts/rules/fixtures/
 # skip = [{ id = "no-as-any", reason = "<why>, until #<issue>" }]
 
 [suppression]
-require_issue = true      # every waiver cites an issue: // doing-it-wrong-ignore <rule>: <reason> (#<issue>)
+require_issue = true # every waiver cites an issue: // doing-it-wrong-ignore <rule>: <reason> (#<issue>)
 # A file that cannot carry that comment (generated, JSON) is waived here instead:
 # [[suppression.waive]]
 # rule = "<id>"
@@ -27,4 +27,4 @@ require_issue = true      # every waiver cites an issue: // doing-it-wrong-ignor
 # reason = "<why> (#<issue>)"
 
 [cache]
-skip = true               # a local rerun of an unchanged tree is skipped; never in CI
+skip = true # a local rerun of an unchanged tree is skipped; never in CI

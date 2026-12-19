@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+
 import type { Stage } from "../types.js";
 import { order } from "./order.js";
 

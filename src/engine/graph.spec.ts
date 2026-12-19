@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+
 import { tmpDir } from "../tmp.js";
 import { fileMeta } from "./files.js";
 import { buildGraph, components, findCycles, resolveRelative } from "./graph.js";

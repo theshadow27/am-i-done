@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+
 import * as api from "./index.js";
 
 describe("the public API", () => {
