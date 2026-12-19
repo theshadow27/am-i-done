@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative } from "node:path";
 
-import { sha } from "../fingerprint.js";
+import { nodeModulesFingerprint } from "../cache.js";
+import { fileHash, gitIn, sha } from "../fingerprint.js";
 import { fileMeta, rememberedImports } from "./files.js";
 import { graphFromResolved, type ImportGraph, type ResolvedImport, resolveImports } from "./graph.js";
 import { type FileMeta, SCRIPT_EXTENSIONS } from "./rule.js";
@@ -9,17 +10,21 @@ import { type FileMeta, SCRIPT_EXTENSIONS } from "./rule.js";
 /**
  * Parsed imports and the resolved graph, reused across runs.
  *
- * Each file's imports are keyed on its content hash. Resolved edges also depend on the set of
- * project files (a new `index.ts` can make `./dir` resolve) and on the files that decide how a
- * bare specifier lands (`tsconfig.json`, every `package.json`) plus Bun's version. A mismatch
- * drops the stale part: a cached edge is never used for a file whose hash, or whose resolution
- * inputs, have changed, so a cycle cannot hide behind yesterday's graph.
+ * Each file's imports are keyed on its content hash and Bun's version: a scanner change between
+ * versions must not reuse yesterday's parse. Resolved edges also depend on the set of project
+ * files (a new `index.ts` can make `./dir` resolve) and on every file that decides how a bare
+ * specifier lands: `package.json`, every `tsconfig*.json` / `jsconfig*.json` and the configs they
+ * `extends`, plus workspace links under `node_modules`. A mismatch drops the stale part, so a
+ * cycle cannot hide behind yesterday's graph.
  *
- * The cache lives under the run's `out_dir` (`.am-i-done` by default), which git ignores.
+ * The cache lives under the run's `out_dir` (`.am-i-done` by default). It is written only when
+ * that path is gitignored, or the tree is not a git repository, so a run never dirties the
+ * working tree. Writes go to a sibling temp file and rename, so a concurrent reader never sees
+ * a half-written cache.
  */
 
 export const GRAPH_CACHE_FILE = "import-graph.json";
-const VERSION = 1;
+const VERSION = 2;
 
 /** How the last load used the cache. Tests read this to see that a second run did not re-parse. */
 export const graphCacheStats = { parsed: 0, reusedImports: 0, reusedEdges: 0, resolved: 0 };
@@ -78,14 +83,114 @@ function parseCache(text: string): Cache | undefined {
   }
 }
 
-/** `tsconfig.json` and every `package.json`: what bare-specifier resolution reads. */
-export function resolutionConfig(listed: readonly string[], root: string): string {
-  const names = listed.filter((path) => {
+const CONFIG_NAME = /^(?:tsconfig|jsconfig).*\.json$/;
+
+/** Strip JSONC comments and trailing commas so `extends` can be read from a tsconfig. */
+export function stripJsonc(text: string): string {
+  let out = "";
+  let i = 0;
+  let inStr = false;
+  while (i < text.length) {
+    const c = text[i] as string;
+    if (inStr) {
+      out += c;
+      if (c === "\\") {
+        out += text[i + 1] ?? "";
+        i += 2;
+        continue;
+      }
+      if (c === '"') inStr = false;
+      i++;
+      continue;
+    }
+    if (c === '"') {
+      inStr = true;
+      out += c;
+      i++;
+      continue;
+    }
+    if (c === "/" && text[i + 1] === "/") {
+      while (i < text.length && text[i] !== "\n") i++;
+      continue;
+    }
+    if (c === "/" && text[i + 1] === "*") {
+      i += 2;
+      while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) i++;
+      i += 2;
+      continue;
+    }
+    out += c;
+    i++;
+  }
+  return out.replace(/,\s*([}\]])/g, "$1");
+}
+
+const extendsOf = (text: string): string[] => {
+  try {
+    const raw: unknown = JSON.parse(stripJsonc(text));
+    if (!isRecord(raw)) return [];
+    const value = raw["extends"];
+    if (typeof value === "string") return [value];
+    return isStringArray(value) ? value : [];
+  } catch {
+    return [];
+  }
+};
+
+/** The file an `extends` specifier names, if it exists. */
+function resolveExtends(fromFile: string, spec: string, root: string): string | undefined {
+  const candidates: string[] = [];
+  if (spec.startsWith(".") || spec.startsWith("/")) {
+    const base = spec.startsWith("/") ? spec : join(dirname(fromFile), spec);
+    candidates.push(base, `${base}.json`, join(base, "tsconfig.json"));
+  } else {
+    try {
+      candidates.push(Bun.resolveSync(spec, dirname(fromFile)));
+    } catch {
+      // A package config that is not installed cannot change resolution.
+    }
+    candidates.push(join(root, "node_modules", spec), join(root, "node_modules", spec, "tsconfig.json"));
+    if (!spec.endsWith(".json")) candidates.push(join(root, "node_modules", `${spec}.json`));
+  }
+  return candidates.find((path) => existsSync(path));
+}
+
+/** Every config file resolution reads, including those reached through `extends`. */
+export function resolutionFiles(listed: readonly string[], root: string): string[] {
+  const found = new Set<string>();
+  const queue = listed.filter((path) => {
     const base = basename(path);
-    return base === "package.json" || base === "tsconfig.json";
+    return base === "package.json" || CONFIG_NAME.test(base);
   });
+  for (const path of queue) found.add(path);
+  for (let path = queue.shift(); path !== undefined; path = queue.shift()) {
+    if (!CONFIG_NAME.test(basename(path))) continue;
+    const abs = join(root, path);
+    if (!existsSync(abs)) continue;
+    for (const spec of extendsOf(readFileSync(abs, "utf8"))) {
+      const target = resolveExtends(abs, spec, root);
+      if (target === undefined) continue;
+      const key = target.startsWith(root) ? relative(root, target) : target;
+      if (found.has(key)) continue;
+      found.add(key);
+      queue.push(key);
+    }
+  }
+  return [...found].sort();
+}
+
+/**
+ * What bare-specifier resolution reads: Bun's version, every package.json, every tsconfig or
+ * jsconfig (and the configs they extend), and workspace links under node_modules.
+ */
+export function resolutionConfig(listed: readonly string[], root: string): string {
+  const names = resolutionFiles(listed, root);
   return sha(
-    [`bun=${Bun.version}`, ...names.map((path) => `${path}=${sha(readFileSync(join(root, path)))}`)].join("\n"),
+    [
+      `bun=${Bun.version}`,
+      `node_modules=${nodeModulesFingerprint(root)}`,
+      ...names.map((path) => `${path}=${fileHash(path.startsWith("/") ? path : join(root, path))}`),
+    ].join("\n"),
   );
 }
 
@@ -103,11 +208,31 @@ function readCache(root: string, outDir: string): Cache | undefined {
   }
 }
 
+/**
+ * Whether writing the cache would leave an untracked file git does not ignore. Outside a git
+ * repository there is no working tree to dirty.
+ */
+export function cacheWriteAllowed(root: string, outDir: string): boolean {
+  const git = gitIn(root);
+  if (git.run(["rev-parse", "--is-inside-work-tree"]) !== "true") return true;
+  const rel = relative(root, cachePath(root, outDir));
+  return git.run(["check-ignore", "-q", "--", rel === "" ? GRAPH_CACHE_FILE : rel]) !== undefined;
+}
+
 function writeCache(root: string, outDir: string, cache: Cache): void {
+  if (!cacheWriteAllowed(root, outDir)) return;
+  const dest = cachePath(root, outDir);
+  const tmp = `${dest}.${process.pid}.tmp`;
   try {
     mkdirSync(join(root, outDir), { recursive: true });
-    writeFileSync(cachePath(root, outDir), `${JSON.stringify(cache)}\n`);
+    writeFileSync(tmp, `${JSON.stringify(cache)}\n`);
+    renameSync(tmp, dest);
   } catch {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      // The temp file may never have been created.
+    }
     // The cache is an optimisation: a run that cannot write it still checks the tree.
   }
 }
@@ -121,11 +246,13 @@ export interface GraphCache {
   save(files: ReadonlyMap<string, FileMeta>, known?: ReadonlySet<string>): void;
 }
 
-/** Open the cache for this tree. A missing or unreadable file is a cold start, not a failure. */
+/** Open the cache for this tree. A missing, unreadable, or other-Bun cache is a cold start. */
 export function openGraphCache(root: string, outDir: string, listed: readonly string[]): GraphCache {
-  const previous = readCache(root, outDir);
+  const loaded = readCache(root, outDir);
+  // Imports come from Bun's scanner: a cache written by another Bun is not trusted at all.
+  const previous = loaded !== undefined && loaded.bun === Bun.version ? loaded : undefined;
   const config = resolutionConfig(listed, root);
-  const configMatches = previous !== undefined && previous.bun === Bun.version && previous.config === config;
+  const configMatches = previous !== undefined && previous.config === config;
   let built: { known: string; resolved: Map<string, ResolvedImport[]> } | undefined;
 
   return {
@@ -142,7 +269,7 @@ export function openGraphCache(root: string, outDir: string, listed: readonly st
     graph(files, known = new Set(files.keys())) {
       const knownKey = knownHash(known);
       const edgesReusable = configMatches && previous !== undefined && previous.known === knownKey;
-      const resolved = new Map<string, ResolvedImport[]>();
+      const reused = new Map<string, ResolvedImport[]>();
       const stale = new Map<string, FileMeta>();
       for (const file of files.values()) {
         const hash = sha(file.content);
@@ -156,14 +283,18 @@ export function openGraphCache(root: string, outDir: string, listed: readonly st
           edges.every((edge) => known.has(edge.to))
         ) {
           graphCacheStats.reusedEdges++;
-          resolved.set(file.relativePath, edges);
+          reused.set(file.relativePath, edges);
         } else {
           stale.set(file.relativePath, file);
         }
       }
-      if (stale.size > 0) {
-        graphCacheStats.resolved += stale.size;
-        for (const [path, edges] of resolveImports(root, stale, known)) resolved.set(path, edges);
+      const fresh = stale.size > 0 ? resolveImports(root, stale, known) : new Map<string, ResolvedImport[]>();
+      if (stale.size > 0) graphCacheStats.resolved += stale.size;
+      // File-read order, so importers() matches a cold run after a one-file edit.
+      const resolved = new Map<string, ResolvedImport[]>();
+      for (const file of files.values()) {
+        const edges = reused.get(file.relativePath) ?? fresh.get(file.relativePath) ?? [];
+        resolved.set(file.relativePath, edges);
       }
       built = { known: knownKey, resolved };
       return graphFromResolved(resolved);
@@ -192,3 +323,10 @@ export function openGraphCache(root: string, outDir: string, listed: readonly st
     },
   };
 }
+
+/** Temp siblings left by a crashed write; tests assert none remain. */
+export const cacheTempFiles = (root: string, outDir: string): string[] => {
+  const dir = join(root, outDir);
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).filter((name) => name.startsWith(`${GRAPH_CACHE_FILE}.`) && name.endsWith(".tmp"));
+};

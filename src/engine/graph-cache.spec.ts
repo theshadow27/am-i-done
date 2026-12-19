@@ -1,15 +1,19 @@
 import { describe, expect, it } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { tmpDir } from "../tmp.js";
 import { importScans, resetImportScans } from "./files.js";
 import {
+  cacheTempFiles,
+  cacheWriteAllowed,
   GRAPH_CACHE_FILE,
   graphCacheStats,
   openGraphCache,
   resetGraphCacheStats,
   resolutionConfig,
+  resolutionFiles,
+  stripJsonc,
 } from "./graph-cache.js";
 
 function tree(files: Record<string, string>) {
@@ -23,6 +27,14 @@ function tree(files: Record<string, string>) {
 
 const listedOf = (files: Record<string, string>) => Object.keys(files).sort();
 
+describe("stripJsonc", () => {
+  it("drops comments and trailing commas, and keeps strings intact", () => {
+    expect(JSON.parse(stripJsonc('{ "a": "x//y", /* c */ "b": 1, }\n// tail'))).toEqual({ a: "x//y", b: 1 });
+    expect(JSON.parse(stripJsonc('{ "a": "x\\"y" }'))).toEqual({ a: 'x"y' });
+    expect(stripJsonc("{")).toBe("{");
+  });
+});
+
 describe("resolutionConfig", () => {
   it("changes when tsconfig.json or a package.json changes", () => {
     using dir = tree({ "package.json": "{}\n", "tsconfig.json": "{}\n", "src/a.ts": "" });
@@ -33,6 +45,51 @@ describe("resolutionConfig", () => {
     const mid = resolutionConfig(listed, dir.path);
     writeFileSync(join(dir.path, "tsconfig.json"), '{ "compilerOptions": {} }\n');
     expect(resolutionConfig(listed, dir.path)).not.toBe(mid);
+  });
+
+  it("follows tsconfig extends, including a base file and jsconfig, and workspace links", () => {
+    using dir = tree({
+      "package.json": "{}\n",
+      "tsconfig.json": '{ "extends": "./tsconfig.base.json" }\n',
+      "tsconfig.base.json": '{ "compilerOptions": { "paths": { "@lib/*": ["./src/lib/*"] } } }\n',
+      "jsconfig.json": "{}\n",
+      "src/a.ts": "",
+    });
+    const listed = ["jsconfig.json", "package.json", "src/a.ts", "tsconfig.base.json", "tsconfig.json"];
+    expect(resolutionFiles(listed, dir.path)).toEqual(listed.filter((p) => p !== "src/a.ts"));
+    const before = resolutionConfig(listed, dir.path);
+    writeFileSync(join(dir.path, "tsconfig.base.json"), '{ "compilerOptions": {} }\n');
+    expect(resolutionConfig(listed, dir.path)).not.toBe(before);
+    const mid = resolutionConfig(listed, dir.path);
+    writeFileSync(join(dir.path, "jsconfig.json"), '{ "compilerOptions": {} }\n');
+    expect(resolutionConfig(listed, dir.path)).not.toBe(mid);
+
+    mkdirSync(join(dir.path, "node_modules/@w"), { recursive: true });
+    mkdirSync(join(dir.path, "lib"));
+    symlinkSync(join(dir.path, "lib"), join(dir.path, "node_modules/@w/lib"));
+    const afterLink = resolutionConfig(listed, dir.path);
+    symlinkSync(join(dir.path, "src"), join(dir.path, "node_modules/@w/other"));
+    expect(resolutionConfig(listed, dir.path)).not.toBe(afterLink);
+  });
+
+  it("reads extends from an array, a missing file, a package config, and a cycle", () => {
+    using dir = tree({
+      "tsconfig.json": '{ "extends": ["./tsconfig.a.json", "./missing.json", "@cfg/base"] }\n',
+      "tsconfig.a.json": '{ "extends": "./tsconfig.json" }\n',
+      "node_modules/@cfg/base/tsconfig.json": "{}\n",
+    });
+    const listed = ["tsconfig.a.json", "tsconfig.json"];
+    const files = resolutionFiles(listed, dir.path);
+    expect(files).toContain("tsconfig.a.json");
+    expect(files.some((p) => p.includes("@cfg/base"))).toBe(true);
+    writeFileSync(join(dir.path, "tsconfig.broken.json"), "{");
+    expect(resolutionFiles(["tsconfig.broken.json"], dir.path)).toEqual(["tsconfig.broken.json"]);
+    writeFileSync(join(dir.path, "tsconfig.plain.json"), '{ "extends": 1 }\n');
+    expect(resolutionFiles(["tsconfig.plain.json"], dir.path)).toEqual(["tsconfig.plain.json"]);
+    mkdirSync(join(dir.path, "shared"));
+    writeFileSync(join(dir.path, "shared/tsconfig.json"), "{}\n");
+    writeFileSync(join(dir.path, "tsconfig.dir.json"), '{ "extends": "./shared" }\n');
+    expect(resolutionFiles(["tsconfig.dir.json"], dir.path).some((p) => p.includes("shared"))).toBe(true);
   });
 });
 
@@ -130,33 +187,33 @@ describe("openGraphCache", () => {
       "not json",
       "[]",
       JSON.stringify({ version: 0, bun: "x", config: "c", known: "k", files: {} }),
-      JSON.stringify({ version: 1, bun: 1, config: "c", known: "k", files: {} }),
-      JSON.stringify({ version: 1, bun: "x", config: 1, known: "k", files: {} }),
-      JSON.stringify({ version: 1, bun: "x", config: "c", known: 1, files: {} }),
-      JSON.stringify({ version: 1, bun: "x", config: "c", known: "k", files: [] }),
+      JSON.stringify({ version: 2, bun: 1, config: "c", known: "k", files: {} }),
+      JSON.stringify({ version: 2, bun: "x", config: 1, known: "k", files: {} }),
+      JSON.stringify({ version: 2, bun: "x", config: "c", known: 1, files: {} }),
+      JSON.stringify({ version: 2, bun: "x", config: "c", known: "k", files: [] }),
       JSON.stringify({
-        version: 1,
+        version: 2,
         bun: "x",
         config: "c",
         known: "k",
         files: { "src/a.ts": { hash: 1, imports: [] } },
       }),
       JSON.stringify({
-        version: 1,
+        version: 2,
         bun: "x",
         config: "c",
         known: "k",
         files: { "src/a.ts": { hash: "h", imports: [1] } },
       }),
       JSON.stringify({
-        version: 1,
+        version: 2,
         bun: "x",
         config: "c",
         known: "k",
         files: { "src/a.ts": { hash: "h", imports: [], edges: [{ to: 1, specifier: "./b" }] } },
       }),
       JSON.stringify({
-        version: 1,
+        version: 2,
         bun: "x",
         config: "c",
         known: "k",
@@ -226,6 +283,79 @@ describe("openGraphCache", () => {
     const loaded = load(dir.path, sources);
     expect(loaded.cache.graph(loaded.metas).edges.get("src/a.ts")).toEqual(["src/b.ts"]);
     loaded.cache.save(loaded.metas);
+  });
+
+  it("does not reuse imports written by another Bun version", () => {
+    using dir = tree({ "src/a.ts": 'import "./b";\n', "src/b.ts": 'import "./a";\n' });
+    const files = { "src/a.ts": 'import "./b";\n', "src/b.ts": 'import "./a";\n' };
+    const first = load(dir.path, files);
+    expect(first.cache.graph(first.metas).cycles()).toEqual([["src/a.ts", "src/b.ts"]]);
+    first.cache.save(first.metas);
+    const path = join(dir.path, ".am-i-done", GRAPH_CACHE_FILE);
+    const raw = JSON.parse(readFileSync(path, "utf8")) as {
+      bun: string;
+      files: Record<string, { imports: string[] }>;
+    };
+    raw.bun = "0.0.0";
+    for (const entry of Object.values(raw.files)) entry.imports = [];
+    writeFileSync(path, JSON.stringify(raw));
+    resetImportScans();
+    resetGraphCacheStats();
+    const second = load(dir.path, files);
+    expect(second.cache.graph(second.metas).cycles()).toEqual([["src/a.ts", "src/b.ts"]]);
+    expect(importScans()).toBe(2);
+    expect(graphCacheStats.reusedImports).toBe(0);
+  });
+
+  it("keeps importers() in file-read order after an incremental edit", () => {
+    const files = {
+      "src/lib/b.ts": "export {};\n",
+      "src/other/c.ts": 'import "../lib/b";\n',
+      "src/app/a.ts": 'import "../lib/b";\n',
+    };
+    using dir = tree(files);
+    const first = load(dir.path, files);
+    const cold = first.cache.graph(first.metas).importers("src/lib/b.ts");
+    first.cache.save(first.metas);
+
+    const edited = { ...files, "src/app/a.ts": 'import "../lib/b";\nexport {};\n' };
+    writeFileSync(join(dir.path, "src/app/a.ts"), edited["src/app/a.ts"]);
+    const incremental = load(dir.path, edited);
+    const warm = incremental.cache.graph(incremental.metas).importers("src/lib/b.ts");
+    incremental.cache.save(incremental.metas);
+
+    const freshDir = tree(edited);
+    using _ = freshDir;
+    const fresh = load(freshDir.path, edited);
+    expect(warm).toEqual(cold);
+    expect(warm).toEqual(fresh.cache.graph(fresh.metas).importers("src/lib/b.ts"));
+  });
+
+  it("writes the cache atomically, and skips the write when git would see an untracked file", () => {
+    using plain = tree(sources);
+    const loaded = load(plain.path, sources);
+    loaded.cache.graph(loaded.metas);
+    loaded.cache.save(loaded.metas);
+    expect(existsSync(join(plain.path, ".am-i-done", GRAPH_CACHE_FILE))).toBe(true);
+    expect(cacheTempFiles(plain.path, ".am-i-done")).toEqual([]);
+    expect(cacheTempFiles(plain.path, "no-such-dir")).toEqual([]);
+    expect(cacheWriteAllowed(plain.path, ".am-i-done")).toBe(true);
+
+    using repo = tree(sources);
+    Bun.spawnSync(["git", "init", "-q"], { cwd: repo.path, env: { PATH: process.env["PATH"] } });
+    expect(cacheWriteAllowed(repo.path, ".am-i-done")).toBe(false);
+    const dirty = load(repo.path, sources);
+    dirty.cache.graph(dirty.metas);
+    dirty.cache.save(dirty.metas);
+    expect(existsSync(join(repo.path, ".am-i-done", GRAPH_CACHE_FILE))).toBe(false);
+
+    writeFileSync(join(repo.path, ".gitignore"), ".am-i-done/\n");
+    expect(cacheWriteAllowed(repo.path, ".am-i-done")).toBe(true);
+    const ignored = load(repo.path, sources);
+    ignored.cache.graph(ignored.metas);
+    ignored.cache.save(ignored.metas);
+    expect(existsSync(join(repo.path, ".am-i-done", GRAPH_CACHE_FILE))).toBe(true);
+    expect(readdirSync(join(repo.path, ".am-i-done")).some((n) => n.endsWith(".tmp"))).toBe(false);
   });
 
   it("does not scan a non-script file, and keeps a previous entry for a file this run did not load", () => {

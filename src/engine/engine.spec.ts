@@ -447,4 +447,32 @@ describe("rule timings and the graph cache", () => {
     expect(again.violations).toHaveLength(1);
     expect(graphCacheStats.parsed).toBe(1);
   });
+
+  it("invalidates the cache when tsconfig.base.json changes through extends, and then finds the new cycle", async () => {
+    const { root, config } = project(
+      {
+        "tsconfig.json": '{ "extends": "./tsconfig.base.json" }\n',
+        "tsconfig.base.json": '{ "compilerOptions": { "baseUrl": ".", "paths": { "@lib/*": ["./src/other/*"] } } }\n',
+        "src/a.ts": 'import "@lib/b";\n',
+        "src/lib/b.ts": 'import "../a";\n',
+        "src/other/b.ts": "export {};\n",
+      },
+      '[rules]\nrecommended = true\nskip = [{ id = "no-raw-temp", reason = "#1" }]\n',
+    );
+    using _ = root;
+    const set = await loadRules(config);
+    const first = await runEngine(config, set, { today: TODAY, only: ["no-import-cycles"] });
+    expect(first.violations).toEqual([]);
+    writeFileSync(
+      join(root.path, "tsconfig.base.json"),
+      '{ "compilerOptions": { "baseUrl": ".", "paths": { "@lib/*": ["./src/lib/*"] } } }\n',
+    );
+    // Bun caches tsconfig for the life of the process; a later run is a new process, as a user would run.
+    const warm = Bun.spawnSync(
+      ["bun", join(import.meta.dir, "../../bin/doing-it-wrong.ts"), "--rule", "no-import-cycles"],
+      { cwd: root.path, env: { PATH: process.env["PATH"] }, stdout: "pipe", stderr: "pipe" },
+    );
+    expect(warm.exitCode).toBe(1);
+    expect(warm.stdout.toString() + warm.stderr.toString()).toContain("src/a.ts");
+  });
 });
