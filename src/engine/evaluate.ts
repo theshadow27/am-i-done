@@ -70,7 +70,7 @@ export interface Workspace {
 export function workspace(
   root: string,
   files: ReadonlyMap<string, FileMeta>,
-  { requireIssue, parser }: { requireIssue: boolean; parser?: Parser },
+  { requireIssue, parser, build }: { requireIssue: boolean; parser?: Parser; build?: () => ImportGraph },
 ): Workspace {
   const trees = new Map<string, Ast>();
   const suppressed = new Map<string, Suppression[]>();
@@ -87,7 +87,7 @@ export function workspace(
       return tree;
     },
     graph: () => {
-      graph ??= buildGraph(root, files);
+      graph ??= build === undefined ? buildGraph(root, files) : build();
       return graph;
     },
     suppressions(file) {

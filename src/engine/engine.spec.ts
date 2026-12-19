@@ -6,7 +6,9 @@ import { parseConfig } from "../config.js";
 import { PLAIN } from "../log.js";
 import { tmpDir } from "../tmp.js";
 import { BUILTIN_RULES, liveness, loadRules, runEngine } from "./engine.js";
+import { importScans, resetImportScans } from "./files.js";
 import { checkFixtures, loadFixtures } from "./fixtures.js";
+import { graphCacheStats, resetGraphCacheStats } from "./graph-cache.js";
 import { formatCatalog, formatResult, SHOWN_PER_RULE } from "./report.js";
 import type { Rule } from "./rule.js";
 
@@ -244,6 +246,7 @@ describe("report", () => {
         problems: ["dead rule"],
         rules: [rule],
         files: 3,
+        timings: [],
       },
       { all: false, style: PLAIN },
     );
@@ -257,11 +260,40 @@ describe("report", () => {
       `1 rules over 3 files: ${SHOWN_PER_RULE + 2} violation(s), 1 warning(s), 1 problem(s)`,
     );
     const all = formatResult(
-      { violations: many, warnings: [], problems: [], rules: [rule], files: 3 },
+      { violations: many, warnings: [], problems: [], rules: [rule], files: 3, timings: [] },
       { all: true, style: PLAIN },
     );
     expect(all).not.toContain("more (--all)");
     expect(all.split("\n").at(-1)).toBe(`1 rules over 3 files: ${SHOWN_PER_RULE + 2} violation(s)`);
+  });
+
+  it("prints timings when asked, and names a rule over the budget", () => {
+    const timing = {
+      id: "no-todo",
+      ms: 12,
+      visited: 3,
+      checked: 2,
+      slowest: [{ path: "a.ts", ms: 8 }],
+    };
+    const result = {
+      violations: [],
+      warnings: [],
+      problems: [],
+      rules: [rule],
+      files: 3,
+      timings: [timing, { id: "other", ms: 40, visited: 1, checked: 1, slowest: [] }],
+    };
+    const timed = formatResult(result, { all: false, style: PLAIN, timings: true });
+    expect(timed).toContain("rule timings (slowest first):");
+    expect(timed).toContain("other");
+    expect(timed).toContain("3 visited, 2 checked");
+    const slow = formatResult(result, { all: false, style: PLAIN, slowRuleMs: 20 });
+    expect(slow).toContain('rule "other" took 40ms (budget 20ms)');
+    expect(slow).not.toContain("slowest files:");
+    expect(slow).toContain("rule timings (slowest first):");
+    const quiet = formatResult(result, { all: false, style: PLAIN, slowRuleMs: 0 });
+    expect(quiet).not.toContain("rule timings");
+    expect(quiet).not.toContain("took");
   });
 
   it("lists rules by category", () => {
@@ -340,5 +372,79 @@ describe("rules that use the tree and the graph", () => {
     using _ = root;
     const result = await runEngine(config, await loadRules(config), { today: TODAY });
     expect(result.problems[0]).toContain("must set `ast: true`");
+  });
+});
+
+describe("rule timings and the graph cache", () => {
+  it("records wall time, files visited and files checked for each rule", async () => {
+    const { root, config } = project({
+      "scripts/rules/no-todo.rule.ts": RULE("no-todo"),
+      "scripts/rules/fixtures/no-todo__x.ts.fixture": "// @expect 1\nTODO\n",
+      "src/a.ts": "const a = 1;\n",
+      "src/b.ts": "const b = 2;\n",
+    });
+    using _ = root;
+    const result = await runEngine(config, await loadRules(config), { today: TODAY });
+    expect(result.timings).toHaveLength(1);
+    expect(result.timings[0]).toMatchObject({ id: "no-todo", visited: 3, checked: 3 });
+    expect(result.timings[0]?.ms).toBeGreaterThanOrEqual(0);
+    expect(result.timings[0]?.slowest.length).toBeGreaterThan(0);
+  });
+
+  it("names a planted slow rule even when the run passes", async () => {
+    const { root, config } = project(
+      {
+        "scripts/rules/slow-rule.rule.ts":
+          'export default { id: "slow-rule", type: "check", category: "conventions", scold: "slow", guidance: ["go"], check(ctx) { Bun.sleepSync(25); if (ctx.file.relativePath.endsWith("hit.ts")) ctx.violated(1, 1, "hit"); return ctx.checked(); } };\n',
+        "scripts/rules/fixtures/slow-rule__a.ts.fixture": "// @expect 1\n// @path src/hit.ts\nexport {};\n",
+        "src/a.ts": "export {};\n",
+      },
+      "[rules]\nrecommended = false\nslowRuleMs = 10\n",
+    );
+    using _ = root;
+    const result = await runEngine(config, await loadRules(config), { today: TODAY });
+    expect(result.problems).toEqual([]);
+    expect(result.violations).toEqual([]);
+    const slow = result.timings.find((t) => t.id === "slow-rule");
+    expect(slow?.ms).toBeGreaterThan(10);
+    const text = formatResult(result, { all: false, style: PLAIN, slowRuleMs: 10 });
+    expect(text).toContain('rule "slow-rule" took');
+    expect(text).toContain("slowest files:");
+  });
+
+  it("does not re-parse the import graph on a second run over an unchanged tree", async () => {
+    const { root, config } = project(
+      { "src/a.ts": 'import "./b";\n', "src/b.ts": 'import "./a";\n', "src/c.ts": "export {};\n" },
+      '[rules]\nrecommended = true\nskip = [{ id = "no-raw-temp", reason = "#1" }]\n',
+    );
+    using _ = root;
+    const set = await loadRules(config);
+    resetGraphCacheStats();
+    resetImportScans();
+    const first = await runEngine(config, set, { today: TODAY, only: ["no-import-cycles"] });
+    expect(first.violations).toHaveLength(1);
+    expect(graphCacheStats.parsed).toBeGreaterThan(0);
+    expect(importScans()).toBeGreaterThan(0);
+    resetGraphCacheStats();
+    const second = await runEngine(config, set, { today: TODAY, only: ["no-import-cycles"] });
+    expect(second.violations.map((v) => v.file)).toEqual(first.violations.map((v) => v.file));
+    expect(graphCacheStats.parsed).toBe(0);
+    expect(graphCacheStats.reusedImports).toBeGreaterThan(0);
+    expect(graphCacheStats.reusedEdges).toBeGreaterThan(0);
+  });
+
+  it("re-parses only the file that changed, and still finds a cycle the edit introduced", async () => {
+    const { root, config } = project(
+      { "src/a.ts": 'import "./b";\n', "src/b.ts": "export {};\n" },
+      '[rules]\nrecommended = true\nskip = [{ id = "no-raw-temp", reason = "#1" }]\n',
+    );
+    using _ = root;
+    const set = await loadRules(config);
+    await runEngine(config, set, { today: TODAY, only: ["no-import-cycles"] });
+    writeFileSync(join(root.path, "src/b.ts"), 'import "./a";\n');
+    resetGraphCacheStats();
+    const again = await runEngine(config, set, { today: TODAY, only: ["no-import-cycles"] });
+    expect(again.violations).toHaveLength(1);
+    expect(graphCacheStats.parsed).toBe(1);
   });
 });

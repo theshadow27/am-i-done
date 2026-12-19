@@ -19,6 +19,7 @@ describe("parseConfig", () => {
     });
     expect(config.stages).toEqual({ recommended: true, load: [], skip: [], dirs: ["scripts/stages"], modes: {} });
     expect(config.rules.recommended).toBe(true);
+    expect(config.rules.slowRuleMs).toBe(5000);
     expect(Object.keys(config.rules.categories)).toContain("architecture");
     expect(config.suppression.require_issue).toBe(true);
     expect(config.cache).toEqual({ skip: true, max_age_minutes: 60, specs: false });

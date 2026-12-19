@@ -144,8 +144,8 @@ for a stage that records something about the run as a whole.
 ## Rules
 
 `bun run doing-it-wrong` runs the rule engine on its own: the built-in rules plus every
-`*.rule.ts` in `scripts/rules/`. `--list` shows them by category, `--rule <id>` runs one, and paths
-narrow the files.
+`*.rule.ts` in `scripts/rules/`. `--list` shows them by category, `--rule <id>` runs one, paths
+narrow the files, and `--timings` prints wall time, files visited and files checked for each rule.
 
 ```ts
 import type { Rule } from "am-i-done";
@@ -210,6 +210,14 @@ native import scanner, with no parser: `edges`, `importers(file)`, `closure(file
 Relative imports resolve the way TypeScript's bundler resolution does (`.js` written for `.ts`,
 `index` files); a workspace package resolves through Bun to the project file behind it.
 `import type` is not an edge, since it never runs. The built-in `no-import-cycles` uses it.
+Parsed imports and the resolved graph are cached under `.am-i-done` (or `[run] out_dir`), keyed on
+each file's content hash plus `tsconfig.json` and every `package.json`. An unchanged tree or a
+one-file edit does not re-parse the rest; a stale entry is never reused, so a cycle cannot hide.
+
+**Timings.** Each rule's wall time is measured. `doing-it-wrong --timings` prints the breakdown.
+A rule slower than `[rules] slowRuleMs` (default 5000; 0 turns the warning off) is named with its
+time even when the run passes, and does not fail the gate. When the `rules` stage is slow, its
+output (and a passing run's warnings) name the slowest rules.
 
 **Liveness.** On a full run every rule must `checked()` at least `expected` files (default 1), and
 every `anchors` predicate must find its marker somewhere in the tree. A rule whose target moved
@@ -334,6 +342,7 @@ include = ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"]
 exclude = []                       # in addition to .gitignore; node_modules is never scanned
 categories = { architecture = "…", conventions = "…", testing = "…", config = "…" }
 parser = "auto"                    # for ctx.ast(): the project's typescript, else oxc ("typescript", "oxc")
+slowRuleMs = 5000                  # warn when a rule takes longer than this; 0 turns the warning off
 
 [suppression]
 require_issue = true               # every waiver (suppression, skip, warnUntil) cites an issue

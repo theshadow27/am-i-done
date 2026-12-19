@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { tmpDir } from "../tmp.js";
 import { fileMeta } from "./files.js";
-import { buildGraph, components, findCycles, resolveRelative } from "./graph.js";
+import { buildGraph, components, findCycles, graphFromResolved, resolveImports, resolveRelative } from "./graph.js";
 
 const filesOf = (root: string, sources: Record<string, string>) =>
   new Map(Object.entries(sources).map(([path, content]) => [path, fileMeta(root, path, content)]));
@@ -33,10 +33,12 @@ describe("buildGraph", () => {
       "c.ts": 'export * from "./a";',
       "d.ts": 'import "./d";',
       "e.ts": 'import "./a";',
+      "f.ts": 'import "./e"; import "./d";',
     });
     const graph = buildGraph("/r", files);
     expect(graph.edges.get("a.ts")).toEqual(["b.ts"]);
     expect(graph.edges.get("b.ts")).toEqual(["c.ts"]);
+    expect(graph.edges.get("f.ts")).toEqual(["d.ts", "e.ts"]);
     expect([...graph.closure("e.ts")].sort()).toEqual(["a.ts", "b.ts", "c.ts", "e.ts"]);
     expect(graph.importers("a.ts").sort()).toEqual(["c.ts", "e.ts"]);
     expect([graph.via("b.ts", "c.ts"), graph.via("b.ts", "a.ts")]).toEqual(["./c.js", undefined]);
@@ -58,6 +60,31 @@ describe("buildGraph", () => {
       filesOf(dir.path, { "app.ts": 'import "@w/lib"; import "nope";', "lib/index.ts": "" }),
     );
     expect(graph.edges.get("app.ts")).toEqual(["lib/index.ts"]);
+  });
+
+  it("resolves with the files as the known set by default, and keeps the first specifier for a repeated target", () => {
+    const files = filesOf("/r", {
+      "a.ts": 'import "./b"; import "./b.ts"; import "./b";',
+      "b.ts": "export {};\n",
+    });
+    const resolved = resolveImports("/r", files);
+    expect(resolved.get("a.ts")).toEqual([{ to: "b.ts", specifier: "./b" }]);
+    const graph = graphFromResolved(
+      new Map([
+        [
+          "a.ts",
+          [
+            { to: "b.ts", specifier: "./b" },
+            { to: "b.ts", specifier: "./b.ts" },
+          ],
+        ],
+        ["b.ts", []],
+      ]),
+    );
+    expect(graph.via("a.ts", "b.ts")).toBe("./b");
+    expect(graph.importers("b.ts")).toEqual(["a.ts"]);
+    expect(graph.edges.get("a.ts")).toEqual(["b.ts"]);
+    expect([...graph.closure("a.ts")].sort()).toEqual(["a.ts", "b.ts"]);
   });
 });
 

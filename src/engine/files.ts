@@ -34,25 +34,45 @@ export function listFiles(root: string): string[] {
   return [...new Bun.Glob("**/*").scanSync({ cwd: root, dot: true })].filter((path) => !ARTIFACTS.test(path)).sort();
 }
 
-/** A file as rules see it. Its imports are parsed on first use. */
-export function fileMeta(root: string, relativePath: string, content: string): FileMeta {
+/** How many files this process has scanned for imports. The graph cache's tests read it. */
+let scans = 0;
+export const importScans = (): number => scans;
+export const resetImportScans = (): void => {
+  scans = 0;
+};
+
+const remembered = new WeakMap<FileMeta, readonly string[]>();
+
+/** Imports already parsed or restored from the cache, without scanning. */
+export const rememberedImports = (file: FileMeta): readonly string[] | undefined => remembered.get(file);
+
+/**
+ * A file as rules see it. Its imports are parsed on first use, unless `seed` already has them
+ * (from the graph cache).
+ */
+export function fileMeta(root: string, relativePath: string, content: string, seed?: readonly string[]): FileMeta {
   const ext = extname(relativePath).slice(1);
-  let imports: readonly string[] | undefined;
-  return {
+  const meta: FileMeta = {
     path: join(root, relativePath),
     relativePath,
     ext,
     content,
     isTest: /\.(?:spec|test)\.[^/.]+$/.test(relativePath),
     get imports() {
-      imports ??= importsOf(content, SCRIPT_LOADERS[ext]);
-      return imports;
+      const known = remembered.get(meta);
+      if (known !== undefined) return known;
+      const parsed = importsOf(content, SCRIPT_LOADERS[ext]);
+      remembered.set(meta, parsed);
+      return parsed;
     },
   };
+  if (seed !== undefined) remembered.set(meta, seed);
+  return meta;
 }
 
 function importsOf(content: string, loader: Bun.JavaScriptLoader | undefined): string[] {
   if (loader === undefined) return [];
+  scans++;
   try {
     return new Bun.Transpiler({ loader }).scanImports(content).map((i) => i.path);
   } catch {

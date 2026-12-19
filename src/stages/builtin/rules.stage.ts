@@ -1,6 +1,6 @@
 import { loadConfig } from "../../config.js";
 import { loadRules, runEngine } from "../../engine/engine.js";
-import { formatResult } from "../../engine/report.js";
+import { bySlowest, formatResult, formatSlowRule, SLOWEST_RULES, slowRules } from "../../engine/report.js";
 import { PLAIN } from "../../log.js";
 import { today } from "../../today.js";
 import type { Stage } from "../../types.js";
@@ -9,14 +9,32 @@ import type { Stage } from "../../types.js";
 export default {
   id: "rules",
   description: "Check the project's rules (doing-it-wrong)",
-  command: async ({ root }) => {
+  command: async ({ root, args, verbose }) => {
     const config = await loadConfig(root);
     const result = await runEngine(config, await loadRules(config), { today: today() });
-    const warnings =
-      result.warnings.length > 0 ? [`${result.warnings.length} rule violation(s) that do not block yet`] : [];
+    const budget = config.rules.slowRuleMs;
+    const slow = slowRules(result.timings, budget);
+    const asked = (args ?? []).includes("--timings") || verbose === true;
+    const warnings = [
+      ...(result.warnings.length > 0 ? [`${result.warnings.length} rule violation(s) that do not block yet`] : []),
+      ...slow.map((timing) => formatSlowRule(timing, budget)),
+    ];
+    // A passing stage hides its output, so a slow run also names its slowest rules in the warnings.
+    if (slow.length > 0) {
+      const named = bySlowest(result.timings)
+        .slice(0, SLOWEST_RULES)
+        .map((t) => `${t.id} ${Math.round(t.ms)}ms`)
+        .join(", ");
+      warnings.push(`slowest rules: ${named}`);
+    }
     return {
       success: result.violations.length === 0 && result.problems.length === 0,
-      output: formatResult(result, { all: false, style: PLAIN }),
+      output: formatResult(result, {
+        all: false,
+        style: PLAIN,
+        timings: asked || slow.length > 0,
+        slowRuleMs: budget,
+      }),
       warnings,
     };
   },

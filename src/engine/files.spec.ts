@@ -41,6 +41,11 @@ describe("fileMeta", () => {
     expect(meta.imports).toBe(meta.imports);
   });
 
+  it("uses seeded imports and does not scan the file", () => {
+    const meta = fileMeta("/r", "src/a.ts", 'import x from "./x";', ["./cached"]);
+    expect(meta.imports).toEqual(["./cached"]);
+  });
+
   it("has no imports for other files, or for scripts that do not parse", () => {
     expect(fileMeta("/r", "Dockerfile", "FROM x").imports).toEqual([]);
     expect(fileMeta("/r", "Dockerfile", "FROM x").ext).toBe("");

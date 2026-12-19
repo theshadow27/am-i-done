@@ -15,6 +15,7 @@ Checks the project's rules: the built-in ones, and every *.rule.ts in [rules] di
   paths            Only files under these paths (the liveness floor is then skipped)
   --rule <id>      Only this rule; repeatable
   --all            Show every violation, not the first ${SHOWN_PER_RULE} per rule
+  --timings        Show wall time, files visited and files checked for each rule
   --list           List the rules by category
   -h, --help       Show this help`;
 
@@ -27,6 +28,7 @@ export async function doingItWrong(argv: string[], io: Io): Promise<number> {
     options: {
       rule: { type: "string", multiple: true },
       all: { type: "boolean" },
+      timings: { type: "boolean" },
       list: { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
@@ -48,6 +50,13 @@ export async function doingItWrong(argv: string[], io: Io): Promise<number> {
     ...(positionals.length === 0 ? {} : { paths: positionals.map((p) => relative(config.root, resolve(io.cwd, p))) }),
   });
   const failed = result.violations.length > 0 || result.problems.length > 0;
-  (failed ? io.console.error : io.console.info)(formatResult(result, { all: values.all ?? false, style }));
+  (failed ? io.console.error : io.console.info)(
+    formatResult(result, {
+      all: values.all ?? false,
+      style,
+      timings: values.timings ?? false,
+      slowRuleMs: config.rules.slowRuleMs,
+    }),
+  );
   return failed ? 1 : 0;
 }

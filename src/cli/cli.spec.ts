@@ -299,6 +299,23 @@ describe("doing-it-wrong", () => {
     expect(await doingItWrong(["--rule", "no-todo", "src/a.ts"], io(dirty.path))).toBe(0);
   });
 
+  it("prints per-rule timings when asked, and names a rule over the budget", async () => {
+    using dir = project({
+      "done.toml":
+        "[stages]\nrecommended = false\n[rules]\nrecommended = false\nslowRuleMs = 1\n[cache]\nskip = false\n",
+      "scripts/rules/slow-rule.rule.ts":
+        'export default { id: "slow-rule", type: "check", category: "conventions", scold: "slow", guidance: ["speed up"], check(ctx) { Bun.sleepSync(20); if (ctx.file.relativePath.endsWith("hit.ts")) ctx.violated(1, 1, "hit"); return ctx.checked(); } };\n',
+      "scripts/rules/fixtures/slow-rule__a.ts.fixture": "// @expect 1\n// @path src/hit.ts\nexport {};\n",
+    });
+    const timed = io(dir.path);
+    expect(await doingItWrong(["--timings"], timed)).toBe(0);
+    expect(timed.console.text()).toContain("rule timings (slowest first):");
+    expect(timed.console.text()).toContain("slow-rule");
+    expect(timed.console.text()).toMatch(/visited, \d+ checked/);
+    expect(timed.console.text()).toContain('rule "slow-rule" took');
+    expect(timed.console.text()).toContain("slowest files:");
+  });
+
   it("reads paths against the working directory, and fails one that matches nothing", async () => {
     using dirty = project({ "src/b.ts": "TODO();\n", "srcb/c.ts": "TODO();\n" });
     for (const [cwd, path] of [

@@ -72,6 +72,11 @@ const schema = z.strictObject({
       categories: z.record(z.string().min(1), z.string()).default(DEFAULT_CATEGORIES),
       /** The parser behind `ctx.ast()`. `auto`: the project's own typescript, else oxc. */
       parser: z.enum(["auto", "typescript", "oxc"]).default("auto"),
+      /**
+       * A rule whose wall time exceeds this is named in the output even when it passes. 0 turns the
+       * warning off. High enough that a normal CI run stays quiet.
+       */
+      slowRuleMs: z.number().int().nonnegative().default(5000),
     })
     .prefault({}),
   suppression: z

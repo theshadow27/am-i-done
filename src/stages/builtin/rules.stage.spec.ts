@@ -47,4 +47,30 @@ describe("the rules stage", () => {
     const result = await rules.command({ root: dir.path } as StageOptions);
     expect(result).toMatchObject({ success: true, warnings: ["1 rule violation(s) that do not block yet"] });
   });
+
+  it("names a slow rule on a passing run, and prints timings when asked", async () => {
+    using dir = project("const a = 1;\n");
+    writeFileSync(join(dir.path, "done.toml"), "[rules]\nrecommended = false\nslowRuleMs = 1\n");
+    writeFileSync(
+      join(dir.path, "scripts/rules/slow-rule.rule.ts"),
+      'export default { id: "slow-rule", type: "check", category: "conventions", scold: "slow", guidance: ["go"], check(ctx) { Bun.sleepSync(20); if (ctx.file.relativePath.endsWith("hit.ts")) ctx.violated(1, 1, "hit"); return ctx.checked(); } };\n',
+    );
+    writeFileSync(
+      join(dir.path, "scripts/rules/fixtures/slow-rule__a.ts.fixture"),
+      "// @expect 1\n// @path src/hit.ts\nexport {};\n",
+    );
+    const result = await rules.command({ root: dir.path, args: [], verbose: false } as unknown as StageOptions);
+    expect(result.success).toBe(true);
+    expect(result.warnings?.some((w) => w.includes('rule "slow-rule" took'))).toBe(true);
+    expect(result.warnings?.some((w) => w.startsWith("slowest rules:"))).toBe(true);
+    expect(result.output).toContain("rule timings (slowest first):");
+    using asked = project("const a = 1;\n");
+    const timed = await rules.command({
+      root: asked.path,
+      args: ["--timings"],
+      verbose: false,
+    } as unknown as StageOptions);
+    expect(timed.output).toContain("rule timings (slowest first):");
+    expect(timed.output).toContain("no-todo");
+  });
 });

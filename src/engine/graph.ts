@@ -45,15 +45,21 @@ export function resolveRelative(from: string, specifier: string, files: Readonly
   return candidates.find((path) => files.has(path));
 }
 
+/** One resolved import: the project file it landed on, and the specifier as written. */
+export interface ResolvedImport {
+  to: string;
+  specifier: string;
+}
+
 /**
- * The graph over `files`. An import may land on any path in `known` (default: the files), so a
- * caller can make imported data (`./data.json`) a node without parsing it.
+ * Each file's resolved imports. An import may land on any path in `known` (default: the files), so
+ * a caller can make imported data (`./data.json`) a node without parsing it.
  */
-export function buildGraph(
+export function resolveImports(
   root: string,
   files: ReadonlyMap<string, FileMeta>,
   known: ReadonlySet<string> = new Set(files.keys()),
-): ImportGraph {
+): Map<string, ResolvedImport[]> {
   // Resolution depends only on the directory and the specifier, and most files share both.
   const resolved = new Map<string, string | undefined>();
   const resolveBare = (file: FileMeta, specifier: string): string | undefined => {
@@ -69,20 +75,37 @@ export function buildGraph(
     resolved.set(key, found);
     return found;
   };
-  const edges = new Map<string, string[]>();
-  const written = new Map<string, string>();
+  const out = new Map<string, ResolvedImport[]>();
   for (const file of files.values()) {
-    const targets = new Set<string>();
+    const seen = new Set<string>();
+    const edges: ResolvedImport[] = [];
     for (const specifier of file.imports) {
       const to = specifier.startsWith(".")
         ? resolveRelative(file.relativePath, specifier, known)
         : resolveBare(file, specifier);
-      if (to === undefined) continue;
-      targets.add(to);
-      const key = `${file.relativePath}\0${to}`;
-      if (!written.has(key)) written.set(key, specifier);
+      if (to === undefined || seen.has(to)) continue;
+      seen.add(to);
+      edges.push({ to, specifier });
     }
-    edges.set(file.relativePath, [...targets].sort());
+    edges.sort((a, b) => a.to.localeCompare(b.to));
+    out.set(file.relativePath, edges);
+  }
+  return out;
+}
+
+/** The graph from already-resolved imports, so a cache can restore one without parsing. */
+export function graphFromResolved(resolved: ReadonlyMap<string, readonly ResolvedImport[]>): ImportGraph {
+  const edges = new Map<string, string[]>();
+  const written = new Map<string, string>();
+  for (const [from, list] of resolved) {
+    const targets: string[] = [];
+    for (const edge of list) {
+      const key = `${from}\0${edge.to}`;
+      if (written.has(key)) continue;
+      written.set(key, edge.specifier);
+      targets.push(edge.to);
+    }
+    edges.set(from, targets);
   }
   // A rule asks once per file; the answers do not change within a run.
   let cycles: string[][] | undefined;
@@ -105,6 +128,18 @@ export function buildGraph(
       return cycles.map((cycle) => [...cycle]);
     },
   };
+}
+
+/**
+ * The graph over `files`. An import may land on any path in `known` (default: the files), so a
+ * caller can make imported data (`./data.json`) a node without parsing it.
+ */
+export function buildGraph(
+  root: string,
+  files: ReadonlyMap<string, FileMeta>,
+  known: ReadonlySet<string> = new Set(files.keys()),
+): ImportGraph {
+  return graphFromResolved(resolveImports(root, files, known));
 }
 
 /** Who imports each file, in the order the files were read. */
