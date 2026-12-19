@@ -1,4 +1,4 @@
-// @expect 33
+// @expect 39
 declare const subtotal: number;
 declare const discount: number | undefined;
 declare const flag: boolean | undefined;
@@ -136,4 +136,14 @@ export function wrappedLiteral(): number {
 
 export function oldAssert(): number {
   return count ?? (<number>0);
+}
+
+export function accumulate(sum: number, amount: number | undefined): number {
+  sum += amount ?? 0;
+  sum -= amount ?? 0;
+  sum *= amount ?? 0;
+  sum /= amount ?? 0;
+  sum %= amount ?? 0;
+  sum **= amount ?? 0;
+  return sum;
 }

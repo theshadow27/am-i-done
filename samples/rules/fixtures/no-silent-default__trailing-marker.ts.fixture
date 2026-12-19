@@ -1,0 +1,9 @@
+// @expect 1
+declare const first: number | undefined;
+declare const second: number | undefined;
+
+export function spill(): number {
+  const a = (first ?? 0) + 1; // default-ok: first is optional by contract
+  const b = (second ?? 0) + 1;
+  return a + b;
+}

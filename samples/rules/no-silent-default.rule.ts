@@ -7,19 +7,22 @@ import { type Rule, type TSESTree, walk } from "am-i-done";
  * unread distinct (`Measured<T> | Unread`, or a throw) so the caller has to handle the gap.
  *
  * Flagged, in non-test code: those five defaults (empty string in either quote style) when the
- * result flows into arithmetic (`+`, `-`, `*`, `/`, `%`, `**`, unary `+`/`-`/`~`), a comparison
- * (`==`, `===`, `!=`, `!==`, `<`, `<=`, `>`, `>=`), or a `return` (including an arrow's expression
- * body). Wrappers that keep the same value count: parentheses, `as`, `satisfies`, `!`, `await`,
- * and a conversion call (`Number`, `String`, `Boolean`, `BigInt`, `parseInt`, `parseFloat`).
+ * result flows into arithmetic (`+`, `-`, `*`, `/`, `%`, `**`, unary `+`/`-`/`~`, and the compound
+ * assignments `+=`, `-=`, `*=`, `/=`, `%=`, `**=`), a comparison (`==`, `===`, `!=`, `!==`, `<`,
+ * `<=`, `>`, `>=`), or a `return` (including an arrow's expression body). Wrappers that keep the
+ * same value count: parentheses, `as`, `satisfies`, `!`, `await`, and a conversion call (`Number`,
+ * `String`, `Boolean`, `BigInt`, `parseInt`, `parseFloat`).
  *
  * A default that is the contract carries a decision, not a suppression:
- * `// default-ok: absent means none by contract` on the same line or the line above. The reason
- * after the colon is required; a bare `// default-ok:` still flags. Deliberately not caught: a
- * default stored in a variable and used later, a default passed to a call that is not a
- * conversion, `|| false` / `|| []` / `|| ""`, `?? 1` and other non-listed fallbacks, and test
- * files, where a stand-in zero is usually fixture data rather than a reported number.
+ * `// default-ok: absent means none by contract` on the same line, or on the line above when that
+ * marker sits on its own line. A trailing marker does not cover the next line. The reason after
+ * the colon is required; a bare `// default-ok:` still flags. Deliberately not caught: a default
+ * stored in a variable and used later, a default passed to a call that is not a conversion,
+ * `|| false` / `|| []` / `|| ""`, `?? 1` and other non-listed fallbacks, and test files, where a
+ * stand-in zero is usually fixture data rather than a reported number.
  */
 const ARITHMETIC: ReadonlySet<string> = new Set(["+", "-", "*", "/", "%", "**"]);
+const COMPOUND_ARITHMETIC: ReadonlySet<string> = new Set(["+=", "-=", "*=", "/=", "%=", "**="]);
 const COMPARISON: ReadonlySet<string> = new Set(["==", "===", "!=", "!==", "<", "<=", ">", ">="]);
 const UNARY_ARITHMETIC: ReadonlySet<string> = new Set(["+", "-", "~"]);
 const CONVERTERS: ReadonlySet<string> = new Set(["Number", "String", "Boolean", "BigInt", "parseInt", "parseFloat"]);
@@ -102,6 +105,7 @@ function flowsIntoUse(node: Expr): boolean {
         break;
       case "AssignmentExpression":
         if (parent.right !== current) break walkUp;
+        if (COMPOUND_ARITHMETIC.has(parent.operator)) return true;
         break;
       case "ReturnStatement":
         return parent.argument === current;
@@ -114,14 +118,21 @@ function flowsIntoUse(node: Expr): boolean {
   return false;
 }
 
-/** A `default-ok:` comment with a non-empty reason, on this line or the one above. */
-function decided(comments: readonly TSESTree.Comment[], line: number): boolean {
+/** Whether `comment` is the only thing on its start line, so it can mark the line below. */
+function standalone(comment: TSESTree.Comment, lines: readonly string[]): boolean {
+  const text = lines[comment.loc.start.line - 1] ?? "";
+  return text.slice(0, comment.loc.start.column).trim() === "";
+}
+
+/** A `default-ok:` comment with a non-empty reason, on this line or a standalone line above. */
+function decided(comments: readonly TSESTree.Comment[], lines: readonly string[], line: number): boolean {
   return comments.some((comment) => {
     const match = MARKER.exec(comment.value);
     if (match === null) return false;
     const reason = (match[1] ?? "").replace(/\*\/\s*$/, "").trim();
     if (reason === "") return false;
-    return comment.loc.start.line === line || comment.loc.end.line === line - 1;
+    if (comment.loc.start.line === line) return true;
+    return comment.loc.end.line === line - 1 && standalone(comment, lines);
   });
 }
 
@@ -144,7 +155,7 @@ export default {
     walk(ctx.ast().program, (node) => {
       if (node.type !== "LogicalExpression" || !silentDefault(node) || !flowsIntoUse(node)) return;
       const { line, column } = node.loc.start;
-      if (decided(comments, line)) return;
+      if (decided(comments, lines, line)) return;
       ctx.violated(line, column + 1, (lines[line - 1] ?? "").trim());
     });
     return ctx.checked();
