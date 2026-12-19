@@ -39,6 +39,15 @@ bun run am-i-done
 package.json scripts, a `.gitignore` entry and (with `--hooks`) git hooks. It never overwrites a file
 that exists.
 
+`am-i-done doctor` scans the repository and reports upgrade and best-practice recommendations. Each
+finding names what was detected, why it is worth enabling, and how to adopt it. `--json` prints the
+same report for scripts. The scan is advisory and exits 0; a normal `am-i-done` run never prints it.
+
+```sh
+bunx am-i-done doctor
+bunx am-i-done doctor --json
+```
+
 The `am-i-done` script it adds is `bun install --frozen-lockfile --silent && am-i-done`. A fresh
 checkout or worktree has no `node_modules`, so it has no `am-i-done` binary until it installs. With
 nothing to install, that install returns in milliseconds.
@@ -417,6 +426,14 @@ every commit. It runs typecheck, lint, the architecture rules and the tests.
 - run: bun install --frozen-lockfile
 - run: bun run am-i-done # --ci is implied when CI is set
 ```
+
+## Doctor
+
+`am-i-done doctor [path]` inspects CI workflows, `done.toml`, `bunfig.toml`, `package.json`,
+`tsconfig.json` (a TypeScript tree without one never runs typecheck), the test layout, git hooks,
+and agent configuration (`CLAUDE.md`, `AGENTS.md`, `.claude/*.md`, skills). Recommendations are
+grouped by category. New checks plug into the registry in `src/doctor/checks.ts` without changing
+the runner or the formatter.
 
 ## Status
 
