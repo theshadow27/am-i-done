@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { extname, join } from "node:path";
+
 import { gitIn } from "../fingerprint.js";
 import type { FileMeta } from "./rule.js";
 

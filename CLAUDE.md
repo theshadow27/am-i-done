@@ -5,8 +5,9 @@ A definition-of-done gate for Bun projects: a stage runner (`am-i-done`) and a r
 
 ## Done means
 
-`bun run am-i-done` passes. It runs this package on itself: bun-version, lint (Biome), the rules,
+`bun run am-i-done` passes. It runs this package on itself: bun-version, bun-lint, bun-fmt, the rules,
 `bun check`, and `bun test --coverage` with a 100% line and function threshold (`bunfig.toml`).
+The Biome `lint` stage stays for consumers that still have a `biome.json`; this tree has none.
 Nothing is left uncovered or excluded to reach it; if a line cannot be covered, restructure it.
 
 ## Layout

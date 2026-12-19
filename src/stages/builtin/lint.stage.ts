@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+
 import { BIOME_LEFTOVERS } from "../../output-guard.js";
 import type { Stage, StageOptions } from "../../types.js";
 

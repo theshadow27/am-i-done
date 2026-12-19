@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+
 import { addDays, citesIssue, WARN_MAX_DAYS, warnUntilProblems } from "./waivers.js";
 
 describe("citesIssue", () => {

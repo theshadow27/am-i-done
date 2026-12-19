@@ -1,5 +1,4 @@
 import type { WarnUntil } from "../waivers.js";
-
 /**
  * The rule DSL.
  *
@@ -10,7 +9,6 @@ import type { WarnUntil } from "../waivers.js";
  * renamed, its path gate matches nothing) fails the run instead of passing as if the tree were
  * clean.
  */
-
 import type { Ast } from "./ast.js";
 import type { ImportGraph } from "./graph.js";
 

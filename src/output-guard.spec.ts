@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+
 import { BIOME_LEFTOVERS, describeFindings, REACT_ACT, scanOutput } from "./output-guard.js";
 
 const OUTPUT = [

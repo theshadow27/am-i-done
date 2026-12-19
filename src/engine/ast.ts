@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+
 import type { TSESTree } from "@typescript-eslint/types";
 import type { Node as TsNode } from "typescript";
 

@@ -1,4 +1,4 @@
-import { type Stage, spawnCaptured } from "am-i-done";
+import { spawnCaptured, type Stage } from "am-i-done";
 
 /**
  * A spec that starts a process and never stops it passes, and the process outlives the run: a dev

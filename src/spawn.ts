@@ -1,4 +1,5 @@
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+
 import { tmpDir } from "./tmp.js";
 
 /**

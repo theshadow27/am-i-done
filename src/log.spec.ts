@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+
 import { bufferedLogger, COLOR, formatDuration, KEPT_LOGS, PLAIN, runOutput, silentLogger, styleFor } from "./log.js";
 import { recordingLogger } from "./testing.js";
 import { tmpDir } from "./tmp.js";

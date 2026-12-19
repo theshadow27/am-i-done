@@ -3,12 +3,14 @@ import { position, type Rule, snippetAt } from "../engine/rule.js";
 
 const AS_ANY = /\bas\s+any\b/g;
 /**
- * Biome's noExplicitAny catches `as any` too, so a project that runs it has already waived the cast
- * where it means to: a `biome-ignore lint/suspicious/noExplicitAny: <reason>` on the line before.
- * Asking for a second waiver on the same line would say nothing new. One with no reason counts for
- * nothing.
+ * A linter that already flags `as any` is waived where the project means the cast. Biome's
+ * `noExplicitAny` uses `biome-ignore`; `bun lint` uses `eslint-disable-next-line` for
+ * `@typescript-eslint/no-explicit-any`, and oxlint's comment means the same. A waiver with no
+ * reason counts for nothing. Asking for a second waiver on the same line would say nothing new.
  */
 const BIOME_WAIVER = /biome-ignore\s+lint\/suspicious\/noExplicitAny\s*:\s*\S/;
+const LINT_WAIVER =
+  /(?:eslint|oxlint)-disable-next-line\b[^\n]*\b(?:@typescript-eslint\/)?no-explicit-any\b[^\n]*--\s*\S/;
 
 export default {
   id: "no-as-any",
@@ -26,7 +28,9 @@ export default {
     for (const match of maskNonCode(content, { jsx: jsxIn(ctx.file.ext) }).matchAll(AS_ANY)) {
       const { line, column } = position(content, match.index);
       const before = lines.slice(0, line - 1).findLast((l) => l.trim() !== "") ?? "";
-      if (!BIOME_WAIVER.test(before)) ctx.violated(line, column, snippetAt(content, match.index));
+      if (!BIOME_WAIVER.test(before) && !LINT_WAIVER.test(before)) {
+        ctx.violated(line, column, snippetAt(content, match.index));
+      }
     }
     return ctx.checked();
   },

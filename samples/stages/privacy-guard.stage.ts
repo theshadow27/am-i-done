@@ -1,6 +1,7 @@
 // doing-it-wrong-ignore-file no-home-paths: this stage exists to find the current machine's home directory, see https://github.com/theshadow27/am-i-done/blob/main/samples/README.md
 import { homedir } from "node:os";
 import { basename } from "node:path";
+
 import type { Stage, StageOptions, StageResult } from "am-i-done";
 
 /**

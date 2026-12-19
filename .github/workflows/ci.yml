@@ -20,11 +20,12 @@ jobs:
           bun-version: ${{ matrix.bun }}
       - run: bun install --frozen-lockfile
       # packageManager pins 1.5.0, so bun-version only passes there. That job is the definition of
-      # done. 1.4.5 is the oldest engines.bun allows: skip the pin and still run lint, the rules
-      # (doing-it-wrong), typecheck and test. A consumer on 1.4.5 pins their own packageManager.
+      # done. 1.4.5 is the oldest engines.bun allows: it has bun fmt, and not bun lint (added in
+      # 1.5.0). Skip the pin and bun-lint, and still run bun-fmt, the rules (doing-it-wrong),
+      # typecheck and test. A consumer on 1.4.5 pins their own packageManager.
       - name: Full gate
         if: matrix.bun == '1.5.0'
         run: bun run am-i-done
       - name: Compatibility
         if: matrix.bun == '1.4.5'
-        run: bun run am-i-done --skip bun-version
+        run: bun run am-i-done --skip bun-version --skip bun-lint

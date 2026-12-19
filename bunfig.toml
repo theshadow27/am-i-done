@@ -3,3 +3,30 @@ preload = ["./src/tmp-preload.ts"]
 coverageThreshold = { lines = 1.0, functions = 1.0 }
 coverageSkipTestFiles = true
 coveragePathIgnorePatterns = ["**/fixtures/**", "templates/**", "../**"]
+
+[lint]
+# A warning fails the run, as Biome's --error-on-warnings did.
+maxWarnings = 0
+
+[lint.rules]
+# biome.json set these to error. bun lint's defaults leave several as warnings, or off.
+"prefer-const" = "error"
+"@typescript-eslint/no-explicit-any" = "error"
+"@typescript-eslint/no-unused-vars" = "error"
+"@typescript-eslint/no-non-null-assertion" = "error"
+"no-param-reassign" = "error"
+# Biome's recommended preset flagged `${` inside ordinary quotes. Specs write those on purpose.
+"no-template-curly-in-string" = "error"
+# Biome's noConsole was off: this package is a CLI, and the gate prints through its logger.
+"no-console" = "off"
+
+[[lint.overrides]]
+files = ["**/*.spec.ts"]
+rules = { "no-template-curly-in-string" = "off" }
+
+[fmt]
+# biome.json: spaces, width 2, line width 120, and organize imports.
+printWidth = 120
+tabWidth = 2
+useTabs = false
+sortImports = true

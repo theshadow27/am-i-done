@@ -1,13 +1,14 @@
 import { describe, expect, it } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+
 import {
   closeTmpRoot,
   leftovers,
   missingPath,
   pidNamespace,
-  ROOT_PREFIX,
   removeTmpRoot,
+  ROOT_PREFIX,
   sweepDeadTmpRoots,
   tmpBase,
   tmpDir,

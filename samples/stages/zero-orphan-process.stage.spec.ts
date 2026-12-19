@@ -1,7 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import { writeFileSync } from "node:fs";
+
 import type { StageOptions } from "am-i-done";
 import { tmpDir } from "am-i-done/tmp";
+
 import zeroOrphanProcess from "./zero-orphan-process.stage.js";
 
 type Outcome = { success: boolean; error?: string; output?: string };

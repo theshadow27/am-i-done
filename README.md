@@ -4,12 +4,14 @@ One command that says whether the work is finished.
 
 ```
 $ bun run am-i-done
-[1/5] ✓ bun-version (0ms)
-[2/5] ✓ lint (36ms)
-[3/5] ✓ rules (32ms)
-[4/5] ✓ typecheck (44ms)
-[5/5] ✓ test (1s)
-✅ Done (1s)
+left out: lint (no biome.json)
+[1/6] ✓ bun-version (10ms)
+[2/6] ✓ bun-lint (9ms)
+[3/6] ✓ bun-fmt (6ms)
+[4/6] ✓ rules (157ms)
+[5/6] ✓ typecheck (130ms)
+[6/6] ✓ test (7s)
+✅ Done (7s)
 ```
 
 `am-i-done` is a definition of done for projects where agents write much of the code. It runs every
@@ -45,17 +47,20 @@ nothing to install, that install returns in milliseconds.
 
 Stages, in an order derived from what each declares. The built-ins load where their tool is set up:
 
-| Stage         | Runs                                                                        | When                          |
-| ------------- | --------------------------------------------------------------------------- | ----------------------------- |
-| `bun-version` | the running Bun equals `packageManager`                                     | package.json pins `bun@x.y.z` |
-| `lint`        | `biome check --write --error-on-warnings` (check only in CI and pre-commit) | there is a `biome.json`       |
-| `typecheck`   | `bun check --no-script`                                                     | there is a `tsconfig.json`    |
-| `rules`       | the rule engine (below)                                                     | always                        |
-| `test`        | `bun test`                                                                  | not in `pre-commit`           |
+| Stage         | Runs                                                                           | When                          |
+| ------------- | ------------------------------------------------------------------------------ | ----------------------------- |
+| `bun-version` | the running Bun equals `packageManager`                                        | package.json pins `bun@x.y.z` |
+| `lint`        | `biome check --write --error-on-warnings` (check only in CI and pre-commit)    | there is a `biome.json`       |
+| `bun-lint`    | `bun lint --max-warnings 0` (`--fix` locally; check only in CI and pre-commit) | bunfig.toml has `[lint]`      |
+| `bun-fmt`     | `bun fmt` (writes locally; `--check` in CI and pre-commit)                     | bunfig.toml has `[fmt]`       |
+| `typecheck`   | `bun check --no-script`                                                        | there is a `tsconfig.json`    |
+| `rules`       | the rule engine (below)                                                        | always                        |
+| `test`        | `bun test`                                                                     | not in `pre-commit`           |
 
 A built-in whose tool is missing is left out, and every run says so (`left out: typecheck (no
-tsconfig.json)`); one named in `[stages] load` must have its tool. `bun run am-i-done --list` prints
-the plan. Modes pick stages: `--pre-commit`, `--pre-push`,
+tsconfig.json)`); one named in `[stages] load` must have its tool. `bun lint` is Bun 1.5; a job
+still on 1.4.5 skips `bun-lint`. `lint` stays for a project that still has a `biome.json`.
+`bun run am-i-done --list` prints the plan. Modes pick stages: `--pre-commit`, `--pre-push`,
 `--ci` (the default under CI), or `--mode <name>` for your own. `--only <stage>` and `--from <stage>`
 rerun part of it; the failure message prints the exact command. `--skip <stage>` (repeatable) leaves
 a stage out where it cannot run (a CI job without the data it needs): such a run is never cached,
@@ -74,6 +79,7 @@ and says what it left out.
   `[run] rerun = "pass"` loosens this; `"off"` skips the second run.
 - **Clean output.** A stage can declare lines that fail it even when it exits 0 (`failOnOutput`).
   `test` fails on React's act() warnings; `lint` fails on Biome diagnostics `--write` left behind.
+  `bun-lint` fails on warnings (`--max-warnings 0`).
 - **No silent passes.** Every rule must actually inspect something on a full run (below).
 - **Nothing that does not block.** A failing stage or rule fails the run. The one exception is
   `warnUntil: { date: "YYYY-MM-DD", reason: "… (#123)" }`: until that date it reports a warning,

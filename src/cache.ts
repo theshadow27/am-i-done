@@ -1,5 +1,6 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+
 import { dotenvLines, envLines, fileHash, type Git, gitIn, sha } from "./fingerprint.js";
 
 /**
