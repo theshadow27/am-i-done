@@ -1,4 +1,4 @@
-import { type Rule, type TSESTree, walk } from "am-i-done";
+import { type Ast, type Rule, type TSESTree, walk } from "am-i-done";
 
 /**
  * `?? 0`, `|| 0`, `?? false`, `?? []` and `?? ""` turn "this was never read" into a value that
@@ -119,10 +119,16 @@ function flowsIntoUse(node: Expr): boolean {
   return false;
 }
 
-/** Whether `comment` is the only thing on its start line, so it can mark the line below. */
-function standalone(comment: TSESTree.Comment, lines: readonly string[]): boolean {
-  const text = lines[comment.loc.start.line - 1] ?? "";
-  return text.slice(0, comment.loc.start.column).trim() === "";
+/** Whether `line` holds only whitespace and comments, so a marker there can cover the next line. */
+function commentsOnly(line: number, lines: readonly string[], comments: readonly TSESTree.Comment[]): boolean {
+  const chars = [...(lines[line - 1] ?? "")];
+  for (const comment of comments) {
+    if (comment.loc.end.line < line || comment.loc.start.line > line) continue;
+    const start = comment.loc.start.line === line ? comment.loc.start.column : 0;
+    const end = comment.loc.end.line === line ? comment.loc.end.column : chars.length;
+    for (let i = start; i < end && i < chars.length; i++) chars[i] = " ";
+  }
+  return chars.join("").trim() === "";
 }
 
 /** 1-based line of `offset` in `content`. */
@@ -130,10 +136,48 @@ function lineAt(content: string, offset: number): number {
   return content.slice(0, offset).split("\n").length;
 }
 
-/** The line of `??` or `||`, which may sit after a multi-line left-hand side. */
-function operatorLine(node: TSESTree.LogicalExpression, content: string): number {
-  const between = content.slice(node.left.range[1], node.right.range[0]);
-  return lineAt(content, node.left.range[1] + Math.max(between.indexOf(node.operator), 0));
+type OperatorNode = {
+  operatorToken: { getStart(sourceFile: SourceFile): number };
+  getSourceFile(): SourceFile;
+};
+type SourceFile = { getLineAndCharacterOfPosition(pos: number): { line: number } };
+
+/**
+ * The line of `??` or `||`. Under TypeScript this is the operator token, so a `??` inside a
+ * comment between the operands cannot move it. oxc has no operator token; there the operator is
+ * the first code after the left-hand side, skipping whitespace and comments.
+ */
+function operatorLine(
+  node: TSESTree.LogicalExpression,
+  ast: Ast,
+  comments: readonly TSESTree.Comment[],
+  content: string,
+): number {
+  if (ast.raw.parser === "typescript") {
+    const tsNode = ast.raw.tsNode(node) as OperatorNode | undefined;
+    if (tsNode !== undefined) {
+      const source = tsNode.getSourceFile();
+      return source.getLineAndCharacterOfPosition(tsNode.operatorToken.getStart(source)).line + 1;
+    }
+  }
+  let offset = node.left.range[1];
+  const end = node.right.range[0];
+  let found = end;
+  while (offset < end) {
+    const comment = comments.find((c) => offset >= c.range[0] && offset < c.range[1]);
+    if (comment !== undefined) {
+      offset = comment.range[1];
+      continue;
+    }
+    const ch = content[offset];
+    if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
+      offset++;
+      continue;
+    }
+    found = offset;
+    break;
+  }
+  return lineAt(content, found);
 }
 
 /** A `default-ok:` comment with a non-empty reason, on this line or a standalone line above. */
@@ -144,7 +188,7 @@ function decided(comments: readonly TSESTree.Comment[], lines: readonly string[]
     const reason = (match[1] ?? "").replace(/\*\/\s*$/, "").trim();
     if (reason === "") return false;
     if (comment.loc.start.line === line) return true;
-    return comment.loc.end.line === line - 1 && standalone(comment, lines);
+    return comment.loc.end.line === line - 1 && commentsOnly(comment.loc.end.line, lines, comments);
   });
 }
 
@@ -153,9 +197,10 @@ function marked(
   comments: readonly TSESTree.Comment[],
   lines: readonly string[],
   node: TSESTree.LogicalExpression,
+  ast: Ast,
   content: string,
 ): boolean {
-  const spots = new Set([node.loc.start.line, operatorLine(node, content), node.right.loc.start.line]);
+  const spots = new Set([node.loc.start.line, operatorLine(node, ast, comments, content), node.right.loc.start.line]);
   return [...spots].some((line) => decided(comments, lines, line));
 }
 
@@ -174,11 +219,12 @@ export default {
   ],
   check(ctx) {
     const lines = ctx.file.content.split("\n");
-    const comments = ctx.ast().program.comments ?? [];
-    walk(ctx.ast().program, (node) => {
+    const ast = ctx.ast();
+    const comments = ast.program.comments ?? [];
+    walk(ast.program, (node) => {
       if (node.type !== "LogicalExpression" || !silentDefault(node) || !flowsIntoUse(node)) return;
       const { line, column } = node.loc.start;
-      if (marked(comments, lines, node, ctx.file.content)) return;
+      if (marked(comments, lines, node, ast, ctx.file.content)) return;
       ctx.violated(line, column + 1, (lines[line - 1] ?? "").trim());
     });
     return ctx.checked();

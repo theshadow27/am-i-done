@@ -1,0 +1,8 @@
+// @expect 1
+declare const first: number | undefined;
+declare const second: number | undefined;
+
+export function h(): number {
+  /* default-ok: first is optional */ const a = (first ?? 0) + 1;
+  return second ?? 0;
+}

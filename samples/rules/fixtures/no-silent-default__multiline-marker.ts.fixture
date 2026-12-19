@@ -23,3 +23,9 @@ export function markerOnOperator(input: string): number {
   return readCount(input) ?? // default-ok: absent means none by contract
     0;
 }
+
+export function commentMentionsOperator(count: number | undefined): number {
+  return count // use ?? here
+    ?? // default-ok: absent means none by contract
+    0;
+}
