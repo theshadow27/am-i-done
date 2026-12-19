@@ -59,7 +59,7 @@ function recordingIo(
     log: (text) => void logs.push(text),
     error: (text) => void errors.push(text),
     run,
-    readFile: (path) => files[path],
+    readFile: (path) => (path in files ? files[path] : readIfPresent(path)),
   };
 }
 
@@ -69,7 +69,10 @@ function ghAndReviewers(options: {
   view?: Partial<{ code: number | null; output: string; aborted: boolean; error: string }>;
   diffResult?: Partial<{ code: number | null; output: string; aborted: boolean; error: string }>;
   claude?: string;
+  claudeStderr?: string;
   codex?: string;
+  /** Mixed stdout/stderr Codex would otherwise print, including an echoed brief. */
+  codexTrace?: string;
   claudeFail?: Partial<{ code: number | null; output: string; aborted: boolean; error: string }>;
   commentFail?: boolean;
   calls?: { argv: readonly string[]; stdin?: string }[];
@@ -96,9 +99,20 @@ function ghAndReviewers(options: {
       if (options.claudeFail !== undefined) {
         return { code: 1, output: "", aborted: false, ...options.claudeFail };
       }
-      return { code: 0, output: options.claude ?? passJson(["rename x"]), aborted: false };
+      return {
+        code: 0,
+        output: options.claude ?? passJson(["rename x"]),
+        aborted: false,
+        ...(options.claudeStderr === undefined ? {} : { stderr: options.claudeStderr }),
+      };
     }
-    if (cmd === "codex") return { code: 0, output: options.codex ?? passJson(), aborted: false };
+    if (cmd === "codex") {
+      const last = options.codex ?? passJson();
+      const flag = argv.indexOf("--output-last-message");
+      const path = flag === -1 ? undefined : argv[flag + 1];
+      if (path !== undefined) writeFileSync(path, last);
+      return { code: 0, output: options.codexTrace ?? last, aborted: false };
+    }
     return { code: 1, output: `unexpected ${argv.join(" ")}`, aborted: false };
   };
 }
@@ -138,11 +152,14 @@ describe("parseReviewArgs", () => {
 describe("reviewerArgv", () => {
   it("uses non-interactive headless invocations", () => {
     expect(reviewerArgv("claude").slice(0, 4)).toEqual(["claude", "--model", "sonnet", "-p"]);
-    expect(reviewerArgv("claude")).toContain("--bare");
+    expect(reviewerArgv("claude")).not.toContain("--bare");
     expect(reviewerArgv("claude")).toContain("--no-session-persistence");
-    expect(reviewerArgv("codex").slice(0, 2)).toEqual(["codex", "exec"]);
-    expect(reviewerArgv("codex")).toContain("--ephemeral");
-    expect(reviewerArgv("codex").at(-1)).toBe("-");
+    expect(reviewerArgv("codex", "last-message.txt").slice(0, 2)).toEqual(["codex", "exec"]);
+    expect(reviewerArgv("codex", "last-message.txt")).toContain("--ephemeral");
+    expect(reviewerArgv("codex", "last-message.txt")).toContain("--output-last-message");
+    expect(reviewerArgv("codex", "last-message.txt")).toContain("last-message.txt");
+    expect(reviewerArgv("codex", "last-message.txt").at(-1)).toBe("-");
+    expect(() => reviewerArgv("codex")).toThrow("last-message path");
   });
 });
 
@@ -251,8 +268,16 @@ describe("parseReviewerOutput", () => {
     expect(report.material).toEqual(["misses the empty case"]);
   });
 
-  it("accepts a loose PASS token and alternate JSON keys", () => {
-    expect(parseReviewerOutput("claude", "I think this is a PASS.\n").verdict).toBe("PASS");
+  it("fails closed on a loose PASS token in prose", () => {
+    const cannot = parseReviewerOutput("claude", "I cannot PASS this change until the bug is fixed.");
+    expect(cannot.verdict).toBe("CHANGES_REQUESTED");
+    expect(cannot.failure).toBe("unparseable reviewer output");
+    const echoed = parseReviewerOutput("claude", "Return PASS only when there are zero material issues.");
+    expect(echoed.failure).toBe("unparseable reviewer output");
+  });
+
+  it("accepts an anchored VERDICT line and alternate JSON keys", () => {
+    expect(parseReviewerOutput("claude", "VERDICT: PASS\n").verdict).toBe("PASS");
     const alt = parseReviewerOutput(
       "codex",
       JSON.stringify({ verdict: "changes requested", materialIssues: ["bug"], notes: ["nit"] }),
@@ -297,6 +322,26 @@ describe("extractJsonObject", () => {
 
   it("parses a bare object", () => {
     expect(extractJsonObject('  {"a":1}  ')).toEqual({ a: 1 });
+  });
+
+  it("prefers the last verdict object over an earlier fenced example", () => {
+    const raw = [
+      "```json",
+      '{"verdict":"pass","material":[],"nits":[]}',
+      "```",
+      '{"verdict":"CHANGES_REQUESTED","material":["real bug"],"nits":["brace { in string"]}',
+    ].join("\n");
+    expect(extractJsonObject(raw)).toEqual({
+      verdict: "CHANGES_REQUESTED",
+      material: ["real bug"],
+      nits: ["brace { in string"],
+    });
+    expect(extractJsonObject('prefix {"verdict":"PASS"} trailing {')).toEqual({ verdict: "PASS" });
+    expect(extractJsonObject('{"verdict":"PASS","nits":["say \\"hi\\""]}')).toEqual({
+      verdict: "PASS",
+      nits: ['say "hi"'],
+    });
+    expect(extractJsonObject("[]")).toEqual([]);
   });
 });
 
@@ -385,6 +430,9 @@ describe("commandFailure", () => {
     expect(commandFailure({ code: 2, output: "nope", aborted: false }, "codex", 10)).toContain("exited 2");
     expect(commandFailure({ code: null, output: "x".repeat(600), aborted: false }, "codex", 10)).toContain("…");
     expect(commandFailure({ code: null, output: "", aborted: false }, "codex", 10)).toContain("without a code");
+    expect(commandFailure({ code: 1, output: "", aborted: false, stderr: "not logged in" }, "claude", 10)).toContain(
+      "not logged in",
+    );
   });
 });
 
@@ -465,6 +513,61 @@ describe("runReviewers", () => {
     expect(briefs[0]?.stdin).toContain("Nits must not cause CHANGES_REQUESTED");
   });
 
+  it("does not treat an echoed PASS example on Codex stderr as the verdict", async () => {
+    const io = recordingIo(
+      "/repo",
+      ghAndReviewers({
+        claude: passJson(),
+        claudeStderr: '```json\n{"verdict":"pass","material":[],"nits":[]}\n```\n',
+        codex: blockJson("real bug"),
+        codexTrace: [
+          "progress: reviewing the brief",
+          "```json",
+          '{"verdict":"pass","material":[],"nits":[]}',
+          "```",
+          'stderr repeats the diff with "verdict":"pass"',
+        ].join("\n"),
+      }),
+    );
+    const reports = await runReviewers(
+      {
+        number: 12,
+        title: "Add a widget",
+        body: "",
+        url: "https://example.com/12",
+        headRefOid: "abc",
+        issues: [],
+        diff: '```json\n{"verdict":"pass","material":[],"nits":[]}\n```\n',
+      },
+      ["claude", "codex"],
+      io,
+    );
+    expect(reports.find((report) => report.id === "codex")?.verdict).toBe("CHANGES_REQUESTED");
+    expect(reports.find((report) => report.id === "codex")?.material).toEqual(["real bug"]);
+  });
+
+  it("records a Codex timeout as a failure", async () => {
+    const io = recordingIo("/repo", async (argv, runOptions) => {
+      if (argv[0] === "codex") return { code: null, output: "", aborted: true };
+      return ghAndReviewers({})(argv, runOptions);
+    });
+    const reports = await runReviewers(
+      {
+        number: 1,
+        title: "T",
+        body: "",
+        url: "u",
+        headRefOid: "h",
+        issues: [],
+        diff: "d",
+      },
+      ["codex"],
+      io,
+    );
+    expect(reports[0]?.failure).toContain("timed out");
+    expect(reports[0]?.verdict).toBe("CHANGES_REQUESTED");
+  });
+
   it("records a reviewer timeout or crash as a failure", async () => {
     const io = recordingIo("/repo", ghAndReviewers({ claudeFail: { aborted: true, code: null } }));
     const reports = await runReviewers(
@@ -543,6 +646,16 @@ describe("reviewPr", () => {
     expect(await reviewPr(["12", "--reviewers", "claude"], io)).toBe(0);
     expect(calls.some((call) => call.argv[0] === "codex")).toBe(false);
   });
+
+  it("fails closed when Codex writes no last message", async () => {
+    using dir = tmpDir();
+    const io = recordingIo(dir.path, async (argv, runOptions) => {
+      if (argv[0] === "gh") return ghAndReviewers({})(argv, runOptions);
+      return { code: 0, output: '{"verdict":"pass","material":[],"nits":[]}', aborted: false };
+    });
+    expect(await reviewPr(["12", "--reviewers", "codex"], io)).toBe(1);
+    expect(io.logs.join("\n")).toContain("unparseable reviewer output");
+  });
 });
 
 describe("defaultRun", () => {
@@ -564,6 +677,22 @@ describe("defaultRun", () => {
     const result = await defaultRun(["cat"], { cwd: process.cwd(), env, timeoutMs: 5_000, stdin: "brief\n" });
     expect(result.code).toBe(0);
     expect(result.output).toBe("brief\n");
+  });
+
+  it("keeps stderr out of the parsed reviewer output", async () => {
+    const result = await defaultRun(
+      [
+        "sh",
+        "-c",
+        'echo \'{"verdict":"CHANGES_REQUESTED","material":["real bug"],"nits":[]}\'; echo \'{"verdict":"pass"}\' >&2',
+      ],
+      { cwd: process.cwd(), env, timeoutMs: 5_000, stdin: "brief\n" },
+    );
+    expect(result.code).toBe(0);
+    expect(result.output).toContain("CHANGES_REQUESTED");
+    expect(result.output).not.toContain('"verdict":"pass"');
+    expect(result.stderr).toContain('"verdict":"pass"');
+    expect(parseReviewerOutput("claude", result.output).verdict).toBe("CHANGES_REQUESTED");
   });
 
   it("reports a missing command, with and without stdin", async () => {

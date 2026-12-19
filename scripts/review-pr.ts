@@ -43,9 +43,11 @@ export const STANDING_CHECKLIST = `Standing completeness and correctness checkli
 
 export interface CommandResult {
   code: number | null;
+  /** stdout only: reviewer verdicts are parsed from this, never from stderr. */
   output: string;
   aborted: boolean;
   error?: string;
+  stderr?: string;
 }
 
 export interface RunOptions {
@@ -247,10 +249,11 @@ Return PASS only when there are zero material issues. Use empty arrays when ther
 `;
 }
 
-export function reviewerArgv(id: ReviewerId): string[] {
+export function reviewerArgv(id: ReviewerId, lastMessagePath?: string): string[] {
   switch (id) {
     case "claude":
-      // --bare skips session memory, hooks, and auto-loaded project files so priors stay unshared.
+      // No --bare: that mode ignores claude.ai OAuth and subscription logins.
+      // --no-session-persistence keeps this run from becoming another reviewer's prior.
       // The brief, including CLAUDE.md, is on stdin.
       return [
         "claude",
@@ -258,20 +261,32 @@ export function reviewerArgv(id: ReviewerId): string[] {
         "sonnet",
         "-p",
         "Follow the review brief on stdin. Reply with the required JSON object only.",
-        "--bare",
         "--no-session-persistence",
         "--output-format",
         "text",
         "--permission-mode",
         "plan",
       ];
-    case "codex":
-      // `-` reads the brief from stdin. --ephemeral skips session files; read-only matches a review.
-      return ["codex", "exec", "--ephemeral", "--sandbox", "read-only", "--skip-git-repo-check", "-"];
+    case "codex": {
+      // `-` reads the brief from stdin. --output-last-message keeps the verdict out of the
+      // progress trace Codex writes to stderr, which repeats the prompt and the diff.
+      if (lastMessagePath === undefined) throw new Error("codex review needs a last-message path");
+      return [
+        "codex",
+        "exec",
+        "--ephemeral",
+        "--sandbox",
+        "read-only",
+        "--skip-git-repo-check",
+        "--output-last-message",
+        lastMessagePath,
+        "-",
+      ];
+    }
   }
 }
 
-/** Pull a verdict out of a reviewer's stdout. Unparseable output is a failure, not a PASS. */
+/** Pull a verdict out of a reviewer's final message. Unparseable output is a failure, not a PASS. */
 export function parseReviewerOutput(id: ReviewerId, raw: string): ReviewerReport {
   const json = extractJsonObject(raw);
   if (json !== undefined) {
@@ -280,6 +295,10 @@ export function parseReviewerOutput(id: ReviewerId, raw: string): ReviewerReport
   }
   const text = reportFromText(id, raw);
   if (text !== undefined) return text;
+  return unparseable(id, raw);
+}
+
+function unparseable(id: ReviewerId, raw: string): ReviewerReport {
   return {
     id,
     verdict: "CHANGES_REQUESTED",
@@ -301,10 +320,10 @@ function reportFromJson(id: ReviewerId, value: unknown, raw: string): ReviewerRe
 }
 
 function reportFromText(id: ReviewerId, raw: string): ReviewerReport | undefined {
-  const verdictMatch = /(?:^|\n)\s*(?:VERDICT|DISPOSITION)\s*[:-]\s*(PASS|CHANGES_REQUESTED)\b/i.exec(raw);
-  const loose = verdictMatch ?? /\b(PASS|CHANGES_REQUESTED)\b/.exec(raw);
-  if (loose === null) return undefined;
-  const verdict = normalizeVerdict(loose[1]);
+  // Only an anchored VERDICT/DISPOSITION line counts. A loose PASS token in prose is not a verdict.
+  const verdictMatch = /(?:^|\n)\s*(?:VERDICT|DISPOSITION)\s*[:-]\s*(PASS|CHANGES_REQUESTED)\s*(?:\n|$)/i.exec(raw);
+  if (verdictMatch === null) return undefined;
+  const verdict = normalizeVerdict(verdictMatch[1]);
   if (verdict === undefined) return undefined;
   const material = sectionItems(raw, /material(?:\s+issues)?/i);
   const nits = sectionItems(raw, /(?:non-blocking\s+)?(?:nits|notes)/i);
@@ -389,28 +408,72 @@ function sectionItems(raw: string, heading: RegExp): string[] {
   return items;
 }
 
-/** Find a JSON object in free-form reviewer output: a fenced block, the whole reply, or the last `{...}`. */
+/**
+ * Find the last JSON object that carries a verdict. Earlier objects, including fenced examples in an
+ * echoed diff, must not decide the review.
+ */
 export function extractJsonObject(raw: string): unknown {
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(raw);
-  const candidates = [fenced?.[1], raw, sliceBraces(raw)];
-  for (const candidate of candidates) {
-    if (candidate === undefined) continue;
-    const trimmed = candidate.trim();
-    if (trimmed === "") continue;
-    try {
-      return JSON.parse(trimmed) as unknown;
-    } catch {
-      // Try the next candidate: models often wrap JSON in prose.
-    }
+  const candidates: unknown[] = [];
+  for (const match of raw.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)) {
+    const parsed = tryParse(match[1] ?? "");
+    if (parsed !== undefined) candidates.push(parsed);
   }
-  return undefined;
+  const whole = tryParse(raw);
+  if (whole !== undefined) candidates.push(whole);
+  for (const slice of jsonObjectSlices(raw)) {
+    const parsed = tryParse(slice);
+    if (parsed !== undefined) candidates.push(parsed);
+  }
+  for (let i = candidates.length - 1; i >= 0; i--) {
+    if (hasVerdict(candidates[i])) return candidates[i];
+  }
+  return candidates.at(-1);
 }
 
-function sliceBraces(raw: string): string | undefined {
-  const start = raw.indexOf("{");
-  const end = raw.lastIndexOf("}");
-  if (start === -1 || end <= start) return undefined;
-  return raw.slice(start, end + 1);
+function tryParse(text: string): unknown {
+  const trimmed = text.trim();
+  if (trimmed === "") return undefined;
+  try {
+    return JSON.parse(trimmed) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+function hasVerdict(value: unknown): boolean {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  return normalizeVerdict((value as Record<string, unknown>)["verdict"]) !== undefined;
+}
+
+/** Balanced `{...}` slices, including nested objects, skipping braces inside strings. */
+function jsonObjectSlices(raw: string): string[] {
+  const slices: string[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] !== "{") continue;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let j = i; j < raw.length; j++) {
+      const ch = raw[j];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === "\\") escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') inString = true;
+      else if (ch === "{") depth += 1;
+      else if (ch === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          slices.push(raw.slice(i, j + 1));
+          i = j;
+          break;
+        }
+      }
+    }
+  }
+  return slices;
 }
 
 export function aggregateDisposition(reviewers: ReviewerReport[]): Disposition {
@@ -474,7 +537,10 @@ export function formatReport(result: ReviewResult): string {
 export function commandFailure(result: CommandResult, label: string, timeoutMs: number): string | undefined {
   if (result.aborted) return `${label} timed out after ${timeoutMs}ms`;
   if (result.error !== undefined) return `${label} failed to start: ${result.error}`;
-  if (result.code !== 0) return `${label} exited ${result.code ?? "without a code"}: ${trimOutput(result.output)}`;
+  if (result.code !== 0) {
+    const detail = result.output.trim() === "" ? (result.stderr ?? "") : result.output;
+    return `${label} exited ${result.code ?? "without a code"}: ${trimOutput(detail)}`;
+  }
   return undefined;
 }
 
@@ -547,12 +613,42 @@ export async function runReviewers(pr: PullRequest, reviewers: ReviewerId[], io:
 }
 
 async function runOneReviewer(id: ReviewerId, prompt: string, io: ReviewIo): Promise<ReviewerReport> {
+  if (id === "codex") return runCodexReviewer(prompt, io);
   const result = await io.run(reviewerArgv(id), {
     cwd: io.cwd,
     env: io.env,
     timeoutMs: REVIEWER_TIMEOUT_MS,
     stdin: prompt,
   });
+  return reportFromRun(id, result);
+}
+
+async function runCodexReviewer(prompt: string, io: ReviewIo): Promise<ReviewerReport> {
+  using lastMessage = tmpFile("codex-last-message.txt");
+  const result = await io.run(reviewerArgv("codex", lastMessage.path), {
+    cwd: io.cwd,
+    env: io.env,
+    timeoutMs: REVIEWER_TIMEOUT_MS,
+    stdin: prompt,
+  });
+  const failure = commandFailure(result, "codex", REVIEWER_TIMEOUT_MS);
+  if (failure !== undefined) {
+    return {
+      id: "codex",
+      verdict: "CHANGES_REQUESTED",
+      material: [failure],
+      nits: [],
+      failure,
+      raw: result.output,
+    };
+  }
+  // Parse only the last assistant message. stdout/stderr may echo the brief, including the diff.
+  const raw = io.readFile(lastMessage.path);
+  if (raw === undefined || raw.trim() === "") return unparseable("codex", result.output);
+  return parseReviewerOutput("codex", raw);
+}
+
+function reportFromRun(id: ReviewerId, result: CommandResult): ReviewerReport {
   const failure = commandFailure(result, id, REVIEWER_TIMEOUT_MS);
   if (failure !== undefined) {
     return {
@@ -653,6 +749,18 @@ function fromSpawn(spawned: Awaited<ReturnType<typeof spawnCaptured>>): CommandR
   return result;
 }
 
+function fromStdinSpawn(
+  code: number | null,
+  output: string,
+  aborted: boolean,
+  stderr: string,
+  error?: string,
+): CommandResult {
+  const result: CommandResult = { code, output, aborted, stderr };
+  if (error !== undefined) result.error = error;
+  return result;
+}
+
 function timeoutSignal(ms: number): { signal: AbortSignal; clear: () => void } {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ms);
@@ -678,8 +786,10 @@ async function spawnWithStdin(
   for (const [key, value] of Object.entries(options.env)) if (value !== undefined) env[key] = value;
   using brief = tmpFile("review-brief.txt");
   using capture = tmpFile("review-output.txt");
+  using errors = tmpFile("review-stderr.txt");
   writeFileSync(brief.path, input);
-  const fd = openSync(capture.path, "w+");
+  const outFd = openSync(capture.path, "w+");
+  const errFd = openSync(errors.path, "w+");
   try {
     let child: Bun.Subprocess;
     try {
@@ -689,22 +799,28 @@ async function spawnWithStdin(
         env,
         // A file avoids EPIPE when the child exits before a pipe write; Bun reports that outside try/catch.
         stdin: Bun.file(brief.path),
-        stdout: fd,
-        stderr: fd,
+        stdout: outFd,
+        stderr: errFd,
         detached: true,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      return { code: null, output: "", aborted: false, error: message };
+      return fromStdinSpawn(null, "", false, "", message);
     }
     const aborted = await Promise.race([child.exited.then(() => false), abortPromise(signal)]);
     if (aborted) {
       endGroup(child.pid);
       await child.exited;
     }
-    return { code: child.exitCode, output: readFileSync(capture.path, "utf8"), aborted };
+    return fromStdinSpawn(
+      child.exitCode,
+      readFileSync(capture.path, "utf8"),
+      aborted,
+      readFileSync(errors.path, "utf8"),
+    );
   } finally {
-    closeSync(fd);
+    closeSync(outFd);
+    closeSync(errFd);
   }
 }
 
