@@ -1,19 +1,23 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import { findRoot, parseConfig } from "../config.js";
-import { listFiles } from "../engine/files.js";
+import { listFiles, matchesAny } from "../engine/files.js";
 import type { DoctorSnapshot, PackageManifest, TextFile } from "./types.js";
 
 const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const TEST = /\.(?:spec|test)\.[^/.]+$/;
 const WORKFLOW = /^\.github\/workflows\/[^/]+\.ya?ml$/;
+/** Instruction and skill docs only: product source and settings JSON are not agent workflow. */
 const AGENT_FILE =
-  /(?:^|\/)(?:CLAUDE|AGENTS)\.md$|^\.claude\/|^skills\/|(?:^|\/)review[^/]*\.(?:md|ts)$|^\.cursor\/(?:skills|rules)\//;
+  /(?:^|\/)(?:CLAUDE|AGENTS)\.md$|^\.claude\/.+\.md$|^\.cursor\/rules\/|^\.github\/copilot-instructions\.md$|^skills\/.+\.md$/;
+const REVIEW_FILE = /^scripts\/review-pr\.[^/]+$|^\.claude\/skills\/|^skills\/|^\.cursor\/skills\//;
 const ESLINT = /(?:^|\/)(?:eslint\.config\.[^/]+|\.eslintrc(?:\.[^/]+)?)$/;
 const PRETTIER = /(?:^|\/)(?:\.prettierrc(?:\.[^/]+)?|prettier\.config\.[^/]+)$/;
 const RULE = /(?:^|\/)scripts\/rules\/[^/]+\.rule\.ts$/;
 const HOOK = /^(?:\.githooks|\.husky)\/(?:pre-commit|pre-push)$|^lefthook\.ya?ml$/;
+const ZOD_IMPORT = /(?:from|import)\s+["']zod["']/;
+const ZOD_SCHEMA = /\bz\.(?:object|infer|string|number|enum|union|array|discriminatedUnion)\b/;
 
 /** The directory doctor will scan. A missing path, or a file, is unreadable as a target. */
 export function targetRoot(cwd: string, path: string | undefined): string {
@@ -47,21 +51,30 @@ export function inspect(root: string): DoctorSnapshot {
     manifests.push(parsed);
   }
   const doneToml = readOptional(root, "done.toml");
+  const bunfig = readOptional(root, "bunfig.toml");
+  const rootManifest = manifests.find((manifest) => manifest.path === "package.json");
   return {
     root,
     files,
     manifests,
-    rootManifest: manifests.find((manifest) => manifest.path === "package.json"),
+    rootManifest,
     packageJsonError,
     doneToml,
     doneTomlError: doneToml === undefined ? undefined : configError(doneToml, root),
-    bunfig: readOptional(root, "bunfig.toml"),
+    bunfig,
+    bunfigData: parseBunfig(bunfig),
     workflows: readMatching(root, files, WORKFLOW),
     agentFiles: readMatching(root, files, AGENT_FILE),
+    reviewFiles: readMatching(root, files, REVIEW_FILE),
+    hookFiles: readMatching(root, files, HOOK),
     sourceFileCount: files.filter((file) => SOURCE.test(file) && !TEST.test(file)).length,
     testFileCount: files.filter((file) => TEST.test(file)).length,
     hasTsconfig: files.includes("tsconfig.json"),
-    hasBiome: files.includes("biome.json") || files.includes("biome.jsonc"),
+    biomeConfig: files.includes("biome.json")
+      ? "biome.json"
+      : files.includes("biome.jsonc")
+        ? "biome.jsonc"
+        : undefined,
     hasEslint: files.some((file) => ESLINT.test(file)),
     hasPrettier:
       files.some((file) => PRETTIER.test(file)) ||
@@ -69,7 +82,8 @@ export function inspect(root: string): DoctorSnapshot {
         (manifest) => "prettier" in allDeps(manifest) || manifest.scripts?.["format"]?.includes("prettier") === true,
       ),
     hasProjectRules: files.some((file) => RULE.test(file)),
-    hasHooks: files.some((file) => HOOK.test(file)),
+    sharedZodTypes: detectsSharedZodTypes(root, files, manifests, rootManifest),
+    resolvedAmIDone: resolvedVersion(root),
     packageVersion: currentVersion(),
   };
 }
@@ -78,26 +92,90 @@ export function allDeps(manifest: PackageManifest): Record<string, string> {
   return { ...manifest.dependencies, ...manifest.devDependencies, ...manifest.peerDependencies };
 }
 
-export function bunfigHas(text: string | undefined, name: "lint" | "fmt" | "test"): boolean {
-  if (text === undefined) return false;
-  const header = new RegExp(`^\\[{1,2}${name}(?:\\.[^\\]]+)?\\]{1,2}$`);
-  for (const line of text.split("\n")) {
-    const code = line.replace(/#.*$/, "").trim();
-    if (header.test(code)) return true;
+export function parseBunfig(text: string | undefined): Record<string, unknown> | undefined {
+  if (text === undefined) return undefined;
+  try {
+    const raw = Bun.TOML.parse(text) as unknown;
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
+    return raw as Record<string, unknown>;
+  } catch {
+    return undefined;
+  }
+}
+
+export function bunfigHas(data: Record<string, unknown> | undefined, name: "lint" | "fmt" | "test"): boolean {
+  return data !== undefined && data[name] !== undefined;
+}
+
+export function bunfigPreloadsTmp(data: Record<string, unknown> | undefined): boolean {
+  const test = data?.["test"];
+  if (typeof test !== "object" || test === null) return false;
+  const preload = (test as Record<string, unknown>)["preload"];
+  const entries = typeof preload === "string" ? [preload] : Array.isArray(preload) ? preload : [];
+  return entries.some((entry) => typeof entry === "string" && /am-i-done\/tmp|tmp-preload/.test(entry));
+}
+
+export function workspaceGlobs(manifest: PackageManifest | undefined): string[] {
+  const workspaces = manifest?.workspaces;
+  if (Array.isArray(workspaces)) return workspaces.filter((entry): entry is string => typeof entry === "string");
+  if (typeof workspaces === "object" && workspaces !== null && "packages" in workspaces) {
+    const packages = workspaces["packages"];
+    if (Array.isArray(packages)) return packages.filter((entry): entry is string => typeof entry === "string");
+  }
+  return [];
+}
+
+/** Nested package.json files whose directory matches a root `workspaces` glob. */
+export function workspaceManifests(
+  manifests: readonly PackageManifest[],
+  rootManifest: PackageManifest | undefined,
+): PackageManifest[] {
+  const globs = workspaceGlobs(rootManifest);
+  if (globs.length === 0) return [];
+  const include = globs.filter((glob) => !glob.startsWith("!"));
+  const exclude = globs.filter((glob) => glob.startsWith("!")).map((glob) => glob.slice(1));
+  return manifests.filter((manifest) => {
+    if (manifest.path === "package.json") return false;
+    const dir = dirname(manifest.path);
+    return matchesAny(include, dir) && !matchesAny(exclude, dir);
+  });
+}
+
+export function workspacePackageCount(snapshot: DoctorSnapshot): number {
+  return workspaceManifests(snapshot.manifests, snapshot.rootManifest).length;
+}
+
+function detectsSharedZodTypes(
+  root: string,
+  files: readonly string[],
+  manifests: readonly PackageManifest[],
+  rootManifest: PackageManifest | undefined,
+): boolean {
+  const members = workspaceManifests(manifests, rootManifest);
+  for (const manifest of members) {
+    const isTypes =
+      manifest.name === "types" ||
+      manifest.name?.endsWith("/types") === true ||
+      /(?:^|\/)types\/package\.json$/.test(manifest.path);
+    if (!isTypes || !("zod" in allDeps(manifest))) continue;
+    const prefix = `${dirname(manifest.path)}/`;
+    if (files.some((file) => file.startsWith(prefix) && SOURCE.test(file) && definesZodSchemas(root, file)))
+      return true;
+  }
+  if (rootManifest !== undefined && "zod" in allDeps(rootManifest)) {
+    return files.some(
+      (file) =>
+        (file === "src/types.ts" || file.startsWith("src/types/")) &&
+        SOURCE.test(file) &&
+        definesZodSchemas(root, file),
+    );
   }
   return false;
 }
 
-export function workspacePackageCount(snapshot: DoctorSnapshot): number {
-  const nested = snapshot.manifests.filter((manifest) => manifest.path !== "package.json").length;
-  if (nested > 0) return nested;
-  const workspaces = snapshot.rootManifest?.workspaces;
-  if (Array.isArray(workspaces)) return workspaces.length;
-  if (typeof workspaces === "object" && workspaces !== null && "packages" in workspaces) {
-    const packages = workspaces["packages"];
-    if (Array.isArray(packages)) return packages.length;
-  }
-  return 0;
+function definesZodSchemas(root: string, path: string): boolean {
+  const text = readFileSync(join(root, path), "utf8");
+  return ZOD_IMPORT.test(text) && ZOD_SCHEMA.test(text);
 }
 
 function parseManifest(path: string, text: string): PackageManifest | { error: string } {
@@ -150,6 +228,20 @@ function readMatching(root: string, files: readonly string[], pattern: RegExp): 
   return files
     .filter((path) => pattern.test(path))
     .map((path) => ({ path, text: readFileSync(join(root, path), "utf8") }));
+}
+
+function resolvedVersion(root: string): string | undefined {
+  const installed = readOptional(root, "node_modules/am-i-done/package.json");
+  if (installed !== undefined) {
+    try {
+      const raw = JSON.parse(installed) as { version?: unknown };
+      if (typeof raw.version === "string") return raw.version;
+    } catch {
+      // Fall through to the lockfile: a broken install is not a resolved version.
+    }
+  }
+  const lock = readOptional(root, "bun.lock");
+  return lock === undefined ? undefined : /am-i-done@(\d+\.\d+\.\d+)/.exec(lock)?.[1];
 }
 
 function currentVersion(): string {

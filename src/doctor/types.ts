@@ -47,16 +47,23 @@ export interface DoctorSnapshot {
   doneToml: string | undefined;
   doneTomlError: string | undefined;
   bunfig: string | undefined;
+  /** Parsed `bunfig.toml`, or `undefined` when the file is missing or not TOML. */
+  bunfigData: Record<string, unknown> | undefined;
   workflows: readonly TextFile[];
   agentFiles: readonly TextFile[];
+  reviewFiles: readonly TextFile[];
+  hookFiles: readonly TextFile[];
   sourceFileCount: number;
   testFileCount: number;
   hasTsconfig: boolean;
-  hasBiome: boolean;
+  biomeConfig: "biome.json" | "biome.jsonc" | undefined;
   hasEslint: boolean;
   hasPrettier: boolean;
   hasProjectRules: boolean;
-  hasHooks: boolean;
+  /** A types package or module that imports Zod and defines schemas. */
+  sharedZodTypes: boolean;
+  /** Installed `am-i-done` version from `node_modules` or the lockfile, when present. */
+  resolvedAmIDone: string | undefined;
   /** This package's version, for upgrade recommendations. */
   packageVersion: string;
 }

@@ -430,9 +430,10 @@ every commit. It runs typecheck, lint, the architecture rules and the tests.
 ## Doctor
 
 `am-i-done doctor [path]` inspects CI workflows, `done.toml`, `bunfig.toml`, `package.json`,
-`tsconfig.json`, the test layout, and agent configuration (`CLAUDE.md`, `AGENTS.md`, `.claude/`,
-skills). Recommendations are grouped by category. New checks plug into the registry in
-`src/doctor/checks.ts` without changing the runner or the formatter.
+`tsconfig.json` (a TypeScript tree without one never runs typecheck), the test layout, git hooks,
+and agent configuration (`CLAUDE.md`, `AGENTS.md`, `.claude/*.md`, skills). Recommendations are
+grouped by category. New checks plug into the registry in `src/doctor/checks.ts` without changing
+the runner or the formatter.
 
 ## Status
 

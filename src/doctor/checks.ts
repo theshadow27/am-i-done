@@ -1,5 +1,5 @@
 import { parseConfig } from "../config.js";
-import { allDeps, bunfigHas, workspacePackageCount } from "./inspect.js";
+import { allDeps, bunfigHas, bunfigPreloadsTmp, workspaceManifests, workspacePackageCount } from "./inspect.js";
 import type { DoctorCheck, DoctorFinding, DoctorSnapshot } from "./types.js";
 
 const WEB = [
@@ -18,14 +18,8 @@ const WEB = [
   "elysia",
 ];
 
-const AGENT_BASELINE = `Write the workflow in CLAUDE.md (or AGENTS.md), and keep a review skill that records a machine-readable disposition:
-
-- One PR per issue. Work outside the issue belongs in a new issue.
-- Review until findings converge; when they stop converging, the orchestrator decides.
-- Each finding is accept, reject, or defer, in a form a merge checker can read.
-- Bot reviewer comments are input: reproduce, decide, reply.
-- A change to a shared rule or the gate gets an adversarial review.
-- Every reviewer brief carries a standing completeness checklist.`;
+const PRACTICE_HOW =
+  "Write this practice into CLAUDE.md (or AGENTS.md). docs/bootstrap.md lists the baseline agent workflow.";
 
 /** Built-in checks. Append here to extend doctor; the runner and formatter stay unchanged. */
 export const CHECKS: readonly DoctorCheck[] = [
@@ -39,6 +33,7 @@ export const CHECKS: readonly DoctorCheck[] = [
   check("legacy-linter", "toolchain", legacyLinter),
   check("missing-bun-lint", "toolchain", missingBunLint),
   check("missing-bun-fmt", "toolchain", missingBunFmt),
+  check("missing-tsconfig", "toolchain", missingTsconfig),
   check("loosened-gate", "toolchain", loosenedGate),
   check("missing-tmp-preload", "toolchain", missingTmpPreload),
   check("missing-hooks", "toolchain", missingHooks),
@@ -55,7 +50,6 @@ export const CHECKS: readonly DoctorCheck[] = [
       /one (?:pr|pull request) per issue/i,
       "One PR per issue is not written down.",
       "Unrelated work lands on the same PR, and review never sees a finished unit of work.",
-      AGENT_BASELINE,
     ),
   ),
   check(
@@ -66,7 +60,6 @@ export const CHECKS: readonly DoctorCheck[] = [
       /converg/i,
       "Review rounds have no written stopping rule.",
       "Review either loops forever or stops because the last round was quiet, skipping the orchestrator's decision.",
-      AGENT_BASELINE,
     ),
   ),
   check(
@@ -77,7 +70,6 @@ export const CHECKS: readonly DoctorCheck[] = [
       /disposition/i,
       "Review findings have no machine-readable disposition.",
       "A review that lives only in prose is a review the merge path cannot enforce.",
-      AGENT_BASELINE,
     ),
   ),
   check(
@@ -85,10 +77,9 @@ export const CHECKS: readonly DoctorCheck[] = [
     "agents",
     missingPractice(
       "missing-bot-comment-triage",
-      /bot[\s\S]{0,80}(?:triage|input)|(?:triage|input)[\s\S]{0,80}bot/i,
+      /\bbot\b[\s\S]{0,80}(?:triage|input)|(?:triage|input)[\s\S]{0,80}\bbot\b/i,
       "Bot reviewer comments are not described as input to triage.",
       "Agents either obey bot comments unread or ignore them unread.",
-      AGENT_BASELINE,
     ),
   ),
   check(
@@ -99,7 +90,6 @@ export const CHECKS: readonly DoctorCheck[] = [
       /adversarial/i,
       "Shared rules and principles have no adversarial review.",
       "A change to the gate can be confirmed as matching the author's intent while still being easy to game.",
-      AGENT_BASELINE,
     ),
   ),
   check(
@@ -110,7 +100,6 @@ export const CHECKS: readonly DoctorCheck[] = [
       /checklist|completeness/i,
       "Reviewer briefs have no standing completeness checklist.",
       "Reviewers audit the diff and miss whether the gate passed, tests cover the change, and docs match.",
-      AGENT_BASELINE,
     ),
   ),
   check("missing-review-skill", "agents", missingReviewSkill),
@@ -198,36 +187,51 @@ function missingDependency(snapshot: DoctorSnapshot): DoctorFinding[] {
 
 function outdatedPackage(snapshot: DoctorSnapshot): DoctorFinding[] {
   const spec = snapshot.rootManifest === undefined ? undefined : allDeps(snapshot.rootManifest)["am-i-done"];
-  if (spec === undefined) return [];
-  const installed = versionOf(spec);
-  if (installed === undefined || !older(installed, snapshot.packageVersion)) return [];
+  if (spec === undefined || /^(?:workspace|file|link):/.test(spec)) return [];
+  if (snapshot.resolvedAmIDone !== undefined) {
+    if (!older(snapshot.resolvedAmIDone, snapshot.packageVersion)) return [];
+    return [
+      outdatedFinding(
+        snapshot,
+        `resolved am-i-done@${snapshot.resolvedAmIDone} (from node_modules or the lockfile); this package is ${snapshot.packageVersion}`,
+      ),
+    ];
+  }
+  if (!rangeIsBehind(spec, snapshot.packageVersion)) return [];
   return [
-    finding(
-      "outdated-am-i-done",
-      "toolchain",
-      "medium",
-      "am-i-done is behind this release",
-      `package.json depends on am-i-done@${spec}; this package is ${snapshot.packageVersion}`,
-      "Older copies drift: stages, rules, and defaults that this release already fixed stay broken in the project.",
-      `bun add -d am-i-done@${snapshot.packageVersion}\nbun run am-i-done`,
+    outdatedFinding(
+      snapshot,
+      `package.json declares am-i-done@${spec}, which cannot resolve to ${snapshot.packageVersion}`,
     ),
   ];
+}
+
+function outdatedFinding(snapshot: DoctorSnapshot, detected: string): DoctorFinding {
+  return finding(
+    "outdated-am-i-done",
+    "toolchain",
+    "medium",
+    "am-i-done is behind this release",
+    detected,
+    "Older copies drift: stages, rules, and defaults that this release already fixed stay broken in the project.",
+    `bun add -d am-i-done@${snapshot.packageVersion}\nbun run am-i-done`,
+  );
 }
 
 function missingScript(snapshot: DoctorSnapshot): DoctorFinding[] {
   const manifest = snapshot.rootManifest;
   if (manifest === undefined) return [];
   const script = manifest.scripts?.["am-i-done"];
-  if (script !== undefined && script.includes("am-i-done")) return [];
+  if (script !== undefined && invokesGate(script, manifest.scripts)) return [];
   return [
     finding(
       "missing-am-i-done-script",
       "toolchain",
       "high",
-      "package.json has no am-i-done script",
+      "package.json has no am-i-done gate script",
       script === undefined
         ? 'package.json scripts do not include "am-i-done"'
-        : `"am-i-done": "${script}" does not run am-i-done`,
+        : `"am-i-done": "${script}" does not invoke the gate`,
       "A fresh checkout has no node_modules, so the documented command is `bun run am-i-done`, which installs first.",
       'Add `"am-i-done": "bun install --frozen-lockfile --silent && am-i-done"` to package.json scripts.',
     ),
@@ -238,20 +242,18 @@ function unpinnedBun(snapshot: DoctorSnapshot): DoctorFinding[] {
   const pin = snapshot.rootManifest?.packageManager;
   if (pin !== undefined && /^bun@\d+\.\d+\.\d+/.test(pin)) {
     const version = pin.slice("bun@".length);
-    if (older(version, "1.5.0") && !bunfigHas(snapshot.bunfig, "lint")) {
-      return [
-        finding(
-          "unpinned-bun",
-          "toolchain",
-          "medium",
-          "Bun is pinned below 1.5, so bun lint cannot run",
-          `packageManager is ${pin}`,
-          "bun lint landed in 1.5. A job still on 1.4.5 skips bun-lint, and warnings that would fail the gate never run.",
-          'Set `"packageManager": "bun@1.5.0"` and add `[lint]` and `[fmt]` to bunfig.toml.',
-        ),
-      ];
-    }
-    return [];
+    if (!older(version, "1.5.0")) return [];
+    return [
+      finding(
+        "unpinned-bun",
+        "toolchain",
+        "medium",
+        "Bun is pinned below 1.5, so bun lint cannot run",
+        `packageManager is ${pin}`,
+        "bun lint landed in 1.5. A job still on 1.4.5 skips bun-lint, and warnings that would fail the gate never run.",
+        'Set `"packageManager": "bun@1.5.0"` in package.json.',
+      ),
+    ];
   }
   if (snapshot.rootManifest === undefined) return [];
   return [
@@ -268,14 +270,14 @@ function unpinnedBun(snapshot: DoctorSnapshot): DoctorFinding[] {
 }
 
 function legacyLinter(snapshot: DoctorSnapshot): DoctorFinding[] {
-  const bunFmt = bunfigHas(snapshot.bunfig, "fmt");
+  const bunFmt = bunfigHas(snapshot.bunfigData, "fmt");
   const found = [
-    ...(snapshot.hasBiome ? ["biome.json"] : []),
+    ...(snapshot.biomeConfig === undefined ? [] : [snapshot.biomeConfig]),
     ...(snapshot.hasEslint ? ["an ESLint config"] : []),
     ...(snapshot.hasPrettier && !bunFmt ? ["Prettier"] : []),
   ];
   if (found.length === 0) return [];
-  const migrated = bunfigHas(snapshot.bunfig, "lint") && bunFmt;
+  const migrated = bunfigHas(snapshot.bunfigData, "lint") && bunFmt;
   return [
     finding(
       "legacy-linter",
@@ -292,7 +294,7 @@ function legacyLinter(snapshot: DoctorSnapshot): DoctorFinding[] {
 }
 
 function missingBunLint(snapshot: DoctorSnapshot): DoctorFinding[] {
-  if (bunfigHas(snapshot.bunfig, "lint") || snapshot.hasBiome || snapshot.hasEslint) return [];
+  if (bunfigHas(snapshot.bunfigData, "lint") || snapshot.biomeConfig !== undefined || snapshot.hasEslint) return [];
   if (snapshot.rootManifest === undefined && snapshot.sourceFileCount === 0) return [];
   return [
     finding(
@@ -308,7 +310,7 @@ function missingBunLint(snapshot: DoctorSnapshot): DoctorFinding[] {
 }
 
 function missingBunFmt(snapshot: DoctorSnapshot): DoctorFinding[] {
-  if (bunfigHas(snapshot.bunfig, "fmt") || snapshot.hasBiome) return [];
+  if (bunfigHas(snapshot.bunfigData, "fmt") || snapshot.biomeConfig !== undefined) return [];
   if (snapshot.rootManifest === undefined && snapshot.sourceFileCount === 0) return [];
   return [
     finding(
@@ -319,6 +321,23 @@ function missingBunFmt(snapshot: DoctorSnapshot): DoctorFinding[] {
       snapshot.bunfig === undefined ? "no bunfig.toml" : "bunfig.toml has no [fmt] table",
       "The bun-fmt stage turns on only where bunfig.toml has [fmt]. Without it, format drift is left to whoever last edited the file.",
       "[fmt]\nprintWidth = 120",
+    ),
+  ];
+}
+
+function missingTsconfig(snapshot: DoctorSnapshot): DoctorFinding[] {
+  if (snapshot.hasTsconfig || snapshot.sourceFileCount === 0) return [];
+  const typed = snapshot.files.some((file) => /\.(?:ts|tsx|mts|cts)$/.test(file) && !/\.(?:spec|test)\./.test(file));
+  if (!typed) return [];
+  return [
+    finding(
+      "missing-tsconfig",
+      "toolchain",
+      "medium",
+      "TypeScript sources have no tsconfig.json",
+      "the tree has TypeScript files and no tsconfig.json",
+      "The typecheck stage turns on only where tsconfig.json exists. Without it, `bun check` never runs.",
+      'Add a tsconfig.json with `"strict": true`, then rerun `am-i-done doctor`.',
     ),
   ];
 }
@@ -350,7 +369,7 @@ function loosenedGate(snapshot: DoctorSnapshot): DoctorFinding[] {
 
 function missingTmpPreload(snapshot: DoctorSnapshot): DoctorFinding[] {
   if (snapshot.doneToml === undefined || snapshot.testFileCount === 0) return [];
-  if (snapshot.bunfig !== undefined && /am-i-done\/tmp|tmp-preload/.test(snapshot.bunfig)) return [];
+  if (bunfigPreloadsTmp(snapshot.bunfigData)) return [];
   return [
     finding(
       "missing-tmp-preload",
@@ -359,7 +378,7 @@ function missingTmpPreload(snapshot: DoctorSnapshot): DoctorFinding[] {
       "Tests do not preload am-i-done/tmp",
       snapshot.bunfig === undefined
         ? "the project has tests and no bunfig.toml preload"
-        : "bunfig.toml does not preload am-i-done/tmp/preload",
+        : "bunfig.toml [test] preload does not include am-i-done/tmp",
       "Temp directories made by hand leak when a spec throws or a run is killed. The preload sweeps leftovers and can fail a run that forgot to dispose one.",
       '[test]\npreload = ["am-i-done/tmp/preload"]',
     ),
@@ -367,14 +386,17 @@ function missingTmpPreload(snapshot: DoctorSnapshot): DoctorFinding[] {
 }
 
 function missingHooks(snapshot: DoctorSnapshot): DoctorFinding[] {
-  if (snapshot.doneToml === undefined || snapshot.hasHooks) return [];
+  if (snapshot.doneToml === undefined) return [];
+  if (snapshot.hookFiles.some((file) => hookInvokesGate(file.text, snapshot.rootManifest?.scripts))) return [];
   return [
     finding(
       "missing-hooks",
       "toolchain",
       "low",
       "Git hooks do not run the gate",
-      "no .githooks/pre-commit, .husky hook, or lefthook.yml",
+      snapshot.hookFiles.length === 0
+        ? "no .githooks/pre-commit, .husky hook, or lefthook.yml"
+        : `${snapshot.hookFiles.map((file) => file.path).join(", ")} does not invoke am-i-done`,
       "Without a hook, the gate runs only when someone remembers. CI then becomes the first place a failure is seen.",
       "bunx am-i-done init --hooks\n# or add `bun run am-i-done --pre-commit` to the hook manager already in use",
     ),
@@ -399,7 +421,11 @@ function missingCi(snapshot: DoctorSnapshot): DoctorFinding[] {
 
 function ciWithoutGate(snapshot: DoctorSnapshot): DoctorFinding[] {
   if (snapshot.workflows.length === 0) return [];
-  if (snapshot.workflows.some((workflow) => /\bam-i-done\b/.test(workflow.text))) return [];
+  const scripts = snapshot.rootManifest?.scripts;
+  if (
+    snapshot.workflows.some((workflow) => workflowRuns(workflow.text).some((command) => invokesGate(command, scripts)))
+  )
+    return [];
   return [
     finding(
       "ci-without-gate",
@@ -431,17 +457,21 @@ function ciSilentSkip(snapshot: DoctorSnapshot): DoctorFinding[] {
 
 function silentSkips(path: string, text: string): string[] {
   const hits: string[] = [];
-  const scheduled = /^\s*schedule\s*:/m.test(text) || /^\s*-\s*cron\s*:/m.test(text);
-  const lines = text.split("\n");
-  for (const [index, line] of lines.entries()) {
-    const code = line.replace(/#.*$/, "");
+  const stripped = text.split("\n").map(stripYamlComment);
+  const scheduled = stripped.some((line) => /^\s*schedule\s*:/.test(line) || /^\s*-\s*cron\s*:/.test(line));
+  for (const [index, code] of stripped.entries()) {
     if (/continue-on-error:\s*true/.test(code)) hits.push(`${path}:${index + 1} continue-on-error: true`);
     if (/\|\|\s*true\b/.test(code)) hits.push(`${path}:${index + 1} || true`);
     if (scheduled && /if:.*secrets\./.test(code))
       hits.push(`${path}:${index + 1} scheduled job conditioned on a secret`);
-    if (/if\s+\[\s+-z\s+"\$\{?[A-Z0-9_]+\}?"\s+\]/.test(code)) {
-      const window = lines.slice(index, index + 4).join("\n");
-      if (/\bexit\s+0\b/.test(window)) hits.push(`${path}:${index + 1} exits 0 when a credential is empty`);
+    if (/if\s+\[\[?\s+-z\s+/.test(code)) {
+      const window: string[] = [];
+      for (const line of stripped.slice(index, index + 6)) {
+        window.push(line);
+        if (/^\s*fi\b/.test(line)) break;
+      }
+      if (window.some((line) => /\bexit\s+0\b/.test(line)))
+        hits.push(`${path}:${index + 1} exits 0 when a credential is empty`);
     }
   }
   return hits;
@@ -456,9 +486,9 @@ function missingAgentInstructions(snapshot: DoctorSnapshot): DoctorFinding[] {
       "agents",
       "high",
       "No written agent instructions",
-      "no CLAUDE.md, AGENTS.md, .claude/, or skills/",
+      "no CLAUDE.md, AGENTS.md, .claude/*.md, skills/, or copilot instructions",
       "When agents write much of the code, an unwritten workflow is a different workflow on every run.",
-      `Add CLAUDE.md with the definition of done (\`bun run am-i-done\`) and the review workflow:\n\n${AGENT_BASELINE}`,
+      "Add CLAUDE.md with the definition of done (`bun run am-i-done`) and the review workflow in docs/bootstrap.md.",
     ),
   ];
 }
@@ -484,20 +514,17 @@ function missingPractice(
   pattern: RegExp,
   title: string,
   why: string,
-  how: string,
 ): (snapshot: DoctorSnapshot) => DoctorFinding[] {
   return (snapshot) => {
     if (!hasAgentInstructions(snapshot)) return [];
     if (pattern.test(agentCorpus(snapshot))) return [];
-    return [finding(id, "agents", "medium", title, agentPaths(snapshot), why, how)];
+    return [finding(id, "agents", "medium", title, agentPaths(snapshot), why, PRACTICE_HOW)];
   };
 }
 
 function missingReviewSkill(snapshot: DoctorSnapshot): DoctorFinding[] {
   if (!hasAgentInstructions(snapshot)) return [];
-  const skill = snapshot.agentFiles.find(
-    (file) => /review/i.test(file.path) && /disposition|CHANGES_REQUESTED|\bPASS\b/.test(file.text),
-  );
+  const skill = snapshot.reviewFiles.find((file) => /disposition|CHANGES_REQUESTED|\bPASS\b/.test(file.text));
   if (skill !== undefined) return [];
   return [
     finding(
@@ -505,7 +532,9 @@ function missingReviewSkill(snapshot: DoctorSnapshot): DoctorFinding[] {
       "agents",
       "medium",
       "No review skill records a machine-readable disposition",
-      agentPaths(snapshot),
+      snapshot.reviewFiles.length === 0
+        ? "no scripts/review-pr, .claude/skills, or skills/ review file"
+        : snapshot.reviewFiles.map((file) => file.path).join(", "),
       "A written workflow still needs a skill or script reviewers load, so every review ends in a disposition a merge checker can read.",
       "Add a review skill (or a script such as a pull-request review command) whose report ends with PASS or CHANGES_REQUESTED, and whose findings are accept, reject, or defer.",
     ),
@@ -515,15 +544,16 @@ function missingReviewSkill(snapshot: DoctorSnapshot): DoctorFinding[] {
 function missingZodTypes(snapshot: DoctorSnapshot): DoctorFinding[] {
   const packages = workspacePackageCount(snapshot);
   if (packages < 2) return [];
-  if (!isCompositeWeb(snapshot, packages)) return [];
-  if (hasSharedZodTypes(snapshot)) return [];
+  const web = webDependencies(snapshot);
+  if (web.length === 0) return [];
+  if (snapshot.sharedZodTypes) return [];
   return [
     finding(
       "monorepo-missing-zod-types",
       "architecture",
       "medium",
       "The composite web service has no shared Zod types package",
-      `${packages} workspace packages; web or service dependencies are present; no leaf types package of Zod schemas`,
+      `${packages} workspace packages; web or service dependencies: ${web.join(", ")}; no shared Zod schema module`,
       "A TypeScript interface is gone at runtime. At every I/O boundary the value arrives as data the compiler never saw, and the usual repair is `as any`.",
       "Add a leaf `types` package that depends on Zod and on no other package of yours. Export schemas and `z.infer` types from it, and parse at the boundary.",
     ),
@@ -559,38 +589,159 @@ function agentPaths(snapshot: DoctorSnapshot): string {
   return snapshot.agentFiles.map((file) => file.path).join(", ");
 }
 
-function isCompositeWeb(snapshot: DoctorSnapshot, packages: number): boolean {
-  if (packages >= 3) return true;
-  return snapshot.manifests.some((manifest) => WEB.some((name) => name in allDeps(manifest)));
+function webDependencies(snapshot: DoctorSnapshot): string[] {
+  const names = new Set<string>();
+  const manifests = [snapshot.rootManifest, ...workspaceManifests(snapshot.manifests, snapshot.rootManifest)];
+  for (const manifest of manifests) {
+    if (manifest === undefined) continue;
+    for (const name of WEB) if (name in allDeps(manifest)) names.add(name);
+  }
+  return [...names].sort();
 }
 
-function hasSharedZodTypes(snapshot: DoctorSnapshot): boolean {
-  const typesPackage = snapshot.manifests.find(
-    (manifest) =>
-      manifest.path !== "package.json" &&
-      (manifest.name === "types" ||
-        manifest.name?.endsWith("/types") === true ||
-        /(?:^|\/)types\/package\.json$/.test(manifest.path)),
-  );
-  if (typesPackage !== undefined && "zod" in allDeps(typesPackage)) return true;
-  return (
-    snapshot.files.some((file) => file === "src/types.ts" || file === "src/types/index.ts") &&
-    snapshot.manifests.some((manifest) => "zod" in allDeps(manifest))
-  );
+/** True when `command` runs the gate, not doctor, init, or an echo of the name. */
+export function invokesGate(
+  command: string,
+  scripts: Record<string, string> | undefined,
+  seen: Set<string> = new Set(),
+): boolean {
+  for (const segment of command.split(/\n|&&|\|\||;/)) {
+    const part = segment.trim().replace(/^['"]|['"]$/g, "");
+    if (part === "" || /^(?:echo|printf)\b/.test(part)) continue;
+    if (/(?:^|\/)am-i-done\.ts\b/.test(part)) return true;
+    const direct = /^(?:bunx\s+|bun\s+x\s+)?am-i-done(?:\s+(\S+))?/.exec(part);
+    if (direct !== null) {
+      const sub = direct[1];
+      if (sub === undefined || sub.startsWith("-")) return true;
+      continue;
+    }
+    const run = /^bun\s+run\s+(\S+)/.exec(part);
+    if (run === null) continue;
+    const name = run[1] ?? "";
+    if (name === "am-i-done") return true;
+    if (scripts === undefined || seen.has(name)) continue;
+    const nested = scripts[name];
+    if (nested === undefined) continue;
+    seen.add(name);
+    if (invokesGate(nested, scripts, seen)) return true;
+  }
+  return false;
 }
 
-function versionOf(spec: string): string | undefined {
-  const match = /(\d+\.\d+\.\d+)/.exec(spec);
-  return match?.[1];
+function hookInvokesGate(text: string, scripts: Record<string, string> | undefined): boolean {
+  return text
+    .split("\n")
+    .map((line) => line.replace(/#.*$/, "").trim())
+    .some((line) => line !== "" && invokesGate(line, scripts));
+}
+
+function workflowRuns(text: string): string[] {
+  const lines = text.split("\n");
+  const runs: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = stripYamlComment(lines[i] ?? "");
+    const match = /^\s*(?:-\s+)?run:\s*(.*)$/.exec(line);
+    if (match === null) continue;
+    const value = (match[1] ?? "").trim();
+    if (value === "|" || value === ">" || value === "|-" || value === ">-") {
+      const block: string[] = [];
+      const indent = (lines[i] ?? "").match(/^\s*/)?.[0].length ?? 0;
+      for (i += 1; i < lines.length; i++) {
+        const next = lines[i] ?? "";
+        if (next.trim() === "") {
+          block.push("");
+          continue;
+        }
+        const nextIndent = next.match(/^\s*/)?.[0].length ?? 0;
+        if (nextIndent <= indent) {
+          i -= 1;
+          break;
+        }
+        block.push(stripYamlComment(next).trim());
+      }
+      runs.push(block.join("\n"));
+    } else if (value !== "") {
+      runs.push(value.replace(/^['"]|['"]$/g, ""));
+    }
+  }
+  return runs;
+}
+
+function stripYamlComment(line: string): string {
+  return line.replace(/(?:^|\s)#.*$/, "");
 }
 
 function older(left: string, right: string): boolean {
-  const a = left.split(".").map(Number);
-  const b = right.split(".").map(Number);
+  const compared = compareVer(left, right);
+  return compared !== undefined && compared < 0;
+}
+
+function compareVer(left: string, right: string): number | undefined {
+  const a = parseVer(left);
+  const b = parseVer(right);
+  if (a === undefined || b === undefined) return undefined;
   for (let i = 0; i < 3; i++) {
-    const l = a[i] ?? 0;
-    const r = b[i] ?? 0;
-    if (l !== r) return l < r;
+    const delta = (a[i] ?? 0) - (b[i] ?? 0);
+    if (delta !== 0) return delta;
   }
-  return false;
+  return 0;
+}
+
+function parseVer(text: string): [number, number, number] | undefined {
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(text);
+  if (match === null) return undefined;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+/** True when `spec` cannot resolve to `current` because the range sits entirely below it. */
+export function rangeIsBehind(spec: string, current: string): boolean {
+  if (rangeCanSatisfy(spec, current)) return false;
+  const lower = /(\d+\.\d+\.\d+)/.exec(spec)?.[1];
+  return lower !== undefined && older(lower, current);
+}
+
+/** Whether `spec` can resolve to `current`. Unparsed specs are treated as able, to avoid a false outdated finding. */
+export function rangeCanSatisfy(spec: string, current: string): boolean {
+  const cur = parseVer(current);
+  if (cur === undefined) return true;
+  if (spec.trim() === "") return true;
+  const trimmed = spec.trim().replace(/^v/, "");
+  if (trimmed === "*" || trimmed === "latest" || trimmed === "x" || trimmed === "") return true;
+  const parts = trimmed.split(/\s+/);
+  return parts.every((part) => comparatorSatisfies(part, cur));
+}
+
+function comparatorSatisfies(part: string, current: [number, number, number]): boolean {
+  const match = /^(<=|>=|<|>|\^|~|=)?\s*v?(\d+)(?:\.(\d+|x|\*))?(?:\.(\d+|x|\*))?/.exec(part);
+  if (match === null) return true;
+  const op = match[1] ?? "=";
+  const major = Number(match[2]);
+  const minor = match[3] === undefined || match[3] === "x" || match[3] === "*" ? 0 : Number(match[3]);
+  const patch = match[4] === undefined || match[4] === "x" || match[4] === "*" ? 0 : Number(match[4]);
+  const base: [number, number, number] = [major, minor, patch];
+  const compared = compareTuple(current, base);
+  if (op === ">") return compared > 0;
+  if (op === ">=") return compared >= 0;
+  if (op === "<") return compared < 0;
+  if (op === "<=") return compared <= 0;
+  if (op === "^") return compared >= 0 && compareTuple(current, caretUpper(base)) < 0;
+  if (op === "~") return compared >= 0 && compareTuple(current, [major, minor + 1, 0]) < 0;
+  if (match[3] === undefined || match[3] === "x" || match[3] === "*") return current[0] === major;
+  if (match[4] === undefined || match[4] === "x" || match[4] === "*")
+    return current[0] === major && current[1] === minor;
+  return compared === 0;
+}
+
+function caretUpper(base: [number, number, number]): [number, number, number] {
+  if (base[0] > 0) return [base[0] + 1, 0, 0];
+  if (base[1] > 0) return [0, base[1] + 1, 0];
+  return [0, 0, base[2] + 1];
+}
+
+function compareTuple(left: [number, number, number], right: [number, number, number]): number {
+  for (let i = 0; i < 3; i++) {
+    const delta = (left[i] ?? 0) - (right[i] ?? 0);
+    if (delta !== 0) return delta;
+  }
+  return 0;
 }

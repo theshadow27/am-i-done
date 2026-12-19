@@ -3,9 +3,9 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { tmpDir, tmpFile } from "../tmp.js";
-import { CHECKS } from "./checks.js";
+import { CHECKS, invokesGate, rangeCanSatisfy, rangeIsBehind } from "./checks.js";
 import { formatHuman, formatJson } from "./format.js";
-import { bunfigHas, inspect, targetRoot, workspacePackageCount } from "./inspect.js";
+import { bunfigHas, bunfigPreloadsTmp, inspect, parseBunfig, targetRoot, workspacePackageCount } from "./inspect.js";
 import { runDoctor, sortFindings } from "./run.js";
 import type { DoctorCheck, DoctorFinding } from "./types.js";
 
@@ -88,33 +88,42 @@ describe("inspect", () => {
       }),
       "packages/a/package.json": JSON.stringify({ name: "a" }),
       "packages/b/package.json": "[]\n",
-      "biome.json": "{}\n",
+      "fixtures/pkg/package.json": JSON.stringify({ name: "fixture" }),
+      "biome.jsonc": "{}\n",
       "eslint.config.js": "export default [];\n",
       ".prettierrc": "{}\n",
-      "bunfig.toml": "# [lint]\n[fmt]\nprintWidth = 100\n",
+      "bunfig.toml": "# [lint]\nfmt.printWidth = 100\n",
       ".github/workflows/ci.yaml": "on: push\n",
       "CLAUDE.md": "hello\n",
       ".claude/skills/review.md": "review\n",
+      ".claude/settings.json": "{}\n",
+      "src/reviews.ts": "export const header = 'Content-Disposition';\n",
+      "docs/review-notes.md": "checklist\n",
       "src/a.ts": "export {};\n",
       "src/a.spec.ts": "export {};\n",
     });
     const snapshot = inspect(dir.path);
     expect(snapshot.rootManifest?.name).toBe("root");
-    expect(snapshot.manifests.map((manifest) => manifest.path)).toEqual(["package.json", "packages/a/package.json"]);
-    expect(snapshot.hasBiome).toBe(true);
+    expect(snapshot.manifests.map((manifest) => manifest.path).sort()).toEqual([
+      "fixtures/pkg/package.json",
+      "package.json",
+      "packages/a/package.json",
+    ]);
+    expect(snapshot.biomeConfig).toBe("biome.jsonc");
     expect(snapshot.hasEslint).toBe(true);
     expect(snapshot.hasPrettier).toBe(true);
     expect(snapshot.workflows).toHaveLength(1);
     expect(snapshot.agentFiles.map((file) => file.path).sort()).toEqual([".claude/skills/review.md", "CLAUDE.md"]);
-    expect(snapshot.sourceFileCount).toBe(2);
+    expect(snapshot.reviewFiles.map((file) => file.path)).toEqual([".claude/skills/review.md"]);
+    expect(snapshot.sourceFileCount).toBe(3);
     expect(snapshot.testFileCount).toBe(1);
     expect(workspacePackageCount(snapshot)).toBe(1);
-    expect(bunfigHas(snapshot.bunfig, "lint")).toBe(false);
-    expect(bunfigHas(snapshot.bunfig, "fmt")).toBe(true);
+    expect(bunfigHas(snapshot.bunfigData, "lint")).toBe(false);
+    expect(bunfigHas(snapshot.bunfigData, "fmt")).toBe(true);
     expect(bunfigHas(undefined, "fmt")).toBe(false);
   });
 
-  it("records parse errors and workspace shapes", () => {
+  it("records parse errors, workspace globs, resolved versions, and bunfig preloads", () => {
     using dir = tmpDir();
     writeTree(dir.path, { "package.json": "{", "done.toml": "[run\n" });
     const broken = inspect(dir.path);
@@ -125,7 +134,15 @@ describe("inspect", () => {
     writeTree(shaped.path, {
       "package.json": JSON.stringify({ name: "w", workspaces: { packages: ["packages/*", "apps/*"] } }),
     });
-    expect(workspacePackageCount(inspect(shaped.path))).toBe(2);
+    expect(workspacePackageCount(inspect(shaped.path))).toBe(0);
+
+    using members = tmpDir();
+    writeTree(members.path, {
+      "package.json": JSON.stringify({ workspaces: ["packages/*", "!packages/skip"] }),
+      "packages/a/package.json": JSON.stringify({ name: "a" }),
+      "packages/skip/package.json": JSON.stringify({ name: "skip" }),
+    });
+    expect(workspacePackageCount(inspect(members.path))).toBe(1);
 
     using emptyWorkspaces = tmpDir();
     writeTree(emptyWorkspaces.path, { "package.json": JSON.stringify({ workspaces: { packages: "nope" } }) });
@@ -134,6 +151,27 @@ describe("inspect", () => {
     using notObject = tmpDir();
     writeTree(notObject.path, { "package.json": "[]\n" });
     expect(inspect(notObject.path).packageJsonError).toBe("package.json is not an object");
+
+    using resolved = tmpDir();
+    writeTree(resolved.path, {
+      "package.json": JSON.stringify({ name: "p" }),
+      "node_modules/am-i-done/package.json": JSON.stringify({ version: "0.1.0" }),
+    });
+    expect(inspect(resolved.path).resolvedAmIDone).toBe("0.1.0");
+
+    using brokenInstall = tmpDir();
+    writeTree(brokenInstall.path, {
+      "package.json": JSON.stringify({ name: "p" }),
+      "node_modules/am-i-done/package.json": "{",
+      "bun.lock": '[["am-i-done@0.2.0"]]\n',
+    });
+    expect(inspect(brokenInstall.path).resolvedAmIDone).toBe("0.2.0");
+
+    expect(parseBunfig("[[[")).toBeUndefined();
+    expect(parseBunfig("[]\n")).toBeUndefined();
+    expect(bunfigPreloadsTmp(parseBunfig('[test]\npreload = "am-i-done/tmp/preload"\n'))).toBe(true);
+    expect(bunfigPreloadsTmp(parseBunfig("# preload = ['am-i-done/tmp/preload']\n[test]\n"))).toBe(false);
+    expect(bunfigPreloadsTmp(undefined)).toBe(false);
   });
 });
 
@@ -196,6 +234,7 @@ describe("format", () => {
     expect(text).toContain("Detected: seen");
     expect(text).toContain("line two");
     expect(formatJson(handmade)).toContain('"id": "demo"');
+    expect(formatJson(handmade).endsWith("\n")).toBe(false);
     const only = handmade.findings[0];
     if (only === undefined) throw new Error("expected a finding");
     expect(formatHuman({ ...handmade, findings: [{ ...only, how: "one line" }] })).toContain("How: one line");
@@ -209,6 +248,9 @@ describe("archetypes", () => {
       "package.json": JSON.stringify({ name: "tiny-cli", bin: { "tiny-cli": "./src/index.ts" } }),
       "src/index.ts": "console.log('hi');\n",
       "src/index.spec.ts": "export {};\n",
+      "fixtures/a/package.json": JSON.stringify({ name: "fixture-a" }),
+      "examples/b/package.json": JSON.stringify({ name: "example-b" }),
+      "templates/c/package.json": JSON.stringify({ name: "template-c" }),
     });
     const found = ids(dir.path);
     expect(found).toContain("missing-done-toml");
@@ -216,7 +258,9 @@ describe("archetypes", () => {
     expect(found).toContain("missing-ci");
     expect(found).toContain("missing-agent-instructions");
     expect(found).toContain("missing-bun-lint");
+    expect(found).toContain("missing-tsconfig");
     expect(found).not.toContain("monorepo-missing-zod-types");
+    expect(found).not.toContain("large-repo-missing-project-rules");
     expect(found).not.toContain("missing-review-skill");
   });
 
@@ -238,6 +282,7 @@ describe("archetypes", () => {
       "packages/web/src/app.tsx": "export {};\n",
       "done.toml": "",
       "bunfig.toml": '[lint]\n[fmt]\n[test]\npreload = ["am-i-done/tmp/preload"]\n',
+      "tsconfig.json": "{}\n",
       "biome.json": "{}\n",
       ".github/workflows/ci.yml": "on: push\njobs:\n  test:\n    steps:\n      - run: bun test\n",
       "CLAUDE.md": "Run the tests.\n",
@@ -274,6 +319,221 @@ describe("archetypes", () => {
     using dir = tmpDir();
     writeTree(dir.path, wellConfigured());
     expect(runDoctor(dir.path).findings).toEqual([]);
+  });
+});
+
+describe("detector precision", () => {
+  it("does not treat product review files or .claude settings as agent instructions", () => {
+    using dir = tmpDir();
+    const files = wellConfigured();
+    delete files["CLAUDE.md"];
+    delete files["skills/review.md"];
+    writeTree(dir.path, {
+      ...files,
+      "src/reviews.ts": "export const h = 'Content-Disposition';\nexport const checklist = true;\n",
+      "docs/review-notes.md": "disposition checklist bot input\n",
+      ".claude/settings.json": '{"disposition":true}\n',
+    });
+    const found = ids(dir.path);
+    expect(found).toContain("missing-agent-instructions");
+    expect(found).not.toContain("missing-review-disposition");
+  });
+
+  it("does not treat a library monorepo or an empty types module as a shared Zod web service", () => {
+    using libs = tmpDir();
+    writeTree(libs.path, {
+      ...wellConfigured(),
+      "package.json": JSON.stringify({
+        name: "example-libs",
+        packageManager: "bun@1.5.0",
+        workspaces: ["packages/*"],
+        scripts: { "am-i-done": "am-i-done" },
+        devDependencies: { "am-i-done": VERSION },
+      }),
+      "packages/a/package.json": JSON.stringify({ name: "a" }),
+      "packages/b/package.json": JSON.stringify({ name: "b" }),
+      "packages/c/package.json": JSON.stringify({ name: "c" }),
+    });
+    expect(ids(libs.path)).not.toContain("monorepo-missing-zod-types");
+
+    using emptyTypes = tmpDir();
+    writeTree(emptyTypes.path, {
+      ...wellConfigured(),
+      "package.json": JSON.stringify({
+        name: "example-web",
+        packageManager: "bun@1.5.0",
+        workspaces: ["packages/*"],
+        scripts: { "am-i-done": "am-i-done" },
+        dependencies: { zod: "4.0.0", react: "19.0.0" },
+        devDependencies: { "am-i-done": VERSION },
+      }),
+      "packages/api/package.json": JSON.stringify({ name: "api" }),
+      "packages/web/package.json": JSON.stringify({ name: "web" }),
+      "src/types.ts": "export {};\n",
+    });
+    expect(ids(emptyTypes.path)).toContain("monorepo-missing-zod-types");
+  });
+
+  it("accepts a types package that imports Zod and defines a schema", () => {
+    using dir = tmpDir();
+    writeTree(dir.path, {
+      "package.json": JSON.stringify({
+        name: "example-web",
+        packageManager: "bun@1.5.0",
+        workspaces: { packages: ["packages/*"] },
+        scripts: { "am-i-done": "am-i-done" },
+        devDependencies: { "am-i-done": VERSION },
+      }),
+      "packages/types/package.json": JSON.stringify({ name: "@example/types", dependencies: { zod: "4.0.0" } }),
+      "packages/types/src/index.ts": 'import { z } from "zod";\nexport const Order = z.object({ id: z.string() });\n',
+      "packages/api/package.json": JSON.stringify({ name: "api", dependencies: { hono: "4.0.0" } }),
+      "packages/web/package.json": JSON.stringify({ name: "web", dependencies: { react: "19.0.0" } }),
+      "scripts/rules/layers.rule.ts": "export default {};\n",
+      "done.toml": "",
+      "bunfig.toml": '[lint]\n[fmt]\n[test]\npreload = ["am-i-done/tmp/preload"]\n',
+      "tsconfig.json": "{}\n",
+      ".github/workflows/ci.yml": "on: push\njobs:\n  gate:\n    steps:\n      - run: bun run am-i-done\n",
+      "CLAUDE.md": AGENT_DOC,
+      "skills/review.md": REVIEW_SKILL,
+      ".githooks/pre-commit": "bun run am-i-done --pre-commit\n",
+      "src/index.spec.ts": "export {};\n",
+    });
+    expect(ids(dir.path)).not.toContain("monorepo-missing-zod-types");
+  });
+
+  it("warns when Bun is below 1.5 even if [lint] is already configured", () => {
+    using dir = tmpDir();
+    writeTree(dir.path, {
+      ...wellConfigured(),
+      "package.json": JSON.stringify({
+        name: "example-cli",
+        packageManager: "bun@1.4.5",
+        scripts: { "am-i-done": "am-i-done" },
+        devDependencies: { "am-i-done": VERSION },
+      }),
+    });
+    expect(ids(dir.path)).toContain("unpinned-bun");
+  });
+
+  it("does not treat comments, doctor, init, or echo as running the gate", () => {
+    using ci = tmpDir();
+    writeTree(ci.path, {
+      ...wellConfigured(),
+      ".github/workflows/ci.yml":
+        "name: am-i-done\njobs:\n  gate:\n    name: am-i-done\n    steps:\n      # - run: bun run am-i-done\n      - run: bunx am-i-done doctor\n      - run: am-i-done init\n",
+    });
+    expect(ids(ci.path)).toContain("ci-without-gate");
+
+    using script = tmpDir();
+    writeTree(script.path, {
+      ...wellConfigured(),
+      "package.json": JSON.stringify({
+        name: "example-cli",
+        packageManager: "bun@1.5.0",
+        scripts: { "am-i-done": "echo am-i-done" },
+        devDependencies: { "am-i-done": VERSION },
+      }),
+    });
+    expect(ids(script.path)).toContain("missing-am-i-done-script");
+  });
+
+  it("reads a block run step and a nested gate script", () => {
+    using dir = tmpDir();
+    writeTree(dir.path, {
+      ...wellConfigured(),
+      "package.json": JSON.stringify({
+        name: "example-cli",
+        packageManager: "bun@1.5.0",
+        scripts: { "am-i-done": "bun run gate", gate: "bun bin/am-i-done.ts" },
+        devDependencies: { "am-i-done": VERSION },
+      }),
+      ".github/workflows/ci.yml":
+        "jobs:\n  gate:\n    steps:\n      - run: |\n          bun test\n\n          bun run am-i-done\n      - run: echo done\n",
+    });
+    expect(ids(dir.path)).not.toContain("ci-without-gate");
+    expect(ids(dir.path)).not.toContain("missing-am-i-done-script");
+  });
+
+  it("flags a hook that does not invoke the gate, and a commented-out tmp preload", () => {
+    using hook = tmpDir();
+    writeTree(hook.path, { ...wellConfigured(), ".githooks/pre-commit": "echo lint\n" });
+    expect(ids(hook.path)).toContain("missing-hooks");
+
+    using preload = tmpDir();
+    writeTree(preload.path, {
+      ...wellConfigured(),
+      "bunfig.toml": '[lint]\n[fmt]\n# preload = ["am-i-done/tmp/preload"]\n[test]\n',
+    });
+    expect(ids(preload.path)).toContain("missing-tmp-preload");
+  });
+
+  it("does not flag a caret range that can still resolve to this release", () => {
+    using compatible = tmpDir();
+    writeTree(compatible.path, {
+      ...wellConfigured(),
+      "package.json": JSON.stringify({
+        name: "example-cli",
+        packageManager: "bun@1.5.0",
+        scripts: { "am-i-done": "am-i-done" },
+        devDependencies: { "am-i-done": `^${VERSION}` },
+      }),
+    });
+    expect(ids(compatible.path)).not.toContain("outdated-am-i-done");
+
+    using resolved = tmpDir();
+    writeTree(resolved.path, {
+      ...wellConfigured(),
+      "node_modules/am-i-done/package.json": JSON.stringify({ version: "0.0.1" }),
+    });
+    expect(ids(resolved.path)).toContain("outdated-am-i-done");
+  });
+
+  it("matches silent-skip forms with [[ and secrets", () => {
+    using dir = tmpDir();
+    writeTree(dir.path, {
+      ...wellConfigured(),
+      ".github/workflows/nightly.yml": `on:
+  schedule:
+    - cron: "0 0 * * *"
+jobs:
+  scan:
+    steps:
+      - run: |
+          if [[ -z "\${{ secrets.TOKEN }}" ]]; then
+            exit 0
+          fi
+`,
+    });
+    expect(ids(dir.path)).toContain("ci-silent-skip");
+  });
+});
+
+describe("helpers", () => {
+  it("recognises gate invocations and compatible ranges", () => {
+    expect(invokesGate("bun run am-i-done", undefined)).toBe(true);
+    expect(invokesGate("am-i-done --ci", undefined)).toBe(true);
+    expect(invokesGate("am-i-done doctor", undefined)).toBe(false);
+    expect(invokesGate("echo am-i-done", undefined)).toBe(false);
+    expect(invokesGate("bun run gate", { gate: "am-i-done" })).toBe(true);
+    expect(rangeCanSatisfy(`^${VERSION}`, VERSION)).toBe(true);
+    expect(rangeCanSatisfy("^0.1.0", VERSION)).toBe(false);
+    expect(rangeCanSatisfy(`~${VERSION}`, VERSION)).toBe(true);
+    expect(rangeCanSatisfy(`>=${VERSION}`, VERSION)).toBe(true);
+    expect(rangeCanSatisfy("0.0.1", VERSION)).toBe(false);
+    expect(rangeCanSatisfy("*", VERSION)).toBe(true);
+    expect(rangeCanSatisfy("not-a-range", VERSION)).toBe(true);
+    expect(rangeCanSatisfy(">0.0.1", VERSION)).toBe(true);
+    expect(rangeCanSatisfy("<0.0.1", VERSION)).toBe(false);
+    expect(rangeCanSatisfy("<=0.0.1", VERSION)).toBe(false);
+    expect(rangeCanSatisfy("0.12", VERSION)).toBe(VERSION.startsWith("0.12"));
+    expect(rangeCanSatisfy("0", VERSION)).toBe(VERSION.startsWith("0."));
+    expect(rangeCanSatisfy("^0.0.1", "0.0.1")).toBe(true);
+    expect(rangeCanSatisfy("^0.0.1", "0.0.2")).toBe(false);
+    expect(rangeCanSatisfy("1.x", "1.2.3")).toBe(true);
+    expect(rangeCanSatisfy("not-a-version", "nope")).toBe(true);
+    expect(rangeIsBehind("^0.1.0", VERSION)).toBe(true);
+    expect(rangeIsBehind("9.0.0", VERSION)).toBe(false);
+    expect(rangeIsBehind(`^${VERSION}`, VERSION)).toBe(false);
   });
 });
 
@@ -323,34 +583,11 @@ jobs:
     });
     expect(ids(silent.path)).toContain("ci-silent-skip");
 
-    using typed = tmpDir();
-    writeTree(typed.path, {
-      "package.json": JSON.stringify({
-        name: "example-web",
-        packageManager: "bun@1.5.0",
-        workspaces: { packages: ["packages/*"] },
-        scripts: { "am-i-done": "am-i-done" },
-        devDependencies: { "am-i-done": VERSION },
-      }),
-      "packages/types/package.json": JSON.stringify({ name: "@example/types", dependencies: { zod: "4.0.0" } }),
-      "packages/api/package.json": JSON.stringify({ name: "api", dependencies: { hono: "4.0.0" } }),
-      "packages/web/package.json": JSON.stringify({ name: "web", dependencies: { react: "19.0.0" } }),
-      "scripts/rules/layers.rule.ts": "export default {};\n",
-      "done.toml": "",
-      "bunfig.toml": '[lint]\n[fmt]\n[test]\npreload = ["am-i-done/tmp/preload"]\n',
-      ".github/workflows/ci.yml": "on: push\njobs:\n  gate:\n    steps:\n      - run: bun run am-i-done\n",
-      "CLAUDE.md": AGENT_DOC,
-      "skills/review.md": REVIEW_SKILL,
-      ".githooks/pre-commit": "bun run am-i-done --pre-commit\n",
-      "src/index.spec.ts": "export {};\n",
-    });
-    expect(ids(typed.path)).not.toContain("monorepo-missing-zod-types");
-    expect(ids(typed.path)).not.toContain("large-repo-missing-project-rules");
-
     using self = tmpDir();
     writeTree(self.path, {
       "package.json": JSON.stringify({ name: "am-i-done", packageManager: "bun@1.5.0" }),
       "src/index.ts": "export {};\n",
+      "tsconfig.json": "{}\n",
     });
     expect(ids(self.path)).not.toContain("missing-am-i-done-dependency");
 
@@ -395,7 +632,12 @@ jobs:
     expect(ids(empty.path)).toEqual(["missing-done-toml"]);
 
     using invalid = tmpDir();
-    writeTree(invalid.path, { "package.json": "{", "done.toml": "[[[", "src/a.ts": "export {};\n" });
+    writeTree(invalid.path, {
+      "package.json": "{",
+      "done.toml": "[[[",
+      "src/a.ts": "export {};\n",
+      "tsconfig.json": "{}\n",
+    });
     expect(ids(invalid.path)).toEqual(expect.arrayContaining(["invalid-package-json", "invalid-done-toml"]));
 
     using prettier = tmpDir();
@@ -453,7 +695,7 @@ jobs:
       }),
       "packages/api/package.json": JSON.stringify({ name: "api" }),
       "packages/web/package.json": JSON.stringify({ name: "web" }),
-      "src/types.ts": "export {};\n",
+      "src/types.ts": 'import { z } from "zod";\nexport const Order = z.object({ id: z.string() });\n',
     });
     expect(ids(sharedTypes.path)).not.toContain("monorepo-missing-zod-types");
 

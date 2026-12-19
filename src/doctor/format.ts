@@ -44,5 +44,5 @@ function indentHow(how: string): string {
 
 /** Stable JSON for upgrade assistants and scripts. */
 export function formatJson(report: DoctorReport): string {
-  return `${JSON.stringify(report, null, 2)}\n`;
+  return JSON.stringify(report, null, 2);
 }
