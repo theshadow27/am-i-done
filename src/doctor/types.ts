@@ -1,4 +1,4 @@
-/** Categories the human report groups by, in this order. */
+/** Categories the human report groups by, in this order. Follow-up checks can use any of them. */
 export const DOCTOR_CATEGORIES = ["toolchain", "ci", "agents", "architecture"] as const;
 export type DoctorCategory = (typeof DOCTOR_CATEGORIES)[number];
 
@@ -17,17 +17,11 @@ export interface DoctorFinding {
   how: string;
 }
 
-export interface TextFile {
-  path: string;
-  text: string;
-}
-
 /** A parsed package.json, with only the fields doctor reads. */
 export interface PackageManifest {
   path: string;
   name?: string;
   packageManager?: string;
-  workspaces?: unknown;
   scripts?: Record<string, string>;
   dependencies: Record<string, string>;
   devDependencies: Record<string, string>;
@@ -41,7 +35,6 @@ export interface PackageManifest {
 export interface DoctorSnapshot {
   root: string;
   files: readonly string[];
-  manifests: readonly PackageManifest[];
   rootManifest: PackageManifest | undefined;
   packageJsonError: string | undefined;
   doneToml: string | undefined;
@@ -50,19 +43,12 @@ export interface DoctorSnapshot {
   /** Parsed `bunfig.toml`, or `undefined` when the file is missing or not TOML. */
   bunfigData: Record<string, unknown> | undefined;
   bunfigError: string | undefined;
-  workflows: readonly TextFile[];
-  agentFiles: readonly TextFile[];
-  reviewFiles: readonly TextFile[];
-  hookFiles: readonly TextFile[];
   sourceFileCount: number;
   testFileCount: number;
   hasTsconfig: boolean;
   biomeConfig: "biome.json" | "biome.jsonc" | undefined;
   hasEslint: boolean;
   hasPrettier: boolean;
-  hasProjectRules: boolean;
-  /** A types package or module that imports Zod and defines schemas. */
-  sharedZodTypes: boolean;
   /** Installed `am-i-done` version from `node_modules` or the lockfile, when present. */
   resolvedAmIDone: string | undefined;
   /** This package's version, for upgrade recommendations. */

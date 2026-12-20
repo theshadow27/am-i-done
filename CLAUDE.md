@@ -24,8 +24,8 @@ Nothing is left uncovered or excluded to reach it; if a line cannot be covered, 
 - `src/rules/`: built-in rules; `src/rules/fixtures/` their fixtures.
 - `src/fingerprint.ts`: hashing and git, shared by the caches. `src/cache.ts`: the local skip. `src/spec-cache.ts`: the per-spec cache the `test` stage uses. `src/tmp.ts`, `src/tmp-preload.ts`: the temp-file helper.
 - `src/cli/`: the commands; `bin/` the two-line entry points.
-- `src/doctor/`: `am-i-done doctor`, an advisory scan. Checks live in a typed registry; a normal
-  `am-i-done` run never prints doctor output.
+- `src/doctor/`: `am-i-done doctor`, an advisory scan of structured config. Checks live in a typed
+  registry; a normal `am-i-done` run never prints doctor output.
 - `templates/`: what `am-i-done init` copies.
 - `samples/`: rules and stages to copy, not run on this tree; `samples.spec.ts` holds them to their
   fixtures and loads the stages. Samples import only from `am-i-done`. `docs/ideas.md`: the rest.
@@ -52,5 +52,5 @@ Nothing is left uncovered or excluded to reach it; if a line cannot be covered, 
 - Shared rules and the gate get an adversarial review.
 - Every reviewer brief carries a standing completeness checklist.
 
-`bun run am-i-done doctor` scans this tree for upgrade and best-practice recommendations. It is
-advisory, and a normal `am-i-done` run never prints it.
+`bun run am-i-done doctor` scans this tree's structured configuration for upgrade recommendations.
+It is advisory, and a normal `am-i-done` run never prints it.

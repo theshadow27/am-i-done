@@ -39,9 +39,10 @@ bun run am-i-done
 package.json scripts, a `.gitignore` entry and (with `--hooks`) git hooks. It never overwrites a file
 that exists.
 
-`am-i-done doctor` scans the repository and reports upgrade and best-practice recommendations. Each
+`am-i-done doctor` scans structured project configuration and reports upgrade recommendations. Each
 finding names what was detected, why it is worth enabling, and how to adopt it. `--json` prints the
 same report for scripts. The scan is advisory and exits 0; a normal `am-i-done` run never prints it.
+CI, hook, agent-workflow, and architecture checks are follow-ups.
 
 ```sh
 bunx am-i-done doctor
@@ -429,11 +430,10 @@ every commit. It runs typecheck, lint, the architecture rules and the tests.
 
 ## Doctor
 
-`am-i-done doctor [path]` inspects CI workflows, `done.toml`, `bunfig.toml`, `package.json`,
-`tsconfig.json` (a TypeScript tree without one never runs typecheck), the test layout, git hooks,
-and agent configuration (`CLAUDE.md`, `AGENTS.md`, `.claude/*.md`, skills). Recommendations are
-grouped by category. New checks plug into the registry in `src/doctor/checks.ts` without changing
-the runner or the formatter.
+`am-i-done doctor [path]` inspects `package.json`, `done.toml`, `bunfig.toml`, `tsconfig.json`
+(a TypeScript tree without one never runs typecheck), and the Bun pin. Recommendations are grouped
+by category. New checks plug into the registry in `src/doctor/checks.ts` without changing the
+runner or the formatter. CI, hook, agent-workflow, and architecture checks are follow-ups.
 
 ## Status
 
