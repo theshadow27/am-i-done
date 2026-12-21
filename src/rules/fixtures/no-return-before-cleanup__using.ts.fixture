@@ -1,4 +1,4 @@
-// @expect 20
+// @expect 26
 async function fromUsing() {
   using dir = tmp();
   return work(dir);
@@ -93,6 +93,40 @@ async function fromUnknownComputed() {
 async function fromSpread() {
   using dir = tmp();
   return { ...maybeThenable, dir };
+}
+async function fromProto() {
+  using dir = tmp();
+  return {
+    __proto__: {
+      then(resolve) {
+        resolve(work(dir));
+      },
+    },
+  };
+}
+async function fromClassThen() {
+  using dir = tmp();
+  return class {
+    static then(resolve) {
+      resolve(work(dir));
+    }
+  };
+}
+async function fromClassExtends() {
+  using dir = tmp();
+  return class extends Base {};
+}
+async function fromProtoString() {
+  using dir = tmp();
+  return { "__proto__": proto, dir };
+}
+async function fromProtoTemplate() {
+  using dir = tmp();
+  return { [`__proto__`]: proto, dir };
+}
+async function fromProtoShorthand() {
+  using dir = tmp();
+  return { __proto__ };
 }
 async function fromTernary() {
   using dir = tmp();

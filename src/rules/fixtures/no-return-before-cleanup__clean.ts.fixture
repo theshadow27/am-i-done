@@ -28,6 +28,13 @@ async function arrayAndFn() {
     cleanup();
   }
 }
+async function plainClass() {
+  using dir = tmp();
+  return class {
+    then() {}
+    static foo() {}
+  };
+}
 async function inFinally() {
   try {
     work();

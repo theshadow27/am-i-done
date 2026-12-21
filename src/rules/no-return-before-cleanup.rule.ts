@@ -27,7 +27,6 @@ const INERT = new Set([
   "ArrayExpression",
   "FunctionExpression",
   "ArrowFunctionExpression",
-  "ClassExpression",
   // Comparisons, arithmetic, `typeof`, `!`, `void`, `++`: the result is always a primitive.
   "BinaryExpression",
   "UnaryExpression",
@@ -54,8 +53,9 @@ function isObviousNonPromise(node: TSESTree.Expression): boolean {
   const inner = unwrap(node);
   if (INERT.has(inner.type)) return true;
   if (inner.type === "Identifier" && inner.name === "undefined") return true;
-  // A thenable object is assimilated as a Promise, after cleanup if it is not awaited.
-  return inner.type === "ObjectExpression" && !mayBeThenable(inner);
+  // A thenable object or class is assimilated as a Promise, after cleanup if it is not awaited.
+  if (inner.type === "ObjectExpression") return !mayBeThenable(inner);
+  return inner.type === "ClassExpression" && !classMayBeThenable(inner);
 }
 
 function mayBeThenable(node: TSESTree.ObjectExpression): boolean {
@@ -65,13 +65,27 @@ function mayBeThenable(node: TSESTree.ObjectExpression): boolean {
     if (prop.type !== "Property") return false;
     const name = staticKeyName(prop);
     if (name === "then") return true;
+    // `__proto__:` sets the prototype, which may carry an inherited `then`.
+    if (name === "__proto__") return true;
     // A computed key that is not a known static string may be `"then"` at runtime.
     return prop.computed && name === undefined;
   });
 }
 
+function classMayBeThenable(node: TSESTree.ClassExpression): boolean {
+  // A superclass can supply a static `then` the class body does not show.
+  if (node.superClass !== null) return true;
+  return node.body.body.some((member) => {
+    if (member.type !== "MethodDefinition" && member.type !== "PropertyDefinition") return false;
+    if (!member.static) return false;
+    const name = staticKeyName(member);
+    if (name === "then") return true;
+    return member.computed && name === undefined;
+  });
+}
+
 /** Identifier (not computed), string literal, or a template with no interpolations. */
-function staticKeyName(prop: TSESTree.Property): string | undefined {
+function staticKeyName(prop: { computed?: boolean; key: TSESTree.Node }): string | undefined {
   const key = prop.key;
   if (!prop.computed && key.type === "Identifier") return key.name;
   if (key.type === "Literal" && typeof key.value === "string") return key.value;
@@ -101,13 +115,7 @@ function exitsCleanup(ret: TSESTree.ReturnStatement, fn: TSESTree.Node): boolean
     // typescript-estree accepts `using` in a bare `case`; oxc does not, so fixtures cannot show this.
     if (parent.type === "SwitchCase" && usingBefore(parent.consequent, child)) return true;
     if (parent.type === "ForOfStatement" && child === parent.body && isUsing(parent.left)) return true;
-    if (
-      parent.type === "ForStatement" &&
-      child === parent.body &&
-      parent.init !== null &&
-      parent.init !== undefined &&
-      isUsing(parent.init)
-    ) {
+    if (parent.type === "ForStatement" && child === parent.body && parent.init != null && isUsing(parent.init)) {
       return true;
     }
     child = parent;
@@ -124,6 +132,7 @@ export default {
   scold: "This return may hand back a Promise, so `using` disposal or `finally` can run before that Promise settles.",
   guidance: [
     "Write `return await <expr>` so cleanup waits until the Promise settles.",
+    "For a conditional or logical expression, wrap it: `return await (cond ? a : b)`.",
     "A primitive, `null`, `undefined`, or a bare `return` is already settled and does not need `await`.",
   ],
   check(ctx) {
