@@ -24,7 +24,6 @@ const TYPE_WRAPPERS = new Set([
 const INERT = new Set([
   "Literal",
   "TemplateLiteral",
-  "ObjectExpression",
   "ArrayExpression",
   "FunctionExpression",
   "ArrowFunctionExpression",
@@ -54,15 +53,29 @@ function isAwaited(node: TSESTree.Expression): boolean {
 function isObviousNonPromise(node: TSESTree.Expression): boolean {
   const inner = unwrap(node);
   if (INERT.has(inner.type)) return true;
-  return inner.type === "Identifier" && inner.name === "undefined";
+  if (inner.type === "Identifier" && inner.name === "undefined") return true;
+  // An object with a `then` method is assimilated as a Promise, after cleanup if it is not awaited.
+  return inner.type === "ObjectExpression" && !mayBeThenable(inner);
+}
+
+function mayBeThenable(node: TSESTree.ObjectExpression): boolean {
+  return node.properties.some((prop) => prop.type === "Property" && propertyName(prop) === "then");
+}
+
+function propertyName(prop: TSESTree.Property): string | undefined {
+  if (prop.computed) {
+    return prop.key.type === "Literal" && typeof prop.key.value === "string" ? prop.key.value : undefined;
+  }
+  if (prop.key.type === "Identifier") return prop.key.name;
+  return prop.key.type === "Literal" && typeof prop.key.value === "string" ? prop.key.value : undefined;
 }
 
 const isUsing = (node: TSESTree.Node): boolean =>
   node.type === "VariableDeclaration" && (node.kind === "using" || node.kind === "await using");
 
-/** A `using` earlier in this block is disposed when the block is left, including by `return`. */
-function usingBefore(block: TSESTree.BlockStatement, child: TSESTree.Node): boolean {
-  return block.body.some((stmt) => isUsing(stmt) && stmt.range[0] < child.range[0]);
+/** A `using` earlier in this statement list is disposed when the list is left, including by `return`. */
+function usingBefore(body: readonly TSESTree.Statement[], child: TSESTree.Node): boolean {
+  return body.some((stmt) => isUsing(stmt) && stmt.range[0] < child.range[0]);
 }
 
 /**
@@ -75,8 +88,19 @@ function exitsCleanup(ret: TSESTree.ReturnStatement, fn: TSESTree.Node): boolean
   while (parent !== undefined && parent !== fn) {
     // Leaving `finally` does not leave this `try`; the `finally` is already running.
     if (parent.type === "TryStatement" && parent.finalizer !== null && child !== parent.finalizer) return true;
-    if (parent.type === "BlockStatement" && usingBefore(parent, child)) return true;
+    if (parent.type === "BlockStatement" && usingBefore(parent.body, child)) return true;
+    // typescript-estree accepts `using` in a bare `case`; oxc does not, so fixtures cannot show this.
+    if (parent.type === "SwitchCase" && usingBefore(parent.consequent, child)) return true;
     if (parent.type === "ForOfStatement" && child === parent.body && isUsing(parent.left)) return true;
+    if (
+      parent.type === "ForStatement" &&
+      child === parent.body &&
+      parent.init !== null &&
+      parent.init !== undefined &&
+      isUsing(parent.init)
+    ) {
+      return true;
+    }
     child = parent;
     parent = parent.parent;
   }
@@ -88,7 +112,7 @@ export default {
   type: "check",
   category: "conventions",
   ast: true,
-  scold: "This return hands back a Promise, then `using` disposal or `finally` runs before that Promise settles.",
+  scold: "This return may hand back a Promise, so `using` disposal or `finally` can run before that Promise settles.",
   guidance: [
     "Write `return await <expr>` so cleanup waits until the Promise settles.",
     "A primitive, `null`, `undefined`, or a bare `return` is already settled and does not need `await`.",

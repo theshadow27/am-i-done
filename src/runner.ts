@@ -366,6 +366,7 @@ async function executeFunction(
   const { args, root, context, mode, verbose } = options;
   const argv = stageArgv({ module, id, args, root, context, mode, verbose, result: resultPath });
   const ran = await executeCommand(id, argv, options, bound);
+  // Awaited so the `using` above stays alive: the rule cannot see that `ran` is not a Promise.
   if (ran.final) return await ran;
   if (!existsSync(resultPath)) {
     const reason = `exited (${ran.reason ?? "exit code 0"}) without returning a result`;

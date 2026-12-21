@@ -19,7 +19,7 @@ async function primitives() {
   if (dir === 8) return `ok ${dir}`;
   if (dir === 9) return void 0;
   if (dir === 10) return dir === 10;
-  return { dir };
+  return { dir, ["ok"]: true, "also": true };
 }
 async function arrayAndFn() {
   try {

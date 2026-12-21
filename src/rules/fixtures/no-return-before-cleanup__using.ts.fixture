@@ -1,4 +1,4 @@
-// @expect 8
+// @expect 16
 async function fromUsing() {
   using dir = tmp();
   return work(dir);
@@ -36,4 +36,49 @@ async function fromForOf() {
 async function fromCast() {
   using dir = tmp();
   return work(dir) as Promise<number>;
+}
+async function fromForInit() {
+  for (using resource = acquire(); ready; ) {
+    return work(resource);
+  }
+}
+async function fromForAwaitInit() {
+  for (await using resource = acquire(); ready; ) {
+    return work(resource);
+  }
+}
+async function fromForAwaitOf() {
+  for await (using dir of dirs) {
+    return work(dir);
+  }
+}
+const holder = {
+  async fromObjectMethod() {
+    using dir = tmp();
+    return work(dir);
+  },
+};
+async function fromThenable() {
+  using dir = tmp();
+  return {
+    then(resolve) {
+      resolve(work(dir));
+    },
+  };
+}
+async function fromComputedThenable() {
+  using dir = tmp();
+  return {
+    ["then"](resolve) {
+      resolve(work(dir));
+    },
+  };
+}
+async function fromTernary() {
+  using dir = tmp();
+  return cond ? work(dir) : other(dir);
+}
+async function fromNullish() {
+  using dir = tmp();
+  return pending ?? work(dir);
 }
