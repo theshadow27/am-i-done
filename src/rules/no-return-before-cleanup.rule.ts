@@ -65,7 +65,7 @@ function mayBeThenable(node: TSESTree.ObjectExpression): boolean {
     if (prop.type !== "Property") return false;
     const name = staticKeyName(prop);
     if (name === "then") return true;
-    // `__proto__:` sets the prototype, which may carry an inherited `then`.
+    // `__proto__:` sets the prototype, which may carry an inherited `then`. Shorthand is treated the same.
     if (name === "__proto__") return true;
     // A computed key that is not a known static string may be `"then"` at runtime.
     return prop.computed && name === undefined;
@@ -76,7 +76,13 @@ function classMayBeThenable(node: TSESTree.ClassExpression): boolean {
   // A superclass can supply a static `then` the class body does not show.
   if (node.superClass !== null) return true;
   return node.body.body.some((member) => {
-    if (member.type !== "MethodDefinition" && member.type !== "PropertyDefinition") return false;
+    if (
+      member.type !== "MethodDefinition" &&
+      member.type !== "PropertyDefinition" &&
+      member.type !== "AccessorProperty"
+    ) {
+      return false;
+    }
     if (!member.static) return false;
     const name = staticKeyName(member);
     if (name === "then") return true;

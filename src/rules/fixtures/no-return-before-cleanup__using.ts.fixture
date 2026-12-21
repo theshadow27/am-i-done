@@ -1,4 +1,4 @@
-// @expect 26
+// @expect 28
 async function fromUsing() {
   using dir = tmp();
   return work(dir);
@@ -115,6 +115,18 @@ async function fromClassThen() {
 async function fromClassExtends() {
   using dir = tmp();
   return class extends Base {};
+}
+async function fromClassAccessorThen() {
+  using dir = tmp();
+  return class {
+    static accessor then = (resolve) => resolve(work(dir));
+  };
+}
+async function fromClassComputedAccessor() {
+  using dir = tmp();
+  return class {
+    static accessor [key] = (resolve) => resolve(work(dir));
+  };
 }
 async function fromProtoString() {
   using dir = tmp();

@@ -33,6 +33,7 @@ async function plainClass() {
   return class {
     then() {}
     static foo() {}
+    static {}
   };
 }
 async function inFinally() {
