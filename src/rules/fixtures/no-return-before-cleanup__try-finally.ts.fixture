@@ -1,0 +1,36 @@
+// @expect 4
+async function fromTry() {
+  try {
+    return work();
+  } finally {
+    cleanup();
+  }
+}
+async function fromCatch() {
+  try {
+    work();
+  } catch {
+    return work();
+  } finally {
+    cleanup();
+  }
+}
+async function fromOuterTry() {
+  try {
+    try {
+      return work();
+    } finally {
+      inner();
+    }
+  } finally {
+    outer();
+  }
+}
+async function finallyLeavesOuterUsing() {
+  using dir = tmp();
+  try {
+    work(dir);
+  } finally {
+    return work(dir);
+  }
+}

@@ -1,0 +1,85 @@
+async function awaited() {
+  using dir = tmp();
+  return await work(dir);
+}
+async function awaitedCast() {
+  using dir = tmp();
+  return (await work(dir)) as Promise<number>;
+}
+async function primitives() {
+  using dir = tmp();
+  if (!dir) return;
+  if (dir === 1) return undefined;
+  if (dir === 2) return null;
+  if (dir === 3) return true;
+  if (dir === 4) return 1;
+  if (dir === 5) return "ok";
+  if (dir === 6) return 1n;
+  if (dir === 7) return /ok/;
+  if (dir === 8) return `ok ${dir}`;
+  if (dir === 9) return void 0;
+  if (dir === 10) return dir === 10;
+  return { dir, ["ok"]: true, "also": true, [`fine`]: true };
+}
+async function arrayAndFn() {
+  try {
+    return [1];
+  } finally {
+    cleanup();
+  }
+}
+async function plainClass() {
+  using dir = tmp();
+  return class {
+    then() {}
+    static foo() {}
+    static {}
+  };
+}
+async function inFinally() {
+  try {
+    work();
+  } finally {
+    return work();
+  }
+}
+function notAsync() {
+  using dir = tmp();
+  return work(dir);
+}
+async function nested() {
+  using dir = tmp();
+  const inner = async () => {
+    return work();
+  };
+  function plain() {
+    return work();
+  }
+  return await inner();
+}
+async function tryWithoutFinally() {
+  try {
+    return work();
+  } catch {
+    return work();
+  }
+}
+async function usingAlreadyLeft() {
+  if (ready) {
+    using dir = tmp();
+    await work(dir);
+  }
+  return work();
+}
+async function usingNotYet() {
+  return work();
+  using dir = tmp();
+}
+async function* generator() {
+  using dir = tmp();
+  return work(dir);
+}
+async function bare() {
+  using dir = tmp();
+  return;
+}
