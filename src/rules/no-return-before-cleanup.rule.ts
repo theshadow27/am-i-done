@@ -54,20 +54,29 @@ function isObviousNonPromise(node: TSESTree.Expression): boolean {
   const inner = unwrap(node);
   if (INERT.has(inner.type)) return true;
   if (inner.type === "Identifier" && inner.name === "undefined") return true;
-  // An object with a `then` method is assimilated as a Promise, after cleanup if it is not awaited.
+  // A thenable object is assimilated as a Promise, after cleanup if it is not awaited.
   return inner.type === "ObjectExpression" && !mayBeThenable(inner);
 }
 
 function mayBeThenable(node: TSESTree.ObjectExpression): boolean {
-  return node.properties.some((prop) => prop.type === "Property" && propertyName(prop) === "then");
+  return node.properties.some((prop) => {
+    // A spread can copy a `then` property from a value the rule cannot see.
+    if (prop.type === "SpreadElement") return true;
+    if (prop.type !== "Property") return false;
+    const name = staticKeyName(prop);
+    if (name === "then") return true;
+    // A computed key that is not a known static string may be `"then"` at runtime.
+    return prop.computed && name === undefined;
+  });
 }
 
-function propertyName(prop: TSESTree.Property): string | undefined {
-  if (prop.computed) {
-    return prop.key.type === "Literal" && typeof prop.key.value === "string" ? prop.key.value : undefined;
-  }
-  if (prop.key.type === "Identifier") return prop.key.name;
-  return prop.key.type === "Literal" && typeof prop.key.value === "string" ? prop.key.value : undefined;
+/** Identifier (not computed), string literal, or a template with no interpolations. */
+function staticKeyName(prop: TSESTree.Property): string | undefined {
+  const key = prop.key;
+  if (!prop.computed && key.type === "Identifier") return key.name;
+  if (key.type === "Literal" && typeof key.value === "string") return key.value;
+  if (key.type === "TemplateLiteral" && key.expressions.length === 0) return key.quasis[0]?.value.cooked ?? undefined;
+  return undefined;
 }
 
 const isUsing = (node: TSESTree.Node): boolean =>

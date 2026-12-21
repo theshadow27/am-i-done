@@ -1,4 +1,4 @@
-// @expect 16
+// @expect 20
 async function fromUsing() {
   using dir = tmp();
   return work(dir);
@@ -73,6 +73,26 @@ async function fromComputedThenable() {
       resolve(work(dir));
     },
   };
+}
+async function fromThenProperty() {
+  using dir = tmp();
+  return { then: handler, dir };
+}
+async function fromTemplateThenable() {
+  using dir = tmp();
+  return {
+    [`then`](resolve) {
+      resolve(work(dir));
+    },
+  };
+}
+async function fromUnknownComputed() {
+  using dir = tmp();
+  return { [key]: work(dir) };
+}
+async function fromSpread() {
+  using dir = tmp();
+  return { ...maybeThenable, dir };
 }
 async function fromTernary() {
   using dir = tmp();

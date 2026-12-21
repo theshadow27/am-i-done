@@ -366,14 +366,14 @@ async function executeFunction(
   const { args, root, context, mode, verbose } = options;
   const argv = stageArgv({ module, id, args, root, context, mode, verbose, result: resultPath });
   const ran = await executeCommand(id, argv, options, bound);
-  // Awaited so the `using` above stays alive: the rule cannot see that `ran` is not a Promise.
+  // Awaited so the `using` above stays alive: the rule cannot see that these values are not thenable.
   if (ran.final) return await ran;
   if (!existsSync(resultPath)) {
     const reason = `exited (${ran.reason ?? "exit code 0"}) without returning a result`;
-    return { ...ran, success: false, reason };
+    return await { ...ran, success: false, reason };
   }
   const result = JSON.parse(readFileSync(resultPath, "utf8")) as StageResult;
-  return {
+  return await {
     success: result.success,
     output: [ran.output.trimEnd(), result.output ?? ""].filter(Boolean).join("\n"),
     warnings: [...ran.warnings, ...(result.warnings ?? [])],
