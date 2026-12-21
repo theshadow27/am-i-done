@@ -1,0 +1,39 @@
+// @expect 8
+async function fromUsing() {
+  using dir = tmp();
+  return work(dir);
+}
+async function fromAwaitUsing() {
+  await using dir = tmp();
+  return work(dir);
+}
+async function fromOuterBlock() {
+  using dir = tmp();
+  {
+    return work(dir);
+  }
+}
+async function fromEarlierInBlock() {
+  using dir = tmp();
+  const n = 1;
+  return work(dir);
+}
+const fromArrow = async () => {
+  using dir = tmp();
+  return work(dir);
+};
+class Holder {
+  async fromMethod() {
+    using dir = tmp();
+    return work(dir);
+  }
+}
+async function fromForOf() {
+  for (using dir of dirs) {
+    return work(dir);
+  }
+}
+async function fromCast() {
+  using dir = tmp();
+  return work(dir) as Promise<number>;
+}

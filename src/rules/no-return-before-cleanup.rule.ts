@@ -1,0 +1,115 @@
+import { type TSESTree, walk } from "../engine/ast.js";
+import { type Rule, snippetAt } from "../engine/rule.js";
+
+/**
+ * `return promise` leaves an async function as soon as the Promise is handed back. A `using`
+ * binding is disposed, and a `finally` block runs, at that moment, while the Promise is still
+ * pending. The work the Promise stands for then runs against a resource that is already gone.
+ * `return await promise` keeps the function (and the cleanup) waiting until it settles.
+ *
+ * Type-only wrappers do not change the runtime value, so they are stripped before the check.
+ * Nested functions have their own returns: a `using` or `try`/`finally` outside them is not in
+ * play. A `return` in `finally` does not leave that `try`, though it can still leave an outer
+ * `using` or an outer `try`/`finally`.
+ */
+const FUNCTIONS = new Set(["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"]);
+const TYPE_WRAPPERS = new Set([
+  "TSAsExpression",
+  "TSSatisfiesExpression",
+  "TSNonNullExpression",
+  "TSTypeAssertion",
+  "TSInstantiationExpression",
+]);
+/** These values are never thenable, so returning them cannot race with disposal. */
+const INERT = new Set([
+  "Literal",
+  "TemplateLiteral",
+  "ObjectExpression",
+  "ArrayExpression",
+  "FunctionExpression",
+  "ArrowFunctionExpression",
+  "ClassExpression",
+  // Comparisons, arithmetic, `typeof`, `!`, `void`, `++`: the result is always a primitive.
+  "BinaryExpression",
+  "UnaryExpression",
+  "UpdateExpression",
+]);
+
+const isFunction = (node: TSESTree.Node): boolean => FUNCTIONS.has(node.type);
+
+/** Async generators yield; their `return` is not the Promise this rule is about. */
+function isAsyncFunction(node: TSESTree.Node): boolean {
+  if (node.type === "ArrowFunctionExpression") return node.async;
+  return (node.type === "FunctionDeclaration" || node.type === "FunctionExpression") && node.async && !node.generator;
+}
+
+function unwrap(node: TSESTree.Expression): TSESTree.Expression {
+  return TYPE_WRAPPERS.has(node.type) && "expression" in node ? unwrap(node.expression as TSESTree.Expression) : node;
+}
+
+function isAwaited(node: TSESTree.Expression): boolean {
+  return unwrap(node).type === "AwaitExpression";
+}
+
+function isObviousNonPromise(node: TSESTree.Expression): boolean {
+  const inner = unwrap(node);
+  if (INERT.has(inner.type)) return true;
+  return inner.type === "Identifier" && inner.name === "undefined";
+}
+
+const isUsing = (node: TSESTree.Node): boolean =>
+  node.type === "VariableDeclaration" && (node.kind === "using" || node.kind === "await using");
+
+/** A `using` earlier in this block is disposed when the block is left, including by `return`. */
+function usingBefore(block: TSESTree.BlockStatement, child: TSESTree.Node): boolean {
+  return block.body.some((stmt) => isUsing(stmt) && stmt.range[0] < child.range[0]);
+}
+
+/**
+ * Walk out from `ret` to `fn`, without entering `fn` itself. Nested functions stop the walk at
+ * their own function node, so their `using` and `try` belong to them alone.
+ */
+function exitsCleanup(ret: TSESTree.ReturnStatement, fn: TSESTree.Node): boolean {
+  let child: TSESTree.Node = ret;
+  let parent: TSESTree.Node | undefined = ret.parent;
+  while (parent !== undefined && parent !== fn) {
+    // Leaving `finally` does not leave this `try`; the `finally` is already running.
+    if (parent.type === "TryStatement" && parent.finalizer !== null && child !== parent.finalizer) return true;
+    if (parent.type === "BlockStatement" && usingBefore(parent, child)) return true;
+    if (parent.type === "ForOfStatement" && child === parent.body && isUsing(parent.left)) return true;
+    child = parent;
+    parent = parent.parent;
+  }
+  return false;
+}
+
+export default {
+  id: "no-return-before-cleanup",
+  type: "check",
+  category: "conventions",
+  ast: true,
+  scold: "This return hands back a Promise, then `using` disposal or `finally` runs before that Promise settles.",
+  guidance: [
+    "Write `return await <expr>` so cleanup waits until the Promise settles.",
+    "A primitive, `null`, `undefined`, or a bare `return` is already settled and does not need `await`.",
+  ],
+  check(ctx) {
+    walk(ctx.ast().program, (node) => {
+      if (node.type !== "ReturnStatement" || node.argument === null) return;
+      let fn: TSESTree.Node | undefined;
+      let up: TSESTree.Node | undefined = node.parent;
+      while (up) {
+        if (isFunction(up)) {
+          fn = up;
+          break;
+        }
+        up = up.parent;
+      }
+      if (fn === undefined || !isAsyncFunction(fn)) return;
+      if (isAwaited(node.argument) || isObviousNonPromise(node.argument)) return;
+      if (!exitsCleanup(node, fn)) return;
+      ctx.violated(node.loc.start.line, node.loc.start.column + 1, snippetAt(ctx.file.content, node.range[0]));
+    });
+    return ctx.checked();
+  },
+} satisfies Rule;
