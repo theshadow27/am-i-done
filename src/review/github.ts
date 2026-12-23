@@ -10,7 +10,12 @@ import { parseRecord } from "./record.js";
 export const STATUS_CONTEXT = "review-status";
 export const WORKFLOW_FILE = "review-status.yml";
 
-/** Runs `gh` with these arguments and returns its stdout. Throws when it fails. */
+/** `gh` failed. It gives the HTTP status only in its message, so that is read here and nowhere else. */
+export class GhError extends Error {
+  readonly httpStatus = Number(/\bHTTP (\d{3})\b/.exec(this.message)?.[1]);
+}
+
+/** Runs `gh` with these arguments and returns its stdout. Throws a {@link GhError} when it fails. */
 export type Gh = (args: readonly string[]) => Promise<string>;
 
 const check = z
@@ -157,8 +162,8 @@ async function canWrite(gh: Gh, repo: string, logins: ReadonlySet<string>): Prom
   const found = await Promise.all(
     [...logins].map(async (login) => {
       const text = await gh(["api", `repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`]).catch(
-        (error: Error) => {
-          if (error.message.includes("HTTP 404")) return '{"permission":"none"}'; // the account is gone
+        (error: unknown) => {
+          if (error instanceof GhError && error.httpStatus === 404) return '{"permission":"none"}'; // the account is gone
           throw error;
         },
       );

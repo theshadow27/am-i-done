@@ -35,8 +35,8 @@ Nothing is left uncovered or excluded to reach it; if a line cannot be covered, 
   GitHub (`github.ts`). `.github/workflows/review-status.yml` is the template, byte for byte.
 - `templates/`: what `am-i-done init` copies. `templates/skills/` is the doctor skill;
   `src/doctor-skill.spec.ts` holds every path, heading, command and setting it cites to this tree.
-- `scripts/rules/`, `scripts/stages/`: this repository's own, not shipped. A sample it runs on itself is
-  imported from `samples/`, never copied.
+- `scripts/rules/`, `scripts/stages/`: this repository's own, not shipped. A sample stage it runs on itself
+  is imported from `samples/`, never copied. Every sample rule runs here, except those `done.toml` skips.
 - `samples/`: rules and stages to copy; `samples.spec.ts` holds them to their fixtures and loads the
   stages. Samples import only from `am-i-done`. `docs/ideas.md`: the rest.
 

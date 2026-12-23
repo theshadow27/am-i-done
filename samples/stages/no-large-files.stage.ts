@@ -5,10 +5,10 @@ import type { Stage, StageOptions, StageResult } from "am-i-done";
  * later clone slower and cannot be undone by deleting the file. Large and binary files belong in
  * Git LFS, where history holds a small pointer.
  *
- * In `pre-commit` mode only staged files are checked, otherwise every tracked file. A file passes
- * when `git check-attr` says its filter is `lfs`. The size cap and the extension list are
- * constants below: edit them. The stage does not inspect content (a PNG renamed `.dat` passes)
- * and cannot tell whether a path was LFS-tracked when an older commit added it.
+ * In `pre-commit` mode only staged files are checked, otherwise every tracked file; in a project below
+ * the top of its repository, only files under the project. A file passes when `git check-attr` says
+ * its filter is `lfs`. The size cap and the extension list are constants below: edit them. The stage
+ * does not inspect content (a PNG renamed `.dat` passes) and cannot tell whether a path was LFS-tracked when an older commit added it.
  */
 
 const MAX_BYTES = 512 * 1024;
@@ -52,10 +52,9 @@ function reason({ path, size }: Entry): string | undefined {
 
 /** Tracked (or staged) files with the size of their blob in the index. */
 async function entries({ root, env, mode }: Pick<StageOptions, "root" | "env" | "mode">): Promise<Entry[]> {
-  const staged =
-    mode === "pre-commit"
-      ? new Set((await git(root, env, ["diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR"])).split("\0"))
-      : undefined;
+  // `--relative`: `git diff` names files from the top of the repository, `git ls-files` from `root`.
+  const diff = ["diff", "--cached", "--name-only", "--relative", "-z", "--diff-filter=ACMR"];
+  const staged = mode === "pre-commit" ? new Set((await git(root, env, diff)).split("\0")) : undefined;
   const listed = (await git(root, env, ["ls-files", "-s", "-z"])).split("\0").flatMap((record) => {
     const match = /^\d+ ([0-9a-f]+) \d\t(.*)$/s.exec(record);
     const path = match?.[2];

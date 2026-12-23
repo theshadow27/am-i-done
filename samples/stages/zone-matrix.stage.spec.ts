@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import type { StageOptions } from "am-i-done";
@@ -80,6 +80,28 @@ describe("zone-matrix", () => {
     write(dir.path, { "src/plain.ts": "export const a = 2;\n" });
     rmSync(join(dir.path, "src/hour.ts"));
     expect(await run(dir.path)).toEqual({ success: true, output: "no changed date code", warnings: [] });
+  });
+
+  it("sees every kind of change in a project below the top of its repository", async () => {
+    const plain = "export const a = 1;\n";
+    using dir = repo({
+      "app/src/before.ts": HOUR,
+      "app/src/staged.ts": plain,
+      "app/src/two words.ts": plain,
+      "app/src/é.ts": plain,
+      "src/outside.ts": plain,
+    });
+    const app = join(dir.path, "app");
+    write(app, { "src/staged.ts": HOUR });
+    renameSync(join(app, "src/before.ts"), join(app, "src/renamed.ts"));
+    git(dir.path, "add", "-A");
+    write(app, { "src/two words.ts": HOUR, "src/é.ts": HOUR, "src/ü new.ts": HOUR });
+    write(dir.path, { "src/outside.ts": HOUR });
+    expect(await run(app)).toEqual({
+      success: true,
+      output: "no unit spec reaches src/renamed.ts, src/staged.ts, src/two words.ts, src/é.ts, src/ü new.ts",
+      warnings: [],
+    });
   });
 
   it("says so when no unit spec reaches the change", async () => {

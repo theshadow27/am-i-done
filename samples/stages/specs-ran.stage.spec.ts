@@ -51,12 +51,14 @@ describe("specs-ran stage", () => {
       "commented.spec.ts": '// import { test } from "bun:test";\n// test("x", () => {});\n',
       "only-describe.test.ts": 'import { describe } from "bun:test";\ndescribe("group", () => {});\n',
       "sub/quiet_spec.js": "export {};\n",
+      "Upper.Test.ts": "",
     });
     const result = await run(dir.path);
     expect(result.success).toBe(false);
     expect(result.error).toBe(
       [
-        "4 spec file(s) registered no tests:",
+        "5 spec file(s) registered no tests:",
+        "  Upper.Test.ts",
         "  commented.spec.ts",
         "  empty.test.ts",
         "  only-describe.test.ts",

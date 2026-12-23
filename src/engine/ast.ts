@@ -234,6 +234,7 @@ function viaTypescript(file: string, code: string, module: TypescriptEstree): As
     });
   } catch (error) {
     const { location, message } = error as { location?: { start: { line: number; column: number } }; message: string };
+    // default-ok: an error that names no place is reported at the start of the file
     throw new ParseError(file, location?.start.line ?? 1, (location?.start.column ?? 0) + 1, message);
   }
   linkParents(parsed.ast);

@@ -46,7 +46,10 @@ function refsIn(file: string, line: number, text: string): Ref[] {
 async function references(root: string, env: StageOptions["env"]): Promise<Ref[] | string> {
   const grep = await run(root, env, [
     "git",
+    // What a person may have set for their own reading, and would change what is parsed below.
+    ...["core.quotePath=false", "grep.fullName=false", "grep.column=false"].flatMap((set) => ["-c", set]),
     "grep",
+    "--no-color",
     "-n",
     "-I",
     "-E",

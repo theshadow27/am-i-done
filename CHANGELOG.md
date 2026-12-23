@@ -25,6 +25,23 @@ behaviour.
 - The `orphans` and `zone-matrix` samples read `.ts` files as TypeScript, not TSX. `orphans` crashed on
   a generic arrow function (`<T>() => ...`), and `zone-matrix` left the file's imports out. `orphans`
   also exports `orphansStage(entryGlobs)`.
+- Sample rules report less that is not a mistake. `no-process-kill` leaves alone a signal through the handle
+  of a child you started, and a process ending itself. `test-timeouts` leaves alone the pause between
+  polls. `no-silent-default` leaves alone `?? []` returned from a `flatMap` callback.
+- The `specs-ran` sample finds spec files in any case, as `bun test` does (`a.Test.ts`).
+- Four samples passed what they should report, in a project that is not at the top of its repository or with
+  some git settings. If you copied `no-large-files`, `privacy-guard`, `zone-matrix` or `stale-todos`, copy it again:
+  - `no-large-files` passed every commit in such a project. It now checks the staged files under the project.
+  - `zone-matrix` did not see changes to tracked files in such a project. In any project it did not see a
+    changed file with non-ASCII letters in its name.
+  - `privacy-guard` checks the whole commit, files outside the project too, and reports those as `../file`.
+    With `diff.relative` set in git it had left them out. In any project it missed an added line that
+    starts with `++ `, and could name the wrong file when a name had non-ASCII letters.
+  - With `color.ui = always` (or `color.grep`) in git's configuration, `privacy-guard` found nothing outside a
+    pre-commit run, and `stale-todos` found nothing at all.
+  - With `grep.column` set, `stale-todos` missed a TODO on a line of a `/** */` comment.
+  - `privacy-guard` reads a file that has a `textconv` filter as it is, not as the filter shows it, and gives the
+    right line numbers with `diff.interHunkContext` set.
 - A gate killed with SIGKILL as it starts its first stage command is much less likely to leave that
   command running.
 - Test classes: `[tests.unit]`, `[tests.integration]` and `[tests.e2e]` in done.toml each become a

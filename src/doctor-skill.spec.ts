@@ -70,6 +70,16 @@ const ofKind = (name: string) => spans.filter((s) => kinds.some(([kind, is]) => 
 /** A done.toml table with what it requires, so a rejection can only be about its name or the key. */
 const table = (name: string) => `[${name}]\n${name.startsWith("tests.") ? 'files = ["src/**"]\n' : ""}`;
 
+/** Why done.toml refuses `toml`, if it does. */
+const refusal = (toml: string): string | undefined => {
+  try {
+    parseConfig(toml, "/p");
+    return undefined;
+  } catch (error) {
+    return String(error);
+  }
+};
+
 const io = (cwd: string): Io & { console: ReturnType<typeof recordingLogger> } => ({
   cwd,
   env: {},
@@ -88,20 +98,22 @@ describe("the doctor skill", () => {
   });
 
   it("cites nothing these specs do not check", () => {
-    expect(spans.filter((s) => !kinds.some(([, is]) => is(s)))).toEqual([]);
-    expect(OTHER.filter((s) => !spans.includes(s))).toEqual([]);
+    for (const span of spans)
+      expect({ span, checked: kinds.some(([, is]) => is(span)) }).toEqual({ span, checked: true });
+    expect(spans).toEqual(expect.arrayContaining(OTHER));
   });
 
   it("cites files that exist", () => {
     const local = ofKind("package file").map((s) => PACKAGE_FILE.exec(s)?.[1] ?? "");
     const urls = [...body.matchAll(/https?:\/\/[^\s)>]+/g)].map(([url]) => url);
     const onMain = "https://github.com/theshadow27/am-i-done/blob/main/";
-    expect(urls.filter((url) => !url.startsWith(onMain))).toEqual([]);
+    for (const url of urls) expect(url).toStartWith(onMain);
     const cited = [...local, ...urls.map((url) => url.slice(onMain.length))];
     expect(cited).toContain("docs/bootstrap.md");
-    expect(cited.filter((path) => !existsSync(join(ROOT, path)))).toEqual([]);
+    for (const path of cited) expect({ path, exists: existsSync(join(ROOT, path)) }).toEqual({ path, exists: true });
     // What it reads from node_modules has to be in the package, not only in this repository.
-    expect(local.filter((path) => !published(path))).toEqual([]);
+    expect(local).not.toBeEmpty();
+    for (const path of local) expect({ path, published: published(path) }).toEqual({ path, published: true });
     expect([published("src/cli/init.ts"), published("src/testing.ts"), published("bunfig.toml")]).toEqual([
       true,
       false,
@@ -135,15 +147,6 @@ describe("the doctor skill", () => {
   });
 
   it("cites settings done.toml accepts", () => {
-    /** Why done.toml refuses `toml`, if it does. */
-    const refusal = (toml: string) => {
-      try {
-        parseConfig(toml, "/p");
-        return undefined;
-      } catch (error) {
-        return String(error);
-      }
-    };
     // A setting named in prose has no value, so only its name is judged. An example is complete, so all of it is.
     const unknown = (toml: string) => refusal(toml)?.includes("Unrecognized key") ?? false;
     const settings = ofKind("setting").map((s) => SETTING.exec(s) ?? []);

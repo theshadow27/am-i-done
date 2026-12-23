@@ -14,8 +14,19 @@ dirs = ["scripts/stages"] # this project's *.stage.ts
 
 [rules]
 recommended = true # the built-in rules (doing-it-wrong --list)
-dirs = ["scripts/rules"] # this project's *.rule.ts, with fixtures in scripts/rules/fixtures/
-# skip = [{ id = "no-as-any", reason = "<why>, until #<issue>" }]
+# This project's *.rule.ts, with fixtures in fixtures/ beside them. Every sample rule runs here too, from
+# its own file, so a new one has to pass on this tree or be named below with the reason it does not apply.
+dirs = ["scripts/rules", "samples/rules"]
+skip = [
+  { id = "biome-config-off", reason = "this tree has no biome.json (#29)" },
+  { id = "no-biome-ignore", reason = "bun lint checks this tree, and a biome-ignore means nothing to it (#29)" },
+  { id = "client-stays-browser-safe", reason = "no code here runs in a browser (#29)" },
+  { id = "no-cross-package-relative-imports", reason = "this is one package, not a workspace (#29)" },
+  { id = "package-graph", reason = "this is one package, not a workspace (#29)" },
+  { id = "workspace-dependencies", reason = "this is one package, not a workspace (#29)" },
+  { id = "no-local-time-getters", reason = "it reads server code only, and there is none here (#29)" },
+  { id = "no-org-names", reason = "it needs a list of the names, which this public repository would publish (#29)" },
+]
 # slowRuleMs = 5000 # warn when a rule takes longer than this; 0 turns the warning off
 
 [suppression]
@@ -26,6 +37,12 @@ require_issue = true # every waiver cites an issue: // doing-it-wrong-ignore <ru
 # file = "<path>"
 # match = "<text on the line>"
 # reason = "<why> (#<issue>)"
+
+[[suppression.waive]] # inside the watchdog's shell script, where a comment would be part of the script
+rule = "no-process-kill"
+file = "src/spawn.ts"
+match = "kill -KILL"
+reason = "the groups are ones this process started, and have had SIGTERM and a grace period (#29)"
 
 [review] # am-i-done review-status, the merge gate
 checks = ["gate"] # the job in ci.yml that needs every other

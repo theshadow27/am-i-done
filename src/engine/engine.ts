@@ -222,6 +222,7 @@ function applyWaivers(
   full: boolean,
 ) {
   const used = new Set<Waiver>();
+  // default-ok: a line that is not there holds no text for a waiver to match
   const lineOf = (v: Violation) => files.get(v.file)?.content.split("\n")[v.line - 1] ?? "";
   const keep = (v: Violation) => {
     const waiver = waivers.find(

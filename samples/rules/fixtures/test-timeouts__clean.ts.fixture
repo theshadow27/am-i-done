@@ -16,6 +16,14 @@ test("a", async () => {
   other.sleep(100);
   Other.sleep(100);
   api.setTimeout(resolve, 500);
+  while (!ready() && now() < end) await Bun.sleep(10);
+  while (!ready()) {
+    look();
+    await Bun.sleep(10);
+  }
+  do {
+    await Bun.sleep(10);
+  } while (!ready());
   await poll(() => ready(), { timeout: 5_000 });
 });
 test("b", () => {}, 5_000);

@@ -78,7 +78,7 @@ describe("tmpScope", () => {
     {
       await using scope = tmpScope();
       scope.defer(async () => {
-        await Bun.sleep(5);
+        await Bun.sleep(0);
         done = true;
       });
     }

@@ -18,14 +18,15 @@ import { tmpFile } from "am-i-done/tmp";
  * - A skipped test is still a test case: a file of only `test.skip` counts as having run.
  *
  * Limits: the disk scan mirrors Bun's default discovery (`*.test.*`, `*_test.*`, `*.spec.*`,
- * `*_spec.*`; js, jsx, ts, tsx, mjs, cjs, mts, cts; no `node_modules`, no dot directories) and
+ * `*_spec.*`, in any case; js, jsx, ts, tsx, mjs, cjs, mts, cts; no `node_modules`, no dot directories) and
  * honours `root` and `pathIgnorePatterns` from bunfig.toml's `[test]` table. Anything else that
  * changes discovery (a `bun test` argument, a `[test]` setting added in a later Bun) is not known
  * here, so a run with arguments is passed through unchecked.
  */
 
-const EXTENSIONS = "{js,jsx,ts,tsx,mjs,cjs,mts,cts}";
-const SPEC_GLOB = new Bun.Glob(`**/*{.,_}{test,spec}.${EXTENSIONS}`);
+/** Bun matches the name in any case (`a.Test.ts`), on every file system. */
+const SPEC = /[._](?:test|spec)\.(?:[cm]?[jt]s|[jt]sx)$/i;
+const EVERY_FILE = new Bun.Glob("**/*");
 
 interface Discovery {
   root: string;
@@ -59,7 +60,8 @@ function ignored(path: string, ignore: Bun.Glob[]): boolean {
 /** Spec files Bun would pick up, as paths relative to the project root (how the report names them). */
 function specsOnDisk(projectRoot: string, found: Discovery): string[] {
   const files: string[] = [];
-  for (const file of SPEC_GLOB.scanSync({ cwd: found.root })) {
+  for (const file of EVERY_FILE.scanSync({ cwd: found.root })) {
+    if (!SPEC.test(file)) continue;
     const path = relative(projectRoot, join(found.root, file));
     if (!file.split("/").includes("node_modules") && !ignored(path, found.ignore)) files.push(path);
   }
