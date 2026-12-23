@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { REACT_ACT } from "../output-guard.js";
-import { groupMembers, processTable } from "../spawn.js";
+import { groupMembers, processes } from "../spawn.js";
 import { planSpecs } from "../spec-cache.js";
 import { tmpDir } from "../tmp.js";
 import type { StageOptions, StageResult } from "../types.js";
@@ -129,7 +129,7 @@ describe("coverage", () => {
       const result = await run(stage, dir.path);
       expect(result.success).toBe(false);
       // Integration's preload is listed too: Bun leaves out node_modules, where an installed package is.
-      expect(result.error).toMatch(/no test failed, but .*src\/lib\.ts (?:is|are) below bunfig\.toml's/);
+      expect(result.error).toMatch(/no test failed, but .*src\/lib\.ts.* (?:is|are) below bunfig\.toml's/);
       expect(result.error).toContain(`coverageThreshold, held against the ${id} specs alone`);
       expect(result.warnings).toBeUndefined();
     }
@@ -218,9 +218,10 @@ describe("processes left running", () => {
       expect(named.map((pids) => pids.length)).toEqual([1, 1]);
       expect(new Set([...named.flat(), bystander.pid]).size).toBe(3);
       expect(bystander.exitCode).toBeNull();
-      const table = processTable();
+      const table = processes();
       expect(groupMembers(bystander.pid, table)).toEqual([`${bystander.pid} sleep 31`]);
-      for (const pid of named.flat()) expect(table).not.toMatch(new RegExp(`^ *${pid} .*sleep 31$`, "m"));
+      const alive = new Set(table?.filter((p) => !p.zombie).map((p) => p.pid));
+      expect(named.flat().filter((pid) => alive.has(pid))).toEqual([]);
     } finally {
       bystander.kill();
       await bystander.exited;
