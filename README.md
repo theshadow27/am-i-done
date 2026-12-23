@@ -48,8 +48,9 @@ fails there, and names the dependency that changed.
 ## Reviewing a pull request
 
 This repository's own `review-pr` script runs an unshared-priors review: `claude` and `codex` each
-see the PR title, body, diff, `CLAUDE.md`, and a standing checklist, never the author's session and
-never each other's output.
+see the PR title, body, diff, the text of the issues it links, `CLAUDE.md`, and a standing checklist, never
+the author's session and never each other's output. When the diff touches rules, `done.toml`, workflows or
+the review code, they are also asked how the change could weaken the gate.
 
 ```sh
 bun run review-pr 12
@@ -65,6 +66,17 @@ entire diff and report every material issue in one pass, and to keep comments ge
 public repository. Claude is invoked as `claude --model sonnet -p` with tools disabled. Reviewers
 run in an empty temporary directory, and `CLAUDE.md` is read from the target repository's base
 branch. Posted failure comments name only the exit status, never raw CLI output.
+
+A review that someone else's agent wrote goes through the same script, so that the merge gate reads it:
+
+```sh
+bun run review-pr 12 --from review.md --reviewer someone --material 2 --post
+```
+
+It writes the record above the text, which it quotes. The text must give one verdict (`Verdict: PASS` or
+`Verdict: CHANGES_REQUESTED`) and name the commit it is of: the pull request's head, or the full SHA in
+`--head`. A change request needs `--material`, its count of blocking issues. A text that holds your account
+name or home directory is refused. Without `--post` it only shows the comment.
 
 ## What it runs
 

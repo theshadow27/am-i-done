@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { asksForChanges, parseRecord, reviewHeader } from "./record.js";
+import { asksForChanges, parseRecord, readVerdict, reviewHeader } from "./record.js";
 
 const SHA = "a".repeat(40);
 const head = `**Head:** \`${SHA}\`\n**Base:** \`main\``;
@@ -216,5 +216,22 @@ describe("asksForChanges", () => {
     const body = `**Disposition:** CHANGES_REQUESTED\n**Head:** \`abc1234\`\n**Reviewer:** Codex`;
     expect(asksForChanges(body)).toEqual({ reviewers: ["codex"], commits: ["abc1234"] });
     expect(asksForChanges(`${body}, the other one`)).toMatchObject({ reviewers: [] });
+  });
+});
+
+describe("readVerdict", () => {
+  it.each([
+    ["Verdict: PASS", "PASS"],
+    ["**VERDICT: PASS**", "PASS"],
+    ["- **Verdict:** `PASS`.", "PASS"],
+    ["Verdict: CHANGES_REQUESTED", "CHANGES_REQUESTED"],
+    ["## Verdict\n\nCHANGES_REQUESTED", "CHANGES_REQUESTED"],
+    ["It should PASS.", undefined],
+    ["> Verdict: PASS", undefined],
+    ["Verdict: PASS, once the loop ends", undefined],
+    ["Verdict: PASS\nVerdict: unclear", undefined],
+    ["Verdict: PASS\n\nVerdict: CHANGES_REQUESTED", undefined],
+  ])("reads %j as %p", (text, verdict) => {
+    expect(readVerdict(`# Review\n\n${text}\n\nMore text.`)).toBe(verdict as ReturnType<typeof readVerdict>);
   });
 });

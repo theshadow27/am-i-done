@@ -59,6 +59,16 @@ function terms(env: StageOptions["env"]): string[] {
   return [...new Set(usable)];
 }
 
+/**
+ * What finds the current account's name or home directory in a line, or `undefined` when neither is anyone's.
+ * A name must stand alone: `dev` is not a hit inside `device`.
+ */
+export function accountPattern(env: StageOptions["env"]): RegExp | undefined {
+  const words = terms(env);
+  if (words.length === 0) return undefined;
+  return new RegExp(`(?<![A-Za-z0-9_])(?:${words.map(quoteRegex).join("|")})(?![A-Za-z0-9_])`);
+}
+
 /** What git needs to read the index the commit is made from: a temporary one before `git commit -a`, `-p` or `-- <path>`. */
 const committing = ({ env, indexFile }: StageOptions): StageOptions["env"] =>
   indexFile === undefined ? env : { ...env, GIT_INDEX_FILE: indexFile };
@@ -153,11 +163,9 @@ export default {
   ci: false,
   reads: ["*"],
   command: async (options: StageOptions): Promise<StageResult> => {
-    const words = terms(options.env);
-    if (words.length === 0) return { success: true, output: "no account name to look for" };
-    // A name must stand alone: `dev` is not a hit inside `device`.
-    const pattern = new RegExp(`(?<![A-Za-z0-9_])(?:${words.map(quoteRegex).join("|")})(?![A-Za-z0-9_])`);
-    const { lines, error } = await candidates({ ...options, env: committing(options) }, words);
+    const pattern = accountPattern(options.env);
+    if (pattern === undefined) return { success: true, output: "no account name to look for" };
+    const { lines, error } = await candidates({ ...options, env: committing(options) }, terms(options.env));
     if (error !== undefined) return { success: false, error };
     const hits: Hit[] = lines.filter((entry) => pattern.test(entry.text));
     if (hits.length === 0) return { success: true };

@@ -128,6 +128,17 @@ function reviewerNames(line: string): string[] | undefined {
   return names.every(isReviewerName) ? names : undefined;
 }
 
+/** The verdict of a text written by hand, when it gives one of the two and nothing in it says the other. */
+export function readVerdict(body: string): Disposition | undefined {
+  const plain = withoutFences(body.split(/\r?\n/))
+    .filter((line) => !quoted(line))
+    .map((line) => line.replace(/[`*_~]/g, ""));
+  const passes = plain.some((line) => givesVerdict(line) && /:\W*PASS\W*$/i.test(line));
+  if (asksForChanges(body) !== undefined) return passes ? undefined : "CHANGES_REQUESTED";
+  // "PASS, once it is fixed" is no pass, and neither is one beside another verdict.
+  return passes && plain.filter(givesVerdict).length === 1 ? "PASS" : undefined;
+}
+
 export interface ChangeRequest {
   /** From a `**Reviewer:**` line. Empty when it has none. */
   reviewers: string[];
