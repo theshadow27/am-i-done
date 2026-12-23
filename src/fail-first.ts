@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 import type { Config } from "./config.js";
@@ -113,30 +113,56 @@ export function judge(file: string, added: FileReport["cases"], there: FileRepor
   });
 }
 
-/** `bun test` over `files` in `cwd`, as its reporter tells it. A file it says nothing about has a `loadError`. */
+/** `bun test` over `files` in `cwd`: the files its reporter names, and what it printed. */
 async function bunTest(
   cwd: string,
   files: readonly string[],
   args: readonly string[],
   options: FailFirstOptions,
-): Promise<{ reports: Map<string, FileReport>; output: string; wrote: boolean }> {
+): Promise<{ reports: Map<string, FileReport>; output: string }> {
   using report = tmpFile("junit.xml");
   const argv = [process.execPath, "test", ...args, "--reporter=junit", `--reporter-outfile=${report.path}`];
   // Where bunfig.toml turns coverage on, its report must not replace the test stage's.
   argv.push(`--coverage-dir=${report.dir.join("coverage")}`, ...files.map((f) => `./${f}`));
   const { output } = await run(argv, cwd, gitlessEnv(options.env), options.signal);
-  const wrote = existsSync(report.path);
   // Bun's messages name the file in full, and nobody can open one in a tree that is about to go.
-  const relative = (text: string) => text.replaceAll(`${cwd}/`, "");
-  const parsed = parseJunit(wrote ? relative(readFileSync(report.path, "utf8")) : "");
-  // Bun 1.4 leaves a file that did not load out of the report, and says why only on the console.
-  const said = files.length === 1 ? /^\w*error: .*$/im.exec(relative(output))?.[0] : undefined;
-  const why = said ?? "bun test reported nothing for it";
-  return {
-    reports: new Map(files.map((f) => [f, parsed.get(f) ?? { cases: [], loadError: why }])),
-    output,
-    wrote,
-  };
+  // The real path first: it may end with the other (macOS keeps /var in /private/var).
+  const relative = (text: string) => text.replaceAll(`${realpathSync(cwd)}/`, "").replaceAll(`${cwd}/`, "");
+  const xml = existsSync(report.path) ? readFileSync(report.path, "utf8") : "";
+  return { reports: parseJunit(relative(xml)), output: relative(output) };
+}
+
+/** `bun test` over one file, which always gets a report: a `loadError` when Bun has none. */
+async function bunTestFile(
+  cwd: string,
+  file: string,
+  args: readonly string[],
+  options: FailFirstOptions,
+): Promise<FileReport> {
+  const { reports, output } = await bunTest(cwd, [file], args, options);
+  const report = reports.get(file);
+  if (report !== undefined) return report;
+  // Bun 1.4 leaves out both a file with no tests and one that did not load. Its summary tells them
+  // apart, and a file that ended the process has no summary.
+  if (/^Ran 0 tests across/m.test(output) && !/^ [1-9]\d* errors?$/m.test(output)) return { cases: [] };
+  return { cases: [], loadError: /^\w*error: .*$/im.exec(output)?.[0] ?? "bun test ended without a report" };
+}
+
+/**
+ * The cases of each file, none of them run. One process lists them all; a file it says nothing about
+ * is listed again on its own, so one that ends the process takes no other file's cases with it.
+ */
+async function listCases(
+  cwd: string,
+  files: readonly string[],
+  options: FailFirstOptions,
+): Promise<Map<string, FileReport>> {
+  const args = ["-t", LIST_ONLY];
+  const listed = new Map<string, FileReport>();
+  if (files.length === 0) return listed;
+  const { reports } = await bunTest(cwd, files, args, options);
+  for (const file of files) listed.set(file, reports.get(file) ?? (await bunTestFile(cwd, file, args, options)));
+  return listed;
 }
 
 /** Bun writes its report where bunfig.toml says, whatever the command line says. */
@@ -157,8 +183,10 @@ async function install(tree: string, project: string, options: FailFirstOptions)
   const has = (...names: string[]) => above.some((dir) => names.some((name) => existsSync(join(dir, name))));
   if (!has("package.json")) return;
   const frozen = has("bun.lock", "bun.lockb") ? ["--frozen-lockfile"] : [];
-  // Not --silent: that says nothing when a lockfile is stale.
-  const argv = [process.execPath, "install", "--no-summary", ...frozen];
+  // No scripts: the tree shares its git config and hooks with the developer's checkout, and a
+  // `prepare` that installs hooks would rewrite those. Not --silent: that says nothing when a
+  // lockfile is stale.
+  const argv = [process.execPath, "install", "--no-summary", "--ignore-scripts", ...frozen];
   const r = await run(argv, project, gitlessEnv(options.env), options.signal);
   if (!r.ok) throw new Error(`the base's dependencies could not be installed:\n${r.output}`);
 }
@@ -240,10 +268,14 @@ async function check(options: FailFirstOptions, { base, mode }: FailFirstConfig)
   if (specs.length === 0) return { success: true, output: `no specs added or changed since ${since}` };
   refuseOwnReport(root, "");
   const paths = specs.map((s) => s.path);
-  const here = await bunTest(root, paths, ["-t", LIST_ONLY], options);
-  if (!here.wrote) throw new Error(`bun test could not list the tests in ${paths.join(", ")}:\n${here.output}`);
-  const unlisted = paths.filter((path) => here.reports.get(path)?.cases.length === 0);
-  const { verdicts } = await runOnBase(options, commit, specs, here.reports);
+  const here = await listCases(root, paths, options);
+  const failed = [...here].flatMap(([path, report]) => {
+    const why = unloaded(report);
+    return why === undefined ? [] : [`  ${path}: ${why}`];
+  });
+  if (failed.length > 0) throw new Error(`bun test could not list the tests in\n${failed.join("\n")}`);
+  const unlisted = paths.filter((path) => here.get(path)?.cases.length === 0);
+  const { verdicts } = await runOnBase(options, commit, specs, here);
   return resultOf(verdicts, unlisted, since, mode);
 }
 
@@ -262,18 +294,18 @@ async function runOnBase(
   refuseOwnReport(project, " on the base");
   await install(tree, project, options);
   const existing = specs.flatMap((s) => s.before ?? []);
-  const before = existing.length > 0 ? await bunTest(project, existing, ["-t", LIST_ONLY], options) : undefined;
+  const before = await listCases(project, existing, options);
   copySpecs(root, project, specs);
 
   const verdicts: Verdict[] = [];
   for (const spec of specs) {
-    const old = spec.before === undefined ? undefined : before?.reports.get(spec.before);
+    const old = spec.before === undefined ? undefined : before.get(spec.before);
     const { added, unknown } = addedCases(spec.path, here.get(spec.path) as FileReport, old);
     verdicts.push(...unknown);
     if (added.length === 0) continue;
     // One file at a time: without the change one may end the whole process, and its report with it.
-    const there = await bunTest(project, [spec.path], [], options);
-    verdicts.push(...judge(spec.path, added, there.reports.get(spec.path) as FileReport));
+    const there = await bunTestFile(project, spec.path, [], options);
+    verdicts.push(...judge(spec.path, added, there));
   }
   return { verdicts };
 }

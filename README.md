@@ -143,7 +143,8 @@ mode = "report"      # a test that passes there is a warning; "fail": it fails t
 ```
 
 The stage checks the merge-base out in a scratch git worktree, installs what that commit's lockfile
-says, copies in the spec files the change adds or edits (untracked ones too, each with its
+says (without install scripts, which could rewrite the git hooks and config the worktree shares with
+your checkout), copies in the spec files the change adds or edits (untracked ones too, each with its
 `__snapshots__` file), runs them there, and removes the worktree. It judges the tests that Bun's
 reporter lists here and not on the base, by file and full `describe` path:
 
@@ -156,7 +157,7 @@ reporter lists here and not on the base, by file and full `describe` path:
   file did not load, so whether the change added it cannot be told.
 
 It runs in `pre-push` and `ci`, after `test`. What stops it from judging fails it in either mode: a
-base that is not there, a base whose dependencies do not install. A shallow CI clone has no base:
+base that is not there, a base whose dependencies do not install, a changed spec that does not load here. A shallow CI clone has no base:
 set `fetch-depth: 0` on `actions/checkout`. No changed specs is a pass that says so.
 
 What it cannot tell:
@@ -166,6 +167,8 @@ What it cannot tell:
   git sees the rename (an uncommitted one needs `git mv`). Renames are why `report` is the default.
 - Only specs and their snapshots are copied. A test that fails there for want of a changed fixture or
   helper counts as failed; one that imports a new helper counts as not loaded.
+- A base whose dependencies need their install scripts (a native module built on install) lacks what
+  those make: a test that uses it may show as not loaded, or as failed.
 - It runs plain `bun test`, without the arguments of a `test` stage of your own.
 - A test that blocks the process there (a loop the change fixes) holds the stage to its time limit.
 - `[test.reporter] junit` in bunfig.toml overrides the report it reads, so it refuses to run: pass

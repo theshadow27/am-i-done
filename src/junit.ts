@@ -28,8 +28,8 @@ const ATTRIBUTE = /([\w-]+)="([^"]*)"/g;
 const ENTITY: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
 
 const decode = (text: string): string =>
-  text.replace(/&(?:#(\d+)|(\w+));/g, (whole, code: string | undefined, name: string) =>
-    code === undefined ? (ENTITY[name] ?? whole) : String.fromCodePoint(Number(code)),
+  text.replace(/&(?:#(x?)([\da-f]+)|(\w+));/gi, (whole, hex: string, code: string | undefined, name: string) =>
+    code === undefined ? (ENTITY[name] ?? whole) : String.fromCodePoint(Number.parseInt(code, hex ? 16 : 10)),
   );
 
 const attributes = (text: string): Partial<Record<string, string>> =>

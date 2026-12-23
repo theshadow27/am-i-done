@@ -63,13 +63,15 @@ describe("parseJunit", () => {
     expect(files.get("b.spec.ts")?.cases ?? []).toEqual([]);
   });
 
-  it("knows a file that did not load, with or without a message, and keeps an unknown entity as it is", () => {
+  it("knows a file that did not load, with or without a message, and decodes every form of character reference", () => {
     const suite = (failure: string) =>
       `<testsuites><testsuite name="x" file="x"><testcase name="(unhandled error)">${failure}</testcase></testsuite></testsuites>`;
-    expect(parseJunit(suite('<failure type="Error" message="&bogus; &amp;" />')).get("x")).toEqual({
-      cases: [],
-      loadError: "&bogus; &",
-    });
+    expect(parseJunit(suite('<failure type="Error" message="&bogus; &amp; &#65;&#x42;&#X1f600;" />')).get("x")).toEqual(
+      {
+        cases: [],
+        loadError: "&bogus; & AB😀",
+      },
+    );
     expect(parseJunit(suite('<failure type="Error" />')).get("x")?.loadError).toBe("an error outside any test");
   });
 });

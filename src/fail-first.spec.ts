@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { amIDone } from "./cli/am-i-done.js";
@@ -76,6 +76,8 @@ describe("a change with every kind of added test", () => {
       "pkg/src/old-name.spec.ts": `${BUN}it("moved with its file", () => {});\n// ${"padding ".repeat(20)}\n`,
       "pkg/src/broken.spec.ts": `${BUN}import "./not-written-yet";\nit("was broken", () => {});\n`,
       "pkg/src/type.spec.ts": "export type A = 1;\n",
+      "pkg/src/empty.spec.ts": "export {};\n",
+      "pkg/src/exits.spec.ts": "process.exit(0);\n",
     });
     project = join(root, "pkg");
     const install = Bun.spawnSync([process.execPath, "install"], { cwd: project, stdout: "ignore", stderr: "ignore" });
@@ -105,6 +107,8 @@ describe("a change with every kind of added test", () => {
         "// Bun Snapshot v1, https://bun.sh/docs/test/snapshots\n\nexports[`sum snapshot 1`] = `5`;\n",
       "pkg/src/broken.spec.ts": `${BUN}it("was broken", () => {});\n`,
       "pkg/src/type.spec.ts": "export type A = 2;\n",
+      "pkg/src/empty.spec.ts": `${BUN}it("first test of its file", () => {});\n`,
+      "pkg/src/exits.spec.ts": `${BUN}it("no longer exits", () => {});\n`,
       "pkg/src/fresh.ts": "export const fresh = 1;\n",
     });
     commit(root, "the change");
@@ -117,6 +121,8 @@ describe("a change with every kind of added test", () => {
   it("finds the specs that changed, following a rename, within the project only", () => {
     expect(changedSpecs(project, git(root, "rev-parse", "origin/main"))).toEqual([
       { path: "src/broken.spec.ts", before: "src/broken.spec.ts" },
+      { path: "src/empty.spec.ts", before: "src/empty.spec.ts" },
+      { path: "src/exits.spec.ts", before: "src/exits.spec.ts" },
       { path: "src/fresh.spec.ts" },
       { path: "src/new-name.spec.ts", before: "src/old-name.spec.ts" },
       { path: "src/sum.spec.ts", before: "src/sum.spec.ts" },
@@ -133,8 +139,11 @@ describe("a change with every kind of added test", () => {
       const end = rest.findIndex((l) => !l.startsWith("  "));
       return rest.slice(0, end === -1 ? undefined : end).map((l) => l.trim().replace(/ \(.*/, ""));
     };
-    expect(lines[0]).toStartWith("10 test(s) added since origin/main (");
-    expect(under(/^1 passed there/)).toEqual(["src/sum.spec.ts:6 sum > vacuous"]);
+    expect(lines[0]).toStartWith("12 test(s) added since origin/main (");
+    expect(under(/^2 passed there/)).toEqual([
+      "src/empty.spec.ts:2 first test of its file",
+      "src/sum.spec.ts:6 sum > vacuous",
+    ]);
     expect(under(/^2 failed there/)).toEqual(["src/sum.spec.ts:7 sum > real", "src/sum.spec.ts:12 sum > snapshot"]);
     expect(under(/^2 did not load there/)).toEqual([
       "src/fresh.spec.ts:3 uses the new module",
@@ -145,10 +154,14 @@ describe("a change with every kind of added test", () => {
       "src/sum.spec.ts:10 sum > todo",
       "src/sum.spec.ts:15 sum > hooked > behind a hook",
     ]);
-    expect(under(/^2 not judged/)).toEqual(["src/broken.spec.ts:2 was broken", "src/sum.spec.ts:8 sum > adds zero"]);
+    expect(under(/^3 not judged/)).toEqual([
+      "src/broken.spec.ts:2 was broken",
+      "src/exits.spec.ts:2 no longer exits",
+      "src/sum.spec.ts:8 sum > adds zero",
+    ]);
     expect(result.output).toMatch(/fresh\.spec\.ts:3 .*Cannot find module/);
     expect(result.success).toBe(true);
-    expect(result.warnings?.[1]).toBe("passes without the change: src/sum.spec.ts:6 sum > vacuous");
+    expect(result.warnings).toContain("passes without the change: src/sum.spec.ts:6 sum > vacuous");
     expect(result.warnings?.at(-1)).toContain("src/type.spec.ts changed, but lists no tests here");
     expect(worktrees(root)).toBe(1);
   });
@@ -171,7 +184,7 @@ describe("a change with every kind of added test", () => {
     using _ = { [Symbol.dispose]: () => void git(root, "checkout", "-q", "--", "pkg/done.toml") };
     write(project, { "done.toml": '[stages.fail-first]\nenabled = true\nmode = "fail"\n' });
     const result = await failFirst.command({ ...options(project) } as Parameters<typeof failFirst.command>[0]);
-    expect(result).toMatchObject({ success: false, error: "1 added test(s) pass without the change" });
+    expect(result).toMatchObject({ success: false, error: "2 added test(s) pass without the change" });
     expect(await failFirst.enabled(project)).toBe(true);
     using off = tmpDir();
     expect(await failFirst.enabled(off.path)).toBe("opt-in: [stages.fail-first] enabled = true");
@@ -186,6 +199,35 @@ describe("a change with every kind of added test", () => {
       output: expect.stringMatching(/^no specs added or changed since origin\/same \(\w{9}\)$/),
     });
     git(root, "worktree", "remove", "--force", join(other, "w"));
+  });
+});
+
+describe("installing the base", () => {
+  it("runs no script of the base or of a dependency it trusts, so the repository's config and hooks stay as they are", async () => {
+    const ran = join(scope.dir("ran-"), "ran");
+    const script = (name: string) =>
+      `echo ${name} >> ${ran}; git config core.hooksPath elsewhere; echo x > "$(git rev-parse --git-common-dir)/hooks/pre-commit"`;
+    const scripts = Object.fromEntries(["preinstall", "postinstall", "prepare"].map((name) => [name, script(name)]));
+    const root = repo({
+      ".gitignore": "node_modules/\n",
+      "dep/package.json": JSON.stringify({ name: "dep", version: "1.0.0", scripts: { postinstall: script("dep") } }),
+      "package.json": JSON.stringify({
+        name: "p",
+        scripts,
+        dependencies: { dep: "file:./dep" },
+        trustedDependencies: ["dep"],
+      }),
+    });
+    const argv = [process.execPath, "install", "--ignore-scripts"];
+    expect(Bun.spawnSync(argv, { cwd: root, stdout: "ignore", stderr: "ignore" }).exitCode).toBe(0);
+    commit(root, "lockfile");
+    git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+    write(root, { "a.spec.ts": `${BUN}import "dep/package.json";\nit("a", () => {});\n` });
+    const state = () => [readFileSync(join(root, ".git/config"), "utf8"), readdirSync(join(root, ".git/hooks")).sort()];
+    const before = state();
+    expect((await runFailFirst(options(root), config())).output).toContain("1 passed there");
+    expect(existsSync(ran) ? readFileSync(ran, "utf8") : "").toBe("");
+    expect(state()).toEqual(before);
   });
 });
 
@@ -220,7 +262,14 @@ describe("what keeps it from judging fails, in report mode too", () => {
     expect(await failure(root)).toContain("bunfig.toml sets [test.reporter] junit");
     expect(existsSync(join(root, "mine.xml"))).toBe(false);
     write(root, { "bunfig.toml": "", "a.spec.ts": "process.exit(0);\n" });
-    expect(await failure(root)).toContain("bun test could not list the tests in a.spec.ts");
+    expect(await failure(root)).toBe(
+      "bun test could not list the tests in\n  a.spec.ts: bun test ended without a report",
+    );
+    // Reached through a link, so Bun's messages name another path than the one the stage was given.
+    write(root, { "a.spec.ts": 'import "./gone";\n' });
+    const link = join(scope.dir("link-"), "link");
+    symlinkSync(root, link);
+    expect(await failure(link)).toContain("Cannot find module './gone' from 'a.spec.ts'");
   });
 
   it("an interrupt, a commit git cannot check out, and a git that fails", async () => {
