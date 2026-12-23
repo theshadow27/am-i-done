@@ -1,0 +1,10 @@
+# @expect 4
+# @path compose.yml
+services:
+  web:
+    command: |
+      kill -9 $$(lsof -ti:3000)
+      kill -9 $$PID
+      kill -KILL "$${PID}"
+      kill -9 $$ "$pid"
+      kill -9 $$

@@ -694,7 +694,7 @@ describe("reviewer isolation", () => {
   it("passes only the allowlisted environment to each reviewer", () => {
     const env = {
       PATH: "/bin",
-      HOME: "/home/someone",
+      HOME: "/reviewer",
       GH_TOKEN: "secret",
       GITHUB_TOKEN: "secret",
       ANTHROPIC_API_KEY: "claude-key",
@@ -705,13 +705,13 @@ describe("reviewer isolation", () => {
     };
     expect(reviewerEnv("claude", env)).toEqual({
       PATH: "/bin",
-      HOME: "/home/someone",
+      HOME: "/reviewer",
       ANTHROPIC_API_KEY: "claude-key",
       XDG_CONFIG_HOME: "/xdg",
     });
     expect(reviewerEnv("codex", env)).toEqual({
       PATH: "/bin",
-      HOME: "/home/someone",
+      HOME: "/reviewer",
       OPENAI_API_KEY: "codex-key",
       XDG_CONFIG_HOME: "/xdg",
     });
@@ -800,7 +800,7 @@ describe("runReviewers", () => {
 
   it("keeps the reviewer working directory until the async run finishes", async () => {
     const io = recordingIo("/repo", async (argv, options) => {
-      await Bun.sleep(20);
+      await Bun.sleep(0);
       expect(existsSync(options.cwd)).toBe(true);
       if (argv[0] === "codex") {
         const flag = argv.indexOf("--output-last-message");
@@ -908,7 +908,7 @@ describe("reviewPr", () => {
       dir.path,
       ghAndReviewers({
         calls,
-        claudeFail: { code: 1, output: "secret /home/someone/token", stderr: "Not logged in" },
+        claudeFail: { code: 1, output: "secret token", stderr: "Not logged in" },
       }),
     );
     expect(await reviewPr(["12", "--post", "--reviewers", "claude"], io)).toBe(1);
@@ -916,9 +916,9 @@ describe("reviewPr", () => {
     expect(posted).toContain("claude exited 1");
     expect(posted).toContain("**Disposition:** NO_VERDICT\n");
     expect(posted).toContain("**Material:** 0\n");
-    expect(posted).not.toContain("secret /home/someone/token");
+    expect(posted).not.toContain("secret token");
     expect(posted).not.toContain("Not logged in");
-    expect(io.errors.join("\n")).toContain("secret /home/someone/token");
+    expect(io.errors.join("\n")).toContain("secret token");
   });
 
   it("exits 1 when a reviewer requests changes", async () => {
@@ -963,7 +963,7 @@ describe("reviewPr", () => {
 });
 
 describe("defaultRun", () => {
-  const env = { PATH: process.env["PATH"], HOME: process.env["HOME"], DROPPED: undefined };
+  const env = { PATH: process.env["PATH"], DROPPED: undefined };
 
   it("keeps stderr separate from stdout when there is no stdin", async () => {
     const result = await defaultRun(["sh", "-c", "echo out; echo err >&2"], {

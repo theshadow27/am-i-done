@@ -137,6 +137,25 @@ describe("stateKey", () => {
     expect(new Set([key, ...others]).size).toBe(6);
   });
 
+  it("changes with what is staged, in the index the hook names, while the working tree stays the same", () => {
+    const { dir, git } = repo();
+    using _ = dir;
+    const file = join(dir.path, "a.ts");
+    const stage = (text: string, env = {}) => {
+      writeFileSync(file, text);
+      git.run(["add", "a.ts"], env);
+      writeFileSync(file, "1");
+    };
+    stage("2");
+    const first = stateKey(dir.path, git, input);
+    stage("3");
+    const second = stateKey(dir.path, git, input);
+    const index = join(dir.path, ".git/other");
+    stage("4", { GIT_INDEX_FILE: index });
+    expect(stateKey(dir.path, git, input)).toBe(second);
+    expect(new Set([first, second, stateKey(dir.path, git, { ...input, index })]).size).toBe(3);
+  });
+
   it("changes with a spec git does not see: ignored, or behind a link", () => {
     const { dir, git } = repo();
     using _ = dir;
@@ -188,6 +207,22 @@ describe("stateKey", () => {
       git.run(["rm", "-qf", "far"]);
       expect(key()).toBeDefined();
     }
+  });
+
+  it("counts what is staged anywhere in the repository for a project below its top", () => {
+    const { dir, git } = repo();
+    using _ = dir;
+    const project = join(dir.path, "packages/app");
+    mkdirSync(project, { recursive: true });
+    const key = () => stateKey(project, gitIn(project), input);
+    // Outside the project, and the same on disk each time.
+    const staged = ["2", "3"].map((text) => {
+      writeFileSync(join(dir.path, "a.ts"), text);
+      git.run(["add", "a.ts"]);
+      writeFileSync(join(dir.path, "a.ts"), "1");
+      return key();
+    });
+    expect(new Set([undefined, ...staged]).size).toBe(3);
   });
 
   it("tells projects of one repository apart, and sees an install above one", () => {

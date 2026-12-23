@@ -56,3 +56,11 @@ export function blockArrow(): number {
   };
   return read();
 }
+declare const boxes: { tags?: string[] }[];
+export const tags = boxes.flatMap((box) => box.tags ?? []);
+export const asserted = boxes.flatMap((box) => (box.tags ?? []) as string[]);
+export const twice = boxes.flatMap((box) => (box.tags ?? []) as unknown as string[]);
+export const satisfying = boxes.flatMap((box) => (box.tags ?? []) satisfies string[]);
+export const nonNull = boxes.flatMap((box) => (box.tags ?? [])!);
+export const angled = boxes.flatMap((box) => <string[]>(box.tags ?? []));
+export const bracketed = boxes.flatMap((box) => ((box.tags ?? [])));

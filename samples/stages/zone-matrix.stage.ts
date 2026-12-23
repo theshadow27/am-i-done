@@ -16,7 +16,8 @@ import { spawnCaptured, type Stage, type StageOptions, type StageResult } from "
  * pinning `TZ` for the whole suite (a preload, bunfig, a CI variable) to make it pass hides the bug
  * instead of fixing it, and also blinds this stage.
  *
- * 1. What changed: the diff from the merge base with BASE_REF, plus uncommitted and untracked files.
+ * 1. What changed: the diff from the merge base with BASE_REF, plus uncommitted and untracked files,
+ *    all under the project's root when that is below the top of its repository.
  * 2. The trigger: a changed file in GRAPH_GLOBS whose text matches DATE_CODE. None, no run.
  * 3. Which specs: every spec that imports a trigger, directly or through other modules, found by
  *    walking the import graph back from the triggers (imports as Bun scans and resolves them, so
@@ -73,26 +74,28 @@ function git(root: string, env: Env, args: string[]): { ok: boolean; out: string
   return { ok: result.exitCode === 0, out: result.stdout.toString() };
 }
 
-/** Repo-relative files that differ from the merge base with BASE_REF, or why that cannot be read. */
+/** Files under `root`, named from it, that differ from the merge base with BASE_REF, or why that cannot be read. */
 export function changedFiles(root: string, env: Env): { files: string[] } | { blind: string } {
   const base = git(root, env, ["merge-base", "HEAD", BASE_REF]);
   if (!base.ok) return { blind: `no merge base with ${BASE_REF}` };
-  const diff = git(root, env, ["diff", "--name-only", "--no-renames", base.out.trim()]);
-  const untracked = git(root, env, ["ls-files", "--others", "--exclude-standard"]);
-  const files = `${diff.out}\n${untracked.out}`.split("\n").filter((f) => f !== "" && existsSync(join(root, f)));
+  // `--relative`: without it `git diff` names files from the top of the repository, `git ls-files` from `root`.
+  // `-z`: without it git quotes a name that has non-ASCII letters, and the quoted name does not exist.
+  const diff = git(root, env, ["diff", "--name-only", "--relative", "-z", "--no-renames", base.out.trim()]);
+  const untracked = git(root, env, ["ls-files", "--others", "--exclude-standard", "-z"]);
+  const files = `${diff.out}\0${untracked.out}`.split("\0").filter((f) => f !== "" && existsSync(join(root, f)));
   return { files: [...new Set(files)].sort() };
 }
 
 export interface Graph {
-  /** Every file scanned, repo-relative. */
+  /** Every file scanned, named from the root. */
   files: Set<string>;
-  /** File to the files that import it, all repo-relative. */
+  /** File to the files that import it, all named from the root. */
   importers: Map<string, Set<string>>;
   /** Files whose imports could not be read: they add no edges. */
   unscannable: string[];
 }
 
-/** The reversed import graph of GRAPH_GLOBS. Imports that land outside the repo or in node_modules are dropped. */
+/** The reversed import graph of GRAPH_GLOBS. Imports that land outside the root or in node_modules are dropped. */
 export function buildGraph(root: string): Graph {
   const real = realpathSync(root);
   const importers = new Map<string, Set<string>>();

@@ -98,7 +98,6 @@ describe("endGroups", () => {
 describe("endAll", () => {
   it("ends every group still running", async () => {
     const running = spawnCaptured(["sleep", "30"], opts);
-    await Bun.sleep(50);
     expect(liveGroups()).toHaveLength(1);
     expect(await endAll(200)).toEqual([]);
     expect((await running).signal).toBe("SIGTERM");

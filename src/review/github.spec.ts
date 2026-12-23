@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 
 import { evaluate } from "./evaluate.js";
-import { type Gh, readPull, STATUS_CONTEXT, WORKFLOW_FILE } from "./github.js";
+import { type Gh, GhError, readPull, STATUS_CONTEXT, WORKFLOW_FILE } from "./github.js";
 import { reviewHeader } from "./record.js";
 
 const HEAD = "2".repeat(40);
@@ -206,7 +206,7 @@ describe("readPull", () => {
     const failing = (message: string) => {
       const fake = fakeGh({ comments });
       const gh: Gh = async (args) => {
-        if (args[1]?.includes("collaborators")) throw new Error(message);
+        if (args[1]?.includes("collaborators")) throw new GhError(message);
         return fake.gh(args);
       };
       return readPull(gh, "example/repo", 7);

@@ -17,9 +17,10 @@ import { dotenvLines, envLines, fileHash, type Git, gitIn, placeInRepository, sh
  * The local skip: a run whose whole state matches a recent pass is not run again.
  *
  * The state is more than the source. A recorded pass is keyed on HEAD and the whole repository's
- * difference from it (tracked and untracked files git does not ignore, submodules too), the specs
- * git does not see (`bun test` runs an ignored one all the same), Bun's version, the OS and time
- * zone, the context and mode, what `bun install` resolved, every root `.env*` file, the caller's
+ * difference from it (tracked and untracked files git does not ignore, submodules too), and the specs
+ * git does not see (`bun test` runs an ignored one all the same). What is staged counts as well: it can
+ * differ under the same working tree, and a stage may check only that. So do Bun's version, the OS and
+ * time zone, the context and mode, what `bun install` resolved, every root `.env*` file, the caller's
  * environment, and the date. Any change runs the gate. A pass is reused for at most
  * `max_age_minutes`, never in CI, and only when the tree did not change while it ran (a fixer
  * rewrote files): that run is not recorded.
@@ -173,13 +174,17 @@ export interface StateInput {
   mode: string;
   env: Record<string, string | undefined>;
   today: string;
+  /** The index a git hook's commit is made from; absent, the repository's own. */
+  index?: string | undefined;
 }
 
 /** The key a pass is recorded under, or `undefined` when the state cannot be told (so the run goes ahead). */
 export function stateKey(root: string, git: Git, input: StateInput): string | undefined {
   const place = placeInRepository(git);
   const tree = worktreeState(git);
-  if (place === undefined || tree === undefined) return undefined;
+  const index = input.index === undefined ? {} : { GIT_INDEX_FILE: input.index };
+  const staged = git.run(["ls-files", "-s", "-z", ":/"], index);
+  if (place === undefined || tree === undefined || staged === undefined) return undefined;
   // A project in a folder the repository around it ignores: git reports no change to any of it.
   if (place.prefix !== "" && git.run(["check-ignore", "-q", "."]) !== undefined) return undefined;
   const files = listed(git, place.top);
@@ -189,6 +194,7 @@ export function stateKey(root: string, git: Git, input: StateInput): string | un
     // Several projects may share a repository, and with it the file the passes are in.
     `project=${place.prefix}`,
     `tree=${tree}`,
+    `staged=${sha(staged)}`,
     `links=${sha(linked.join("\n"))}`,
     `specs=${sha(unlistedSpecs(root, place.prefix, files.paths).join("\n"))}`,
     `bun=${Bun.version}`,

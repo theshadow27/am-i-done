@@ -54,6 +54,7 @@ function setup(replies: string[]) {
   return {
     [Symbol.dispose]: () => dir[Symbol.dispose](),
     files,
+    git,
     calls,
     query,
     env,
@@ -80,6 +81,14 @@ describe("stale-todos", () => {
       "rules/fixtures/r__x.ts.fixture": `// TODO(${"#"}9) example\n`,
     });
     expect(await t.run()).toEqual({ success: true });
+  });
+
+  it("reads the comments however git is configured to print them", async () => {
+    using t = setup([answer({ i1: "CLOSED" })]);
+    t.files({ "é.ts": `/**\n * TODO(${"#"}1): later\n */\n` });
+    for (const key of ["grep.column", "core.quotePath"]) t.git("config", key, "true");
+    t.git("config", "color.ui", "always");
+    expect(await t.run()).toMatchObject({ success: false, output: "é.ts:2: #1 is closed" });
   });
 
   it("asks once for every cited issue and passes when all are open", async () => {

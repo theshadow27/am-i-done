@@ -11,13 +11,18 @@ import type { Rule } from "am-i-done";
  * pkill", "avoid killall", "instead of kill -9") is left alone: it is the line that says the
  * opposite. The test is only whether the line contains one of those words, so a warning that
  * shares a line with a real call is missed. A signal sent from code is caught only as a literal
- * `.kill(9)`, `.kill(pid, 9)` or `.kill(..., "SIGKILL")`; a signal held in a variable is not.
+ * `.kill(pid, 9)` or `.kill(pid, "SIGKILL")`; a signal held in a variable is not.
+ *
+ * Left alone, because it cannot reach a process that is not yours: a signal through the handle of a
+ * child you started (`child.kill("SIGKILL")`), and a process ending itself (`kill -9 $$`,
+ * `process.kill(process.pid, "SIGKILL")`). `$$` counts only as the sole target: in a compose file it
+ * is an escaped `$`, so `kill -9 $$PID` and `kill -9 $$(lsof -ti:3000)` end something else.
  *
  * This file names the commands in its own comments and patterns, so the rule skips itself.
  */
 const OWNER = /(?:^|\/)no-process-kill\.rule\.ts$/;
 const KILLERS =
-  /\b(?:pkill|killall)\b|\bkill\s+(?:-9|-KILL|-SIGKILL|-s\s+(?:9|KILL|SIGKILL))\b|\.kill\(\s*(?:[^,()]+,\s*)?(?:9|["']SIGKILL["'])\s*\)/g;
+  /\b(?:pkill|killall)\b|\bkill\s+(?:-9|-KILL|-SIGKILL|-s\s+(?:9|KILL|SIGKILL))\b(?!\s+"?\$\$["'`]*\s*(?:$|[;&|),}#]))|\.kill\((?!\s*process\.pid\s*,)[^,()]+,\s*(?:9|["']SIGKILL["'])\s*\)/g;
 const WARNING = /\b(?:never|don'?t|do not|avoid|instead of|rather than)\b/i;
 
 export default {

@@ -266,7 +266,7 @@ describe("processes left running", () => {
         const table = processes();
         expect(groupMembers(bystander.pid, table)).toEqual([`${bystander.pid} sleep 31`]);
         const alive = new Set(table?.filter((p) => !p.zombie).map((p) => p.pid));
-        expect(named.flat().filter((pid) => alive.has(pid))).toEqual([]);
+        expect(named.flat().map((pid) => alive.has(pid))).toEqual([false, false]);
       } finally {
         bystander.kill();
         await bystander.exited;

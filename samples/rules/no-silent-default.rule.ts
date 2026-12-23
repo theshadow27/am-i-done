@@ -19,20 +19,25 @@ import { type Ast, type Rule, type TSESTree, walk } from "am-i-done";
  * whitespace comes before `//`. Only that single-line form counts; a block comment does not.
  * A trailing marker does not cover the next line. The reason after the colon is required; a bare
  * `// default-ok:` still flags. Deliberately not caught: a default stored in a variable and used
- * later, a default passed to a call that is not a conversion, `|| false` / `|| []` / `|| ""`,
- * `?? 1` and other non-listed fallbacks, and test files, where a stand-in zero is usually fixture
- * data rather than a reported number.
+ * later, a default passed to a call that is not a conversion, `?? []` as what a `flatMap` callback's
+ * expression body returns (that is how one drops an item, and an empty list adds nothing),
+ * `|| false` / `|| []` / `|| ""`, `?? 1` and other non-listed fallbacks, and test files, where a
+ * stand-in zero is usually fixture data rather than a reported number.
  */
 const ARITHMETIC: ReadonlySet<string> = new Set(["+", "-", "*", "/", "%", "**"]);
 const COMPOUND_ARITHMETIC: ReadonlySet<string> = new Set(["+=", "-=", "*=", "/=", "%=", "**="]);
 const COMPARISON: ReadonlySet<string> = new Set(["==", "===", "!=", "!==", "<", "<=", ">", ">="]);
 const UNARY_ARITHMETIC: ReadonlySet<string> = new Set(["+", "-", "~"]);
 const CONVERTERS: ReadonlySet<string> = new Set(["Number", "String", "Boolean", "BigInt", "parseInt", "parseFloat"]);
-const WRAPPERS: ReadonlySet<string> = new Set([
+/** `x as T`, `x satisfies T`, `x!` and `<T>x`: gone when the code runs. */
+const ASSERTIONS: ReadonlySet<string> = new Set([
   "TSAsExpression",
   "TSSatisfiesExpression",
   "TSNonNullExpression",
   "TSTypeAssertion",
+]);
+const WRAPPERS: ReadonlySet<string> = new Set([
+  ...ASSERTIONS,
   "TSInstantiationExpression",
   "ChainExpression",
   "AwaitExpression",
@@ -118,6 +123,21 @@ function flowsIntoUse(node: Expr): boolean {
     }
   }
   return false;
+}
+
+/** `xs.flatMap((x) => x.tags ?? [])`: the empty list says "nothing from this one". */
+function dropsFromFlatMap(node: TSESTree.LogicalExpression): boolean {
+  // What is returned is `current`: the default itself, or the outermost type assertion around it.
+  let current: Expr = node;
+  while (current.parent !== undefined && ASSERTIONS.has(current.parent.type)) current = current.parent;
+  const callback = current.parent;
+  if (!isEmptyArray(node.right) || callback?.type !== "ArrowFunctionExpression") return false;
+  const call = callback.parent;
+  if (call.type !== "CallExpression" || call.arguments[0] !== callback) return false;
+  const { callee } = call;
+  return (
+    callee.type === "MemberExpression" && callee.property.type === "Identifier" && callee.property.name === "flatMap"
+  );
 }
 
 /** Whether `//` is the first thing on its line, so the marker can cover the line below. */
@@ -218,7 +238,8 @@ export default {
     const ast = ctx.ast();
     const comments = ast.program.comments ?? [];
     walk(ast.program, (node) => {
-      if (node.type !== "LogicalExpression" || !silentDefault(node) || !flowsIntoUse(node)) return;
+      if (node.type !== "LogicalExpression" || !silentDefault(node) || !flowsIntoUse(node) || dropsFromFlatMap(node))
+        return;
       const { line, column } = node.loc.start;
       if (marked(comments, lines, node, ast, ctx.file.content)) return;
       ctx.violated(line, column + 1, (lines[line - 1] ?? "").trim());

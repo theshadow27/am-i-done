@@ -654,6 +654,7 @@ export async function runReviewers(pr: PullRequest, reviewers: ReviewerId[], io:
 }
 
 export function uniqueNonce(pr: PullRequest, random: () => string = () => crypto.randomUUID()): string {
+  // default-ok: an issue whose title gh does not give has no text a nonce could collide with
   const haystack = `${pr.title}\n${pr.body}\n${pr.diff}\n${pr.issues.map((issue) => issue.title ?? "").join("\n")}`;
   for (let attempt = 0; attempt < 8; attempt++) {
     const nonce = random();

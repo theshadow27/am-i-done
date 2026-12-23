@@ -1,6 +1,6 @@
 // doing-it-wrong-ignore-file no-home-paths: this stage exists to find the current machine's home directory, see https://github.com/theshadow27/am-i-done/blob/main/samples/README.md
 import { homedir } from "node:os";
-import { basename } from "node:path";
+import { basename, posix } from "node:path";
 
 import type { Stage, StageOptions, StageResult } from "am-i-done";
 
@@ -11,9 +11,11 @@ import type { Stage, StageOptions, StageResult } from "am-i-done";
  * directory from the OS when it runs, so this file holds neither and can never match itself.
  *
  * In `pre-commit` mode only the added lines of the staged diff are checked: a commit that removes
- * a leak must be able to land. Any other mode checks every tracked file. It never runs in CI: a CI
- * checkout is not anyone's machine, and its account (`runner`) is shared by every project. It does
- * not look at commit messages, binary files, or names other than the current account's (a
+ * a leak must be able to land. The whole commit is checked, also when the project is in a directory
+ * below the top of its repository: the commit is what gets published. A file outside the project is
+ * reported as `../file`. Any other mode checks every tracked file under the project. It never runs
+ * in CI: a CI checkout is not anyone's machine, and its account (`runner`) is shared by every
+ * project. It does not look at commit messages, binary files, or names other than the current account's (a
  * collaborator's path in a transcript passes). A very short name (two letters) or a generic account
  * name (GENERIC below: `root`, `node`, `ubuntu`, ...) is ignored, because it would match ordinary
  * code in a container or a fresh VM.
@@ -57,23 +59,42 @@ function terms(env: StageOptions["env"]): string[] {
   return [...new Set(usable)];
 }
 
+/** What git needs to read the index the commit is made from: a temporary one before `git commit -a`, `-p` or `-- <path>`. */
+const committing = ({ env, indexFile }: StageOptions): StageOptions["env"] =>
+  indexFile === undefined ? env : { ...env, GIT_INDEX_FILE: indexFile };
+
+/**
+ * What a person may have set for their own reading, and would change what is parsed here: names from the
+ * top of the repository, a column after the line number, and `é.txt` written as `"\303\251.txt"`.
+ */
+const PLAIN = ["core.quotePath=false", "grep.fullName=false", "grep.column=false"].flatMap((set) => ["-c", set]);
+
 async function git(root: string, env: StageOptions["env"], args: string[]): Promise<{ code: number; out: string }> {
   const child = Bun.spawn(["git", ...args], { cwd: root, env, stdout: "pipe", stderr: "pipe" });
   const [out, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
   return { code, out };
 }
 
-/** The `+` lines of a zero-context diff, with the file and line each lands on. */
+/**
+ * The `+` lines of a zero-context diff, with the file (from the top of the repository) and line each
+ * lands on. Headers are read only before a file's first hunk: an added line that starts with `++ `
+ * looks like one.
+ */
 function addedLines(diff: string): { file: string; line: number; text: string }[] {
   const added: { file: string; line: number; text: string }[] = [];
   let file = "";
   let line = 0;
+  let inHunk = false;
   for (const row of diff.split("\n")) {
-    const header = /^\+\+\+ b\/(.*)$/.exec(row);
+    // Git ends a name that has a space with a tab, and quotes one that has a quote or a control character.
+    const header = inHunk ? null : /^\+\+\+ "?b\/(.*?)"?\t?$/.exec(row);
     const hunk = /^@@ -\S+ \+(\d+)/.exec(row);
-    if (header?.[1] !== undefined) file = header[1];
-    else if (hunk?.[1] !== undefined) line = Number(hunk[1]);
-    else if (row.startsWith("+") && !row.startsWith("+++")) added.push({ file, line: line++, text: row.slice(1) });
+    if (row.startsWith("diff --git ")) inHunk = false;
+    else if (header?.[1] !== undefined) file = header[1];
+    else if (hunk?.[1] !== undefined) {
+      line = Number(hunk[1]);
+      inHunk = true;
+    } else if (inHunk && row.startsWith("+")) added.push({ file, line: line++, text: row.slice(1) });
   }
   return added;
 }
@@ -94,18 +115,33 @@ async function candidates(
 ): Promise<{ lines: ReturnType<typeof grepLines>; error?: string }> {
   if (mode === "pre-commit") {
     const diff = await git(root, env, [
+      ...PLAIN,
       "diff",
       "--cached",
+      "--no-relative",
       "-U0",
+      "--inter-hunk-context=0",
       "--no-color",
       "--no-ext-diff",
+      "--no-textconv",
       "--src-prefix=a/",
       "--dst-prefix=b/",
       "--diff-filter=d",
     ]);
-    return diff.code === 0 ? { lines: addedLines(diff.out) } : { lines: [], error: "git diff --cached failed" };
+    if (diff.code !== 0) return { lines: [], error: "git diff --cached failed" };
+    // The project's own directory, from the top of the repository: empty at the top.
+    const prefix = (await git(root, env, ["rev-parse", "--show-prefix"])).out.replace(/\n$/, "");
+    return { lines: addedLines(diff.out).map((l) => ({ ...l, file: posix.relative(prefix, l.file) })) };
   }
-  const grep = await git(root, env, ["grep", "-n", "-I", "-F", ...words.flatMap((word) => ["-e", word])]);
+  const grep = await git(root, env, [
+    ...PLAIN,
+    "grep",
+    "--no-color", // `color.ui=always` colours a pipe too, and no line would be recognised
+    "-n",
+    "-I",
+    "-F",
+    ...words.flatMap((word) => ["-e", word]),
+  ]);
   // Exit 1 means no match; anything above that is git failing.
   return grep.code <= 1 ? { lines: grepLines(grep.out) } : { lines: [], error: "git grep failed" };
 }
@@ -121,7 +157,7 @@ export default {
     if (words.length === 0) return { success: true, output: "no account name to look for" };
     // A name must stand alone: `dev` is not a hit inside `device`.
     const pattern = new RegExp(`(?<![A-Za-z0-9_])(?:${words.map(quoteRegex).join("|")})(?![A-Za-z0-9_])`);
-    const { lines, error } = await candidates(options, words);
+    const { lines, error } = await candidates({ ...options, env: committing(options) }, words);
     if (error !== undefined) return { success: false, error };
     const hits: Hit[] = lines.filter((entry) => pattern.test(entry.text));
     if (hits.length === 0) return { success: true };

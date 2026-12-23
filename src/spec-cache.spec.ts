@@ -150,7 +150,9 @@ describe("specHashes", () => {
     put("bunfig.toml", '[test]\npreload = ["@w/w"]\n');
     before = hashes();
     put("packages/w/i.ts", "2;\n");
-    expect([...hashes()].filter(([spec, hash]) => before.get(spec) === hash)).toEqual([]);
+    const after = hashes();
+    expect([...after.keys()]).toEqual(vouched.concat("src/a.spec.ts", "src/b.spec.ts").sort());
+    for (const [spec, hash] of after) expect([spec, hash]).not.toEqual([spec, before.get(spec)]);
     put("bunfig.toml", '[test]\npreload = ["./gen/g.ts"]\n');
     expect(hashes().size).toBe(0);
   });

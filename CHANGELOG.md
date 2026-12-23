@@ -5,6 +5,9 @@ behaviour.
 
 ## Unreleased
 
+- New agent skill `am-i-done-doctor`: it reviews how a repository decides that work is finished, and
+  recommends what is worth adopting. `init --skill` installs it. The bootstrap guide has a new section
+  on checking an existing setup by hand.
 - New opt-in stage `fail-first`: reports a test the change adds that already passes on the base ref.
   Turn it on with `[stages.fail-first] enabled = true`. In CI it needs the history: set
   `fetch-depth: 0` on `actions/checkout`. Until it is on, `pre-push` and `ci` runs list it as left out.
@@ -22,6 +25,23 @@ behaviour.
 - The `orphans` and `zone-matrix` samples read `.ts` files as TypeScript, not TSX. `orphans` crashed on
   a generic arrow function (`<T>() => ...`), and `zone-matrix` left the file's imports out. `orphans`
   also exports `orphansStage(entryGlobs)`.
+- Sample rules report less that is not a mistake. `no-process-kill` leaves alone a signal through the handle
+  of a child you started, and a process ending itself. `test-timeouts` leaves alone the pause between
+  polls. `no-silent-default` leaves alone `?? []` returned from a `flatMap` callback.
+- The `specs-ran` sample finds spec files in any case, as `bun test` does (`a.Test.ts`).
+- Four samples passed what they should report, in a project that is not at the top of its repository or with
+  some git settings. If you copied `no-large-files`, `privacy-guard`, `zone-matrix` or `stale-todos`, copy it again:
+  - `no-large-files` passed every commit in such a project. It now checks the staged files under the project.
+  - `zone-matrix` did not see changes to tracked files in such a project. In any project it did not see a
+    changed file with non-ASCII letters in its name.
+  - `privacy-guard` checks the whole commit, files outside the project too, and reports those as `../file`.
+    With `diff.relative` set in git it had left them out. In any project it missed an added line that
+    starts with `++ `, and could name the wrong file when a name had non-ASCII letters.
+  - With `color.ui = always` (or `color.grep`) in git's configuration, `privacy-guard` found nothing outside a
+    pre-commit run, and `stale-todos` found nothing at all.
+  - With `grep.column` set, `stale-todos` missed a TODO on a line of a `/** */` comment.
+  - `privacy-guard` reads a file that has a `textconv` filter as it is, not as the filter shows it, and gives the
+    right line numbers with `diff.interHunkContext` set.
 - A gate killed with SIGKILL as it starts its first stage command is much less likely to leave that
   command running.
 - Test classes: `[tests.unit]`, `[tests.integration]` and `[tests.e2e]` in done.toml each become a
@@ -39,6 +59,13 @@ behaviour.
   `bun test` does, so one that failed was not reported. Such a spec now runs every time.
 - With `[cache] specs = true`, the `test` stage no longer runs a spec that `bun test` does not find by itself: one
   in a dot directory, outside `[test] root`, or in `pathIgnorePatterns`.
+- Fixed: before `git commit -a`, `-p` or `-- <path>`, the `no-large-files` and `privacy-guard` samples checked
+  what was staged before the command, not what it commits, so a large file or your account name went through. If
+  you copied one, copy it again; the new copies need this version of `am-i-done`. `no-large-files` also goes by the
+  staged `.gitattributes`, not one that is changed and not staged.
+- New stage option `indexFile`: the index a git hook's commit is made from. A stage of your own that reads the
+  index before a commit has the same mistake until it uses it.
+- Fixed: a local run could say "this exact state passed" when only what is staged had changed, not the files.
 - With test classes, the stages for `integration` and `e2e` load `am-i-done/tmp/preload` strictly, hold their
   specs to `no-raw-temp` whatever `[rules]` says, and fail on a process still running after `bun test` exits.
   `unit` warns of such a process.

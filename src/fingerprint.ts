@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 /** What the two caches (the local skip and the spec cache) both hash, and how they ask git. */
 
@@ -60,4 +60,26 @@ export function gitIn(root: string): Git {
 export function placeInRepository(git: Git): { top: string; prefix: string } | undefined {
   const [top, prefix = ""] = git.run(["rev-parse", "--show-toplevel", "--show-prefix"])?.split("\n") ?? [];
   return top === undefined ? undefined : { top, prefix };
+}
+
+/**
+ * The index a git hook's commit is made from, or `undefined` outside a hook and for a commit in another repository
+ * than `root`'s. Git names it from the top of the working tree, which may be above `root`; the hook's GIT_DIR has no
+ * say in where that is.
+ */
+export function hookIndex(root: string, env: Record<string, string | undefined>): string | undefined {
+  const given = env["GIT_INDEX_FILE"];
+  if (!given) return undefined;
+  const git = gitIn(root);
+  const top = git.run(["rev-parse", "--show-toplevel"]);
+  const own = git.run(["rev-parse", "--absolute-git-dir"]);
+  if (top === undefined || own === undefined) return undefined;
+  const path = resolve(top, given);
+  // Git reads an index that is not there as an empty one, in which nothing is staged.
+  if (!existsSync(path)) return undefined;
+  // A hook may go on into a submodule, or any other repository. Git keeps its indexes, temporary ones too, right in
+  // the git directory, and a submodule's is inside the outer one: only the same directory is the same repository.
+  const dir = realpathSync(dirname(path));
+  const foreign = dir !== realpathSync(own) && git.run(["rev-parse", "--resolve-git-dir", dir]) !== undefined;
+  return foreign ? undefined : path;
 }

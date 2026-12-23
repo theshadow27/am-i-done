@@ -26,6 +26,8 @@ export interface RunOptions {
   mode: string;
   /** See {@link StageOptions.testClasses}. */
   testClasses?: StageOptions["testClasses"];
+  /** See {@link StageOptions.indexFile}. */
+  indexFile?: StageOptions["indexFile"];
   context: Context;
   /** The environment every stage starts from (already stripped). */
   env: Record<string, string | undefined>;
@@ -286,6 +288,7 @@ function baseOptions(stage: Stage, signal: AbortSignal, logger: Logger, options:
     signal,
     context: options.context,
     mode: options.mode,
+    indexFile: options.indexFile,
     testClasses: options.testClasses,
     verbose: options.verbose,
     failOnOutput: stage.failOnOutput ?? [],
@@ -366,8 +369,11 @@ async function executeFunction(
   }
   using dir = tmpDir("stage-");
   const resultPath = dir.join("result.json");
-  const { args, root, context, mode, testClasses, verbose } = options;
-  const argv = stageArgv({ module, id, args, root, context, mode, testClasses, verbose, result: resultPath });
+  const { args, root, context, mode, indexFile, testClasses, verbose } = options;
+  const argv = stageArgv({
+    ...{ module, id, args, root, context, mode, indexFile, testClasses, verbose },
+    result: resultPath,
+  });
   const ran = await executeCommand(id, argv, options, bound);
   // Awaited so the `using` above stays alive: the rule cannot see that these values are not thenable.
   if (ran.final) return await ran;
