@@ -125,8 +125,25 @@ async function gate(root: string, env: Record<string, string> = {}): Promise<{ c
 const BUN = 'import { beforeAll, describe, expect, it } from "bun:test";\n';
 const SUM_SPEC = `${BUN}import { sum } from "./sum";\ndescribe("sum", () => {\n  it("adds zero", () => expect(sum(1, 0)).toBe(1));\n`;
 const SNAPSHOTS = "// Bun Snapshot v1, https://bun.sh/docs/test/snapshots\n\n";
-/** What would hide a passing test: every file twice, and no nesting in the report. */
-const SHAPE = "[test]\nrerunEach = 2\npathIgnorePatterns = ['nothing/**']\n[test.reporter]\njunitSuites = 'flat'\n";
+/** What the test stage's coverage run left, in a folder both the change and the base name in full. */
+const coverageDir = scope.dir("coverage-");
+const measured = join(coverageDir, "lcov.info");
+write(coverageDir, { "lcov.info": "as bun test left it" });
+/**
+ * What would hide a passing test (every file twice, and no nesting in the report), and coverage, whose
+ * folder no flag of `bun test` overrides.
+ */
+const SHAPE = `[test]
+rerunEach = 2
+pathIgnorePatterns = ['nothing/**']
+coverage = true
+coverageReporter = ["text", "lcov"]
+coverageDir = "${coverageDir}"
+preload = ["./preload.ts"]
+[test.reporter]
+junitSuites = 'flat'
+`;
+const PRELOAD = 'process.env["PRELOADED"] = "yes";\n';
 
 /** The files below `dir`, and what they hold. */
 const contents = (dir: string) =>
@@ -219,6 +236,7 @@ describe("a change with every kind of added test", () => {
     const worksInTime = `${BUN}import { work } from "./work";\nit("works in time", async () => { await work(); });\n`;
     write(project, {
       "bunfig.toml": SHAPE,
+      "preload.ts": PRELOAD,
       "src/new-name.spec.ts": `${BUN}it("moved with its file", () => {});\n// ${"padding ".repeat(20)}edited\n`,
       "src/sum.ts": "export const sum = (a: number, b: number) => a + b;\n",
       "src/sum.spec.ts": `${SUM_SPEC}
@@ -368,6 +386,11 @@ it("b", () => { if (existsSync("loose")) writeFileSync("loose/x", "written"); })
     expect(worktrees(root)).toBe(1);
   });
 
+  it("leaves the coverage report of the tests alone", () => {
+    expect(readFileSync(measured, "utf8")).toBe("as bun test left it");
+    expect(readdirSync(coverageDir)).toEqual(["lcov.info"]);
+  });
+
   it("gives a test the time its class does, and leaves alone a class that is not in the run", () => {
     // The same test, and the base takes longer over it than the integration class allows.
     expect(under("passed there")).toContain("src/unit.spec.ts:3 works in time");
@@ -409,6 +432,7 @@ describe.concurrent("the stage, as the gate runs it", () => {
         "real/one.ts": "export const one = 1;\n",
         // The base's alone: the change removes it.
         "bunfig.toml": SHAPE.replace("nothing/", ""),
+        "preload.ts": PRELOAD,
       },
       { folder: "real", "file.ts": "real/one.ts" },
     );
@@ -461,18 +485,22 @@ it("a", () => { rmSync(".git", { force: true }); expect(one).toBe(same); });\n`,
 describe("d", () => { it("a", () => { writeFileSync(".git", \`gitdir: \${process.env["VICTIM"]}/.git\`); }); });
 it("fails", () => expect(1).toBe(2));
 it("new", () => expect(1).toMatchSnapshot());
-it("sees no CI", () => expect(process.env["CI"]).toBeUndefined());\n`,
+it("sees no CI", () => expect(process.env["CI"]).toBeUndefined());
+it("sees the preload", () => expect(process.env["PRELOADED"]).toBe("yes"));\n`,
       { CI: "true" },
     );
-    expect(text).toContain(`1 passed there: passes without the change
+    expect(text).toContain(`2 passed there: passes without the change
   a.spec.ts:3 d > a
+  a.spec.ts:7 sees the preload
 2 failed there, as it should
   a.spec.ts:4 fails
   a.spec.ts:6 sees no CI
 1 not judged
   a.spec.ts:5 new (it has no snapshot there)`);
-    expect(text).toMatch(/1 added test\(s\) passed there: passes without the change\n\s*→ .*assert what/);
+    expect(text).toMatch(/2 added test\(s\) passed there: passes without the change\n\s*→ .*assert what/);
     expect(code).toBe(1);
+    // The base's own bunfig.toml turned coverage on.
+    expect(readFileSync(measured, "utf8")).toBe("as bun test left it");
   });
 
   /** The stage on a change whose test never finishes on the base, as the runner starts it. */
