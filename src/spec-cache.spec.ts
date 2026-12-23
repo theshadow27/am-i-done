@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { PLAIN } from "./log.js";
@@ -69,6 +69,29 @@ describe("specHashes", () => {
     Bun.spawnSync(["git", "init", "-q", "inner"], { cwd: dir.path });
     writeFileSync(join(dir.path, "inner/.git/config"), "[broken");
     expect(hash()).not.toBe(hash());
+  });
+
+  it("counts what an import through a link leads to, and vouches for no spec where git cannot see it", () => {
+    using dir = project({ "packages/app/src/a.spec.ts": 'import "../../vendor/b";\n', "lib/b.ts": "1;\n" });
+    using outside = tmpDir();
+    writeFileSync(join(outside.path, "b.ts"), "1;\n");
+    const link = (target: string, path: string) => symlinkSync(target, join(dir.path, path));
+    Bun.spawnSync(["git", "init", "-q"], { cwd: dir.path });
+    link("../lib", "src/inside");
+    const top = () => specHashes(dir.path, env).get("src/a.spec.ts");
+    const below = () => specHashes(join(dir.path, "packages/app"), env).get("src/a.spec.ts");
+    for (const hash of [top, below]) {
+      const before = hash();
+      expect(hash()).toBe(before);
+      writeFileSync(join(dir.path, "lib/b.ts"), `${before};\n`);
+      expect(hash()).not.toBe(before);
+    }
+    link(outside.path, "packages/vendor");
+    for (const hash of [top, below]) {
+      const before = hash();
+      writeFileSync(join(outside.path, "b.ts"), `${before};\n`);
+      expect(hash()).not.toBe(before);
+    }
   });
 
   it("changes a spec's hash when anything it imports changes, and every spec's when shared inputs do", () => {

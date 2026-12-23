@@ -119,12 +119,14 @@ function listed(git: Git, top: string): { paths: Set<string>; links: string[] } 
 }
 
 /**
- * What the links lead to, of which git records only the path: a file's content as `path=hash`. A
- * directory needs none where git reports its files anyway. `undefined` for one it knows nothing of,
- * outside the repository or ignored: a change there cannot be seen without reading all of it.
+ * What the links lead to, of which git records only the path: `files`, each file's content as
+ * `path=hash`, and `directories`, from the top, whose files git reports anyway. `undefined` if one
+ * leads to a directory git knows nothing of, outside the repository or ignored: a change there cannot
+ * be seen without reading all of it.
  */
-function behindLinks(top: string, links: readonly string[]): string[] | undefined {
+function behindLinks(top: string, links: readonly string[]): { files: string[]; directories: string[] } | undefined {
   const files: string[] = [];
+  const directories: string[] = [];
   for (const link of links) {
     const full = join(top, link);
     if (!isDirectory(full)) files.push(`${link}=${onDisk(top, link)}`);
@@ -133,9 +135,22 @@ function behindLinks(top: string, links: readonly string[]): string[] | undefine
       const target = reading(() => realpathSync(full), unreadable(full));
       const inside = `${target}/`.startsWith(`${top}/`);
       if (!inside || gitIn(top).run(["check-ignore", "-q", "--", target]) !== undefined) return undefined;
+      directories.push(`${target}/`.slice(top.length + 1));
     }
   }
-  return files;
+  return { files, directories };
+}
+
+/**
+ * The content of every linked file and directory, for the spec cache: an import through a link is not
+ * in the import graph. `undefined` where git cannot tell.
+ */
+export function linkedState(git: Git, top: string): string | undefined {
+  const all = listed(git, top);
+  const linked = all && behindLinks(top, all.links);
+  if (all === undefined || linked === undefined) return undefined;
+  const inside = [...all.paths].filter((path) => linked.directories.some((d) => path.startsWith(d)));
+  return sha([...linked.files, ...inside.map((path) => `${path}=${onDisk(top, path)}`)].join("\n"));
 }
 
 /** The specs `bun test` runs that git does not list, as `path=hash`: ignored, or found through a linked directory. */
@@ -189,7 +204,7 @@ export function stateKey(root: string, git: Git, input: StateInput): string | un
     // Several projects may share a repository, and with it the file the passes are in.
     `project=${place.prefix}`,
     `tree=${tree}`,
-    `links=${sha(linked.join("\n"))}`,
+    `links=${sha(linked.files.join("\n"))}`,
     `specs=${sha(unlistedSpecs(root, place.prefix, files.paths).join("\n"))}`,
     `bun=${Bun.version}`,
     `os=${process.platform}`,
