@@ -2,6 +2,7 @@
 import { closeSync, existsSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 
+import { type Disposition, reviewHeader } from "../src/review/record.js";
 import { endGroups } from "../src/spawn.js";
 import { tmpDir, tmpFile } from "../src/tmp.js";
 
@@ -32,9 +33,6 @@ Runs an unshared-priors review of a GitHub pull request with independent local c
 
 export const REVIEWERS = ["claude", "codex"] as const;
 export type ReviewerId = (typeof REVIEWERS)[number];
-
-export const DISPOSITIONS = ["PASS", "CHANGES_REQUESTED"] as const;
-export type Disposition = (typeof DISPOSITIONS)[number];
 
 export const GH_TIMEOUT_MS = 60_000;
 export const REVIEWER_TIMEOUT_MS = 300_000;
@@ -485,8 +483,7 @@ export function formatReport(result: ReviewResult): string {
   const lines = [
     `# Unshared-priors review of #${pr.number}`,
     "",
-    `**Disposition:** ${disposition}`,
-    `**Head:** \`${headSha}\``,
+    ...reviewHeader(disposition, headSha, pr.baseRefName, reviewers.flatMap((reviewer) => reviewer.material).length),
     `**PR:** ${safeReportText(pr.title)} (${safeReportText(pr.url)})`,
     "",
     "## Reviewers",

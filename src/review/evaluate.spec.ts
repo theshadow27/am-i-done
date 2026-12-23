@@ -1,0 +1,157 @@
+import { describe, expect, it } from "bun:test";
+
+import { evaluate, type PullState } from "./evaluate.js";
+import { type Disposition, reviewHeader } from "./record.js";
+
+const OLD = "1".repeat(40);
+const HEAD = "2".repeat(40);
+const BOT = "review-bot";
+const policy = { checks: ["gate"], bots: [] };
+
+let clock = 0;
+const comment = (body: string, trusted = true) => ({
+  body,
+  trusted,
+  createdAt: `2026-01-01T00:00:${String(clock++).padStart(2, "0")}Z`,
+});
+const review = (disposition: Disposition, sha: string, material: number) =>
+  comment(reviewHeader(disposition, sha, "main", material).join("\n"));
+const decision = (sha: string) =>
+  comment(`**Decision:** merge\n**Head:** ${sha}\n**Base:** main\n\nThe finding is wrong.`);
+
+const pull = (over: Partial<PullState> = {}): PullState => ({
+  headSha: HEAD,
+  base: "main",
+  open: true,
+  draft: false,
+  comments: [review("PASS", HEAD, 0)],
+  checks: [{ name: "gate", conclusion: "SUCCESS" }],
+  commits: [OLD, HEAD],
+  reviews: [],
+  unresolvedThreads: 0,
+  behindBy: 0,
+  ...over,
+});
+
+describe("evaluate", () => {
+  it("allows a merge when every condition holds, and names the record", () => {
+    expect(evaluate(pull(), policy)).toEqual({ verdict: "merge", reasons: ["review of 2222222"], headSha: HEAD });
+  });
+
+  it.each<[string, Partial<PullState>, string]>([
+    ["no review", { comments: [] }, "no review of record"],
+    ["a pass of an older commit", { comments: [review("PASS", OLD, 0)] }, "the last review is of 1111111"],
+    ["a review against another base", { base: "release" }, "another base branch"],
+    ["a change request", { comments: [review("CHANGES_REQUESTED", HEAD, 1)] }, "requests changes"],
+    ["a draft", { draft: true }, "draft"],
+    ["a required check that is absent", { checks: [] }, 'check "gate" has not reported'],
+    ["a required check that was skipped", { checks: [{ name: "gate", conclusion: "SKIPPED" }] }, "did not run"],
+    ["a required check that is running", { checks: [{ name: "gate", conclusion: "" }] }, "is running"],
+    [
+      "another check that failed",
+      {
+        checks: [
+          { name: "gate", conclusion: "SUCCESS" },
+          { name: "scan", conclusion: "FAILURE" },
+        ],
+      },
+      'check "scan" is FAILURE',
+    ],
+    ["a branch behind its base", { behindBy: 2 }, "2 commit(s) behind"],
+    ["an open thread", { unresolvedThreads: 1 }, "1 unresolved"],
+  ])("waits for %s", (_name, over, why) => {
+    const result = evaluate(pull(over), policy);
+    expect(result.verdict).toBe("wait");
+    expect(result.reasons).toEqual([expect.stringContaining(why)]);
+  });
+
+  it("lets another check be skipped", () => {
+    const checks = [
+      { name: "gate", conclusion: "SUCCESS" },
+      { name: "docs", conclusion: "SKIPPED" },
+    ];
+    expect(evaluate(pull({ checks }), policy).verdict).toBe("merge");
+  });
+
+  it("does not count a record from someone who cannot write to the repository", () => {
+    const comments = [comment(reviewHeader("PASS", HEAD, "main", 0).join("\n"), false)];
+    expect(evaluate(pull({ comments }), policy).reasons).toEqual(["no review of record"]);
+  });
+
+  it("uses the newest record, whatever order the comments come in", () => {
+    const pass = review("PASS", HEAD, 0);
+    const later = review("CHANGES_REQUESTED", HEAD, 1);
+    expect(evaluate(pull({ comments: [later, pass] }), policy).verdict).toBe("wait");
+  });
+
+  it("asks a person when the count of issues does not drop, and only then", () => {
+    const rounds = (before: number, now: number) =>
+      evaluate(
+        pull({ comments: [review("CHANGES_REQUESTED", OLD, before), review("CHANGES_REQUESTED", HEAD, now)] }),
+        policy,
+      );
+    expect(rounds(3, 1).verdict).toBe("wait");
+    expect(rounds(3, 3).verdict).toBe("decide");
+    expect(rounds(3, 4).reasons).toEqual([expect.stringContaining("did not drop (3, then 4)")]);
+    const uncounted = comment(`**Disposition:** CHANGES_REQUESTED\n**Head:** ${HEAD}\n**Base:** main`);
+    const comments = [review("CHANGES_REQUESTED", OLD, 1), uncounted];
+    expect(evaluate(pull({ comments }), policy).verdict).toBe("wait");
+  });
+
+  it("takes a decision over a change request, for that commit only", () => {
+    const changes = review("CHANGES_REQUESTED", HEAD, 1);
+    expect(evaluate(pull({ comments: [changes, decision(HEAD)] }), policy)).toMatchObject({
+      verdict: "merge",
+      reasons: ["decision of 2222222"],
+    });
+    expect(evaluate(pull({ comments: [changes, decision(OLD)] }), policy).verdict).toBe("wait");
+  });
+
+  it("a decision does not stand in for the checks", () => {
+    expect(evaluate(pull({ comments: [decision(HEAD)], checks: [] }), policy).verdict).toBe("wait");
+  });
+
+  it("reports a malformed record until a later one can be read", () => {
+    const before = review("PASS", HEAD, 0);
+    const broken = comment("**Disposition:** LGTM");
+    expect(evaluate(pull({ comments: [before, broken] }), policy)).toMatchObject({
+      verdict: "decide",
+      reasons: [expect.stringContaining("malformed")],
+    });
+    expect(evaluate(pull({ comments: [broken, review("PASS", HEAD, 0)] }), policy).verdict).toBe("merge");
+  });
+
+  it("never allows a pull request that is not open", () => {
+    expect(evaluate(pull({ open: false }), policy).verdict).toBe("decide");
+  });
+
+  describe("with a bot reviewer", () => {
+    const withBot = { ...policy, bots: [BOT] };
+    const seen = (sha: string) => [{ login: BOT, sha }];
+    const fixed = [review("CHANGES_REQUESTED", OLD, 1), review("PASS", HEAD, 0)];
+
+    it("needs its review of any commit when nothing was sent back", () => {
+      expect(evaluate(pull(), withBot).reasons).toEqual(["review-bot has not reviewed"]);
+      expect(evaluate(pull({ reviews: seen(OLD) }), withBot).verdict).toBe("merge");
+    });
+
+    it("needs its review of a later commit once changes were requested", () => {
+      expect(evaluate(pull({ comments: fixed, reviews: seen(OLD) }), withBot).reasons).toEqual([
+        expect.stringContaining("since changes were requested"),
+      ]);
+      expect(evaluate(pull({ comments: fixed, reviews: seen(HEAD) }), withBot).verdict).toBe("merge");
+    });
+
+    it("needs its review of the head after a force push dropped the reviewed commit", () => {
+      const other = "3".repeat(40);
+      const pushed = { comments: fixed, commits: [other, HEAD] };
+      expect(evaluate(pull({ ...pushed, reviews: seen(other) }), withBot).verdict).toBe("wait");
+      expect(evaluate(pull({ ...pushed, reviews: seen(HEAD) }), withBot).verdict).toBe("merge");
+    });
+
+    it("counts a review of the head that is past the end of GitHub's commit list", () => {
+      expect(evaluate(pull({ commits: [OLD], reviews: seen(HEAD) }), withBot).verdict).toBe("merge");
+      expect(evaluate(pull({ comments: fixed, commits: [OLD], reviews: seen(HEAD) }), withBot).verdict).toBe("merge");
+    });
+  });
+});

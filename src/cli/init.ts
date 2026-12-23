@@ -18,19 +18,24 @@ export const SCRIPTS = {
   "doing-it-wrong": "doing-it-wrong",
 };
 
-export const USAGE = `Usage: am-i-done init [--hooks]
+export const USAGE = `Usage: am-i-done init [--hooks] [--review-gate]
 
 Sets up the current directory: done.toml, an example rule and its fixtures, the stages folder,
 the package.json scripts, and .gitignore. Never overwrites a file that exists.
 
-  --hooks    Also install git hooks (pre-commit, pre-push) in .githooks/ and point git at them`;
+  --hooks         Also install git hooks (pre-commit, pre-push) in .githooks/ and point git at them
+  --review-gate   Also install the workflow that sets the review-status commit status on pull requests`;
 
 /** `am-i-done init`. Returns the exit code. */
 export async function init(argv: string[], io: Io): Promise<number> {
   const { values } = parseArgs({
     args: argv,
     strict: true,
-    options: { hooks: { type: "boolean" }, help: { type: "boolean", short: "h" } },
+    options: {
+      hooks: { type: "boolean" },
+      "review-gate": { type: "boolean" },
+      help: { type: "boolean", short: "h" },
+    },
   });
   if (values.help) {
     io.console.info(USAGE);
@@ -63,6 +68,14 @@ export async function init(argv: string[], io: Io): Promise<number> {
     place("hooks/pre-commit", ".githooks/pre-commit", 0o755);
     place("hooks/pre-push", ".githooks/pre-push", 0o755);
     report.push(setHooksPath(root));
+  }
+  if (values["review-gate"]) {
+    place("workflows/review-status.yml", ".github/workflows/review-status.yml");
+    report.push(
+      "  to do    name the required checks in done.toml: [review] checks = [...]",
+      "  to do    put your CI workflow's name under workflow_run in review-status.yml",
+      "  to do    once it is on the default branch, require the review-status status there",
+    );
   }
 
   io.console.info(

@@ -1,0 +1,57 @@
+import { describe, expect, it } from "bun:test";
+
+import { parseRecord, reviewHeader } from "./record.js";
+
+const SHA = "a".repeat(40);
+const head = `**Head:** \`${SHA}\`\n**Base:** \`main\``;
+
+describe("parseRecord", () => {
+  it("reads what reviewHeader writes", () => {
+    const body = ["# Unshared-priors review of #12", "", ...reviewHeader("CHANGES_REQUESTED", SHA, "main", 3)].join(
+      "\n",
+    );
+    expect(parseRecord(body)).toEqual({
+      kind: "review",
+      disposition: "CHANGES_REQUESTED",
+      sha: SHA,
+      base: "main",
+      material: 3,
+    });
+    expect(parseRecord(reviewHeader("PASS", SHA, "main", 0).join("\r\n"))).toMatchObject({
+      disposition: "PASS",
+      material: 0,
+    });
+  });
+
+  it("reads a record without a count, and a decision with its reason", () => {
+    expect(parseRecord(`**Disposition:** PASS\n${head}`)).toMatchObject({ kind: "review", material: undefined });
+    expect(parseRecord(`**Decision:** merge\n${head}\n\nThe finding is wrong: the input is never empty.`)).toEqual({
+      kind: "decision",
+      sha: SHA,
+      base: "main",
+    });
+  });
+
+  it("ignores ordinary comments, and a record quoted or placed further down", () => {
+    expect(parseRecord("Looks good")).toBeUndefined();
+    expect(parseRecord(`> **Disposition:** PASS\n> ${head}`)).toBeUndefined();
+    expect(parseRecord(`${"text\n".repeat(8)}**Disposition:** PASS\n${head}`)).toBeUndefined();
+  });
+
+  it.each([
+    ["an unknown disposition", `**Disposition:** Pass\n${head}`, "not one of"],
+    ["two dispositions", `**Disposition:** PASS\n**Disposition:** PASS\n${head}`, "more than one"],
+    ["no head", "**Disposition:** PASS", "40-character"],
+    ["an abbreviated head", "**Disposition:** PASS\n**Head:** `abc1234`", "40-character"],
+    ["two heads", `**Disposition:** PASS\n${head}\n${head}`, "40-character"],
+    ["no base", `**Disposition:** PASS\n**Head:** ${SHA}`, "**Base:**"],
+    ["an empty base", `**Disposition:** PASS\n**Head:** ${SHA}\n**Base:**`, "**Base:**"],
+    ["two bases", `**Disposition:** PASS\n${head}\n**Base:** other`, "**Base:**"],
+    ["a count that is not a number", `**Disposition:** PASS\n${head}\n**Material:** none`, "whole number"],
+    ["a pass with material issues", `**Disposition:** PASS\n${head}\n**Material:** 2`, "PASS with material"],
+    ["another decision", `**Decision:** ship it\n${head}\nwhy`, "only decision"],
+    ["a decision with no reason", `# Decision\n**Decision:** merge\n${head}\n`, "reason"],
+  ])("reports %s", (_name, body, why) => {
+    expect(parseRecord(body)).toEqual({ kind: "malformed", why: expect.stringContaining(why) });
+  });
+});

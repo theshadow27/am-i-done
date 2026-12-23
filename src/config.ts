@@ -101,6 +101,15 @@ const schema = z.strictObject({
         .default([]),
     })
     .prefault({}),
+  /** What `am-i-done review-status` requires of a pull request, besides a passing review of its head. */
+  review: z
+    .strictObject({
+      /** Checks that must have succeeded, by the name GitHub shows (a matrix job has one per entry). */
+      checks: ids.default([]),
+      /** Bot reviewers that must have reviewed since changes were last requested, by login. */
+      bots: ids.default([]),
+    })
+    .prefault({}),
   cache: z
     .strictObject({
       /** Skip a local run whose state matches a recent pass. Never applies in CI. */

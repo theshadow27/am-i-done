@@ -1,0 +1,125 @@
+import { type Decision, parseRecord, type Review } from "./record.js";
+
+/** What the verdict depends on, already read from GitHub. */
+export interface PullState {
+  headSha: string;
+  base: string;
+  open: boolean;
+  draft: boolean;
+  /** `trusted`: written by someone who can write to the repository. Anyone can comment on a public one. */
+  comments: { body: string; trusted: boolean; createdAt: string }[];
+  /** Checks on the head, without the gate's own. `conclusion` is empty while one is running. */
+  checks: { name: string; conclusion: string }[];
+  /** Oldest first. GitHub may leave out the newest of a very long list. */
+  commits: string[];
+  reviews: { login: string; sha: string }[];
+  unresolvedThreads: number;
+  behindBy: number;
+}
+
+export interface ReviewPolicy {
+  /** Checks that must have succeeded on the head: absent or skipped is not a pass. */
+  checks: readonly string[];
+  /** Bot reviewers (GitHub logins), each of which must have seen the pull request since the last change request. */
+  bots: readonly string[];
+}
+
+/** merge: every condition holds. wait: work remains. decide: more rounds will not settle it, a person does. */
+export type Verdict = "merge" | "wait" | "decide";
+
+export interface Evaluation {
+  verdict: Verdict;
+  /** Why not, or for `merge` which record allows it. Never quotes a comment. */
+  reasons: string[];
+  headSha: string;
+}
+
+const PASSING = new Set(["SUCCESS", "SKIPPED", "NEUTRAL"]);
+const short = (sha: string) => sha.slice(0, 7);
+
+export function evaluate(pull: PullState, policy: ReviewPolicy): Evaluation {
+  const { reviews, last, malformed } = records(pull);
+  const wait = [...conditions(pull, policy), ...botGaps(pull, policy, reviews)];
+  const decide = malformed.map((why) => `a review record is malformed: ${why}`);
+  if (!pull.open) decide.push("the pull request is not open");
+
+  if (last === undefined) wait.push("no review of record");
+  else if (last.sha !== pull.headSha)
+    wait.push(`the last ${last.kind} is of ${short(last.sha)}, the head is ${short(pull.headSha)}`);
+  else if (last.base !== pull.base) wait.push(`the last ${last.kind} was against another base branch`);
+  else if (last.kind === "review" && last.disposition === "CHANGES_REQUESTED") {
+    const stuck = notConverging(reviews);
+    if (stuck === undefined) wait.push("the last review requests changes");
+    else decide.push(`the last review requests changes, and ${stuck}`);
+  }
+
+  const reasons = [...decide, ...wait];
+  if (reasons.length === 0)
+    return { verdict: "merge", reasons: [`${last?.kind} of ${short(pull.headSha)}`], headSha: pull.headSha };
+  return { verdict: decide.length > 0 ? "decide" : "wait", reasons, headSha: pull.headSha };
+}
+
+function records(pull: PullState) {
+  const reviews: Review[] = [];
+  const malformed: string[] = [];
+  let last: Review | Decision | undefined;
+  const trusted = pull.comments.filter((c) => c.trusted).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  for (const { body } of trusted) {
+    const record = parseRecord(body);
+    if (record === undefined) continue;
+    if (record.kind === "malformed") {
+      malformed.push(record.why);
+      continue;
+    }
+    if (record.kind === "review") reviews.push(record);
+    last = record;
+    malformed.length = 0; // a later record that can be read replaces it
+  }
+  return { reviews, last, malformed };
+}
+
+/**
+ * Two change requests in a row, the later with no fewer material issues: fixes are making new
+ * problems as fast as they close old ones. A record without a count says nothing either way.
+ */
+function notConverging(reviews: readonly Review[]): string | undefined {
+  const [before, now] = reviews.slice(-2);
+  if (before?.disposition !== "CHANGES_REQUESTED" || before.material === undefined) return undefined;
+  if (now?.material === undefined || now.material < before.material) return undefined;
+  return `the count of material issues did not drop (${before.material}, then ${now.material})`;
+}
+
+function conditions(pull: PullState, policy: ReviewPolicy): string[] {
+  const reasons: string[] = [];
+  if (pull.draft) reasons.push("the pull request is a draft");
+  for (const name of policy.checks) {
+    const runs = pull.checks.filter((c) => c.name === name);
+    if (runs.length === 0) reasons.push(`check "${name}" has not reported`);
+    else if (runs.some((c) => c.conclusion === "SKIPPED" || c.conclusion === "NEUTRAL"))
+      reasons.push(`check "${name}" did not run`);
+  }
+  for (const { name, conclusion } of pull.checks) {
+    if (conclusion === "") reasons.push(`check "${name}" is running`);
+    else if (!PASSING.has(conclusion)) reasons.push(`check "${name}" is ${conclusion}`);
+  }
+  if (pull.behindBy > 0) reasons.push(`the branch is ${pull.behindBy} commit(s) behind its base`);
+  if (pull.unresolvedThreads > 0) reasons.push(`${pull.unresolvedThreads} unresolved review thread(s)`);
+  return reasons;
+}
+
+/** A bot reviewer must have seen a commit later than the last one changes were requested on: the fix is new code. */
+function botGaps(pull: PullState, policy: ReviewPolicy, reviews: readonly Review[]): string[] {
+  const fixed = reviews.findLast((r) => r.disposition === "CHANGES_REQUESTED");
+  const at = (sha: string) => pull.commits.indexOf(sha);
+  const later = (sha: string) => {
+    if (fixed === undefined) return at(sha) !== -1 || sha === pull.headSha;
+    if (sha === fixed.sha) return false;
+    // The commit is gone after a force push, and then only a review of the head is known to be later.
+    return sha === pull.headSha || (at(fixed.sha) !== -1 && at(sha) > at(fixed.sha));
+  };
+  return policy.bots
+    .filter((bot) => !pull.reviews.some((r) => r.login === bot && later(r.sha)))
+    .map((bot) =>
+      fixed === undefined ? `${bot} has not reviewed` : `${bot} has not reviewed since changes were requested`,
+    );
+}

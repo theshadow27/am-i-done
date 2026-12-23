@@ -410,6 +410,39 @@ every commit. It runs typecheck, lint, the architecture rules and the tests.
 - Temp files come from `am-i-done/tmp` (`using dir = tmpDir("x-")`), never `mkdtemp` or `/tmp`.
 ```
 
+**A merge gate.** `am-i-done review-status <pr>` says whether a pull request may merge. It needs all of:
+
+- a passing review of the head commit, posted as a comment by someone who can write to the repository
+- every check in `[review] checks` succeeded, and no other check failed or still running
+- no open review threads, not a draft, and not behind the base branch
+- each bot in `[review] bots`, if any, has reviewed since changes were last requested
+
+A review is a comment that starts like this. `review-pr --post` in this repository writes it:
+
+```md
+**Disposition:** CHANGES_REQUESTED
+**Head:** `<full commit SHA>`
+**Base:** `main`
+**Material:** 2
+```
+
+`PASS` is the other disposition; `**Material:**`, the number of blocking issues, is optional. When two
+change requests in a row do not bring that number down, the verdict is `decide`: more rounds are not
+settling it. A maintainer can overrule a review with `**Decision:** merge`, the same `**Head:**` and `**Base:**`
+lines, and a reason. It covers that commit only, and never the checks.
+
+Exit codes: 0 may merge, 1 not yet, 2 usage or configuration, 3 could not be read, 4 a person decides.
+
+`am-i-done init --review-gate` installs a workflow that puts the verdict on each pull request as the
+`review-status` commit status. Set `[review] checks`, put your CI workflow's name under `workflow_run`,
+merge it, then require that status on the default branch, with branches up to date before merging: the
+status is re-evaluated when the base moves, but not in the same instant. Require one CI job that needs
+all the others, not each by name: the names come from the default branch, so a pull request that renames
+a required check cannot pass. It runs the default branch's code, never the
+pull request's. Resolving a thread, or a review (not a comment) on a fork's pull request, triggers
+nothing: run `gh workflow run review-status.yml -f pr=<n>`. A status belongs to a commit, so two open
+pull requests with the same head share one.
+
 **CI.**
 
 ```yaml
