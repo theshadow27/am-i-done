@@ -325,8 +325,9 @@ not merge their own unreviewed work.
 
 A gate that nobody runs, or that passes by skipping, looks the same from the outside as one that
 works. Check it by hand now and then, and after any change to CI. None of this needs a tool.
-`am-i-done init --skill` installs an agent skill that does it, and recommends what is worth adopting
-(see the README).
+An agent skill does it too, and recommends what is worth adopting. `am-i-done init --skill` installs it
+along with everything else `init` writes; [the README](../README.md#the-doctor-skill) says how to copy
+only the skill.
 
 **Follow the gate from CI.** Start at the CI configuration and follow each command until it reaches
 `am-i-done`, or a tool that does something else.

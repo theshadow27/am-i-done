@@ -8,6 +8,7 @@ import { amIDone, type Io } from "./cli/am-i-done.js";
 import { doingItWrong } from "./cli/doing-it-wrong.js";
 import { init, SKILL, TEMPLATES } from "./cli/init.js";
 import { parseConfig } from "./config.js";
+import { planStages } from "./stages/load.js";
 import { recordingLogger } from "./testing.js";
 import { tmpDir } from "./tmp.js";
 
@@ -38,8 +39,18 @@ const OTHER = [
   "fetch-depth: 0",
 ];
 
-/** Stage ids the skill names. */
-const STAGES = ["fail-first", "test"];
+/** The built-in stages: `/p` has no done.toml and no stages of its own. */
+const STAGES = (await planStages(parseConfig("", "/p"), "default")).all.map((s) => s.id);
+
+/** package.json's `files`: whether `path` is in the published package. */
+const published = (path: string) => {
+  const { files } = z.object({ files: z.array(z.string()) }).parse(JSON.parse(read("package.json")));
+  const covers = (entry: string) => path === entry || path.startsWith(`${entry}/`) || new Bun.Glob(entry).match(path);
+  return (
+    files.some((entry) => !entry.startsWith("!") && covers(entry)) &&
+    !files.some((entry) => entry.startsWith("!") && covers(entry.slice(1)))
+  );
+};
 
 const HEADING = /^#{2,3} /;
 const SETTING = /^\[([\w.-]+)\](?: (\w+))?$/;
@@ -89,11 +100,24 @@ describe("the doctor skill", () => {
     const cited = [...local, ...urls.map((url) => url.slice(onMain.length))];
     expect(cited).toContain("docs/bootstrap.md");
     expect(cited.filter((path) => !existsSync(join(ROOT, path)))).toEqual([]);
+    // What it reads from node_modules has to be in the package, not only in this repository.
+    expect(local.filter((path) => !published(path))).toEqual([]);
+    expect([published("src/cli/init.ts"), published("src/testing.ts"), published("bunfig.toml")]).toEqual([
+      true,
+      false,
+      false,
+    ]);
   });
 
-  it("cites headings the guide or the README has", () => {
-    const lines = new Set(`${read("docs/bootstrap.md")}\n${read("README.md")}`.split("\n"));
-    expect(ofKind("heading").filter((h) => !lines.has(h))).toEqual([]);
+  it("cites numbered headings the guide has, and the others the README has", () => {
+    const [numbered, others] = [true, false].map((n) => ofKind("heading").filter((h) => /^## \d+\. /.test(h) === n));
+    const missing = (path: string, headings: string[] = []) => {
+      const lines = new Set(read(path).split("\n"));
+      return headings.filter((h) => !lines.has(h));
+    };
+    expect([numbered?.length, others?.length]).not.toContain(0);
+    expect(missing("docs/bootstrap.md", numbered)).toEqual([]);
+    expect(missing("README.md", others)).toEqual([]);
   });
 
   it("cites commands and flags the CLI accepts", async () => {
@@ -111,19 +135,22 @@ describe("the doctor skill", () => {
   });
 
   it("cites settings done.toml accepts", () => {
-    const rejected = (toml: string) => {
+    /** Why done.toml refuses `toml`, if it does. */
+    const refusal = (toml: string) => {
       try {
         parseConfig(toml, "/p");
-        return false;
+        return undefined;
       } catch (error) {
-        return String(error).includes("Unrecognized key");
+        return String(error);
       }
     };
+    // A setting named in prose has no value, so only its name is judged. An example is complete, so all of it is.
+    const unknown = (toml: string) => refusal(toml)?.includes("Unrecognized key") ?? false;
     const settings = ofKind("setting").map((s) => SETTING.exec(s) ?? []);
-    const refused = settings.filter(([, name = "", key]) => rejected(`${table(name)}${key ? `${key} = 0\n` : ""}`));
-    const inBlocks = blocks.filter(({ code }) => rejected(code)).map(({ code }) => /^\[(.+)\]$/m.exec(code)?.[1]);
-    expect([...inBlocks, ...refused.map(([, name]) => name)]).toEqual([]);
-    expect(rejected("[run]\nno_such_key = 0\n")).toBe(true);
+    const refused = settings.filter(([, name = "", key]) => unknown(`${table(name)}${key ? `${key} = 0\n` : ""}`));
+    expect(refused.map(([setting]) => setting)).toEqual([]);
+    expect(unknown("[run]\nno_such_key = 0\n")).toBe(true);
     expect(blocks.map(({ lang }) => lang)).toEqual(["toml"]);
+    expect(blocks.map(({ code }) => refusal(code))).toEqual([undefined]);
   });
 });
