@@ -77,6 +77,18 @@ test("other things by the same names", () => {
     }
     Bun.spawn;
   }
+  {
+    namespace Bun.Inner.Most {
+      export const one = 1;
+    }
+    Bun.spawn;
+  }
+  {
+    namespace Worker.Pool {
+      export const size = 1;
+    }
+    new Worker();
+  }
   (function Bun() {
     Bun.spawn;
   });

@@ -118,7 +118,9 @@ export function bindings(program: TSESTree.Program): Bindings {
     }
     // A `declare` says that the name exists elsewhere, and `declare global` is no name at all.
     else if ((node.type === "TSEnumDeclaration" || node.type === "TSModuleDeclaration") && !node.declare) {
-      declarePattern(enclosing(parent as TSESTree.Node, SCOPES), node.id);
+      let name: TSESTree.Node = node.id;
+      while (name.type === "TSQualifiedName") name = name.left; // `namespace A.B` declares `A`.
+      declarePattern(enclosing(parent as TSESTree.Node, SCOPES), name);
     }
     // The name of an expression is known inside it only.
     else if ((node.type === "ClassExpression" || node.type === "FunctionExpression") && node.id !== null)
