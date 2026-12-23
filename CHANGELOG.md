@@ -39,6 +39,11 @@ behaviour.
   `bun test` does, so one that failed was not reported. Such a spec now runs every time.
 - With `[cache] specs = true`, the `test` stage no longer runs a spec that `bun test` does not find by itself: one
   in a dot directory, outside `[test] root`, or in `pathIgnorePatterns`.
+- With test classes, the stages for `integration` and `e2e` load `am-i-done/tmp/preload` strictly, hold their
+  specs to `no-raw-temp` whatever `[rules]` says, and fail on a process still running after `bun test` exits.
+  `unit` warns of such a process.
+- New option `io_fence = true` under `[tests.unit]`: a unit spec that starts a process or a worker, or opens a
+  socket, throws, also through a helper or a dependency.
 - Fixed: after a pass, a change to a spec that git ignores did not count as a change, so the next local run
   said "this exact state passed" without running it.
 - Fixed: a local run crashed (`EISDIR`) in a repository with an untracked link to a directory, or an untracked

@@ -4,7 +4,7 @@ import { bunfigTest } from "../bunfig-test.js";
 import { type Config, loadConfig } from "../config.js";
 import { assignSpecs, type ClassConfig, configuredClasses, type TestClass } from "../test-classes.js";
 import type { StageOptions, StageResult } from "../types.js";
-import { bunTestAndLeftovers, cachedRun, cacheOff, checkCount, SETTLE_MS } from "./bun-test.js";
+import { bunTestAndLeftovers, cachedRun, cacheOff, checkCount, noteCacheOff, SETTLE_MS } from "./bun-test.js";
 import { rawTemps, STRICT_TEMP, withLeftovers } from "./class-hygiene.js";
 
 const IO_FENCE = join(import.meta.dir, "..", "io-fence-preload.ts");
@@ -44,11 +44,23 @@ export async function runClass(id: TestClass, options: StageOptions): Promise<St
     const { result, survivors } = await bunTestAndLeftovers(classOptions, paths, SETTLE_MS);
     return withLeftovers(id, checkCount(explainCoverage(id, result, coverage), paths), survivors);
   };
-  // Integration and e2e specs run things they do not import, which the cache cannot see change.
-  const cached = id === "unit" && !own.coverage && cacheOff(config, options) === undefined;
-  const result = cached ? await cachedRun(config, options, run, { name: id, specs: mine }) : await run(mine);
+  const off = classCacheOff(id, config, options);
+  const result =
+    off === undefined
+      ? await cachedRun(config, options, run, { name: id, specs: mine })
+      : noteCacheOff(await run(mine), off);
   if (coverage.gap === undefined) return result;
   return { ...result, warnings: [...(result.warnings ?? []), coverage.gap] };
+}
+
+/** Integration and e2e specs run things they do not import, which the cache cannot see change. */
+function classCacheOff(id: TestClass, config: Config, options: StageOptions): string | undefined {
+  if (id !== "unit") return "off";
+  const measured = config.tests.unit?.coverage === true;
+  return (
+    cacheOff(config, options) ??
+    (measured ? "off: [tests.unit] in done.toml measures coverage, which needs every spec" : undefined)
+  );
 }
 
 interface Coverage {

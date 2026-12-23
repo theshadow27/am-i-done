@@ -163,8 +163,11 @@ timeout_seconds = 1200
 
 A run that leaves a class out says so (`left out: integration (…)`). `[stages.modes]` changes when a
 class runs, and `[stages] skip`, with its reason, turns one off; `load` and `recommended` do not
-affect them. A stage that names `test` in `after` or `before` then means every class, unless the
-project has a `test` stage of its own, which keeps the name.
+affect them. With only `integration` or `e2e` configured, the local modes run no specs at all.
+
+A stage that names `test` in `after` or `before` means every class, unless the project has a `test`
+stage of its own, which keeps the name. In a project stage that replaces a class it means the classes
+before it, or after it, in the order of the table.
 
 - **Nothing goes untested unnoticed.** Every spec file must be in exactly one class. A spec in none or
   in two, a class that matches no spec, and a run in which Bun ran fewer files than it was given each
@@ -174,8 +177,9 @@ project has a `test` stage of its own, which keeps the name.
 - **`no-spawn-in-unit-tests`** flags a unit spec that takes hold of `Bun.spawn`, `Bun.spawnSync`,
   `Bun.$` or `node:child_process`, or runs `new Worker`, through aliases and namespace imports too.
   It reads the spec, not what the spec imports: name your own process helpers in `helpers`, a file by
-  its path with the extension, a package by its name. An entry that is neither fails. Like every rule
-  it does not see a file git ignores, and it does not follow a parameter
+  its path with the extension, a package by its name. A glob matches a file in `node_modules` only if
+  it says `node_modules`. An entry that is none of these fails. Like every rule it does not see a file
+  git ignores, and it does not follow a parameter
   (`({ spawn } = Bun) => …`, `import("bun").then((m) => m.spawn())`). A spy counts as replaced wherever
   its `mockImplementation` is written, also where nothing calls it, or only after the spawn.
 - **A rule for one class.** Any rule of yours can set `testClass: "unit"` to see only that class's

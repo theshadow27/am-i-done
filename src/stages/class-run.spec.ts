@@ -127,11 +127,13 @@ describe("the spec cache", () => {
     for (const _ of [1, 2]) expect((await run(integration, dir.path)).output).toContain("Ran 1 test");
   });
 
-  it("sits out CI and a class that measures coverage", async () => {
+  it("sits out CI and a class that measures coverage, and says so", async () => {
     using dir = project({ "done.toml": CACHED });
-    for (const _ of [1, 2]) expect((await run(unit, dir.path, { context: "ci" })).output).toContain("Ran 1 test");
+    for (const _ of [1, 2])
+      expect((await run(unit, dir.path, { context: "ci" })).output).toEndWith("spec cache never used in CI");
     using covered = project({ "done.toml": `${CACHED}unit.coverage = true\n` });
-    for (const _ of [1, 2]) expect((await run(unit, covered.path)).output).toContain("Ran 1 test");
+    for (const _ of [1, 2])
+      expect((await run(unit, covered.path)).output).toMatch(/Ran 1 test[^]*\nspec cache off: \[tests\.unit\]/);
   });
 });
 

@@ -57,6 +57,10 @@ export function cacheOff(config: Config, options: StageOptions): string | undefi
   return undefined;
 }
 
+/** `result` with a line on why the cache sat the run out, for a project that turned it on. */
+export const noteCacheOff = (result: StageResult, off: string): StageResult =>
+  off === "off" ? result : { ...result, output: `${result.output}\nspec cache ${off}` };
+
 /** `run` over the specs whose inputs changed since they last passed: the whole suite's, or one class's. */
 export async function cachedRun(
   config: Config,

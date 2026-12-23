@@ -109,6 +109,8 @@ function target({ file, files }: RuleContext, specifier: string): string | undef
   }
 }
 
+const installed = (path: string): boolean => /(?:^|\/)node_modules\//.test(path);
+
 /** Whether a module specifier in this file is `node:child_process` or a configured helper. */
 function startsProcesses(ctx: RuleContext): (specifier: string) => boolean {
   const helpers = (ctx.testClasses.unit?.rules["no-spawn-in-unit-tests"].helpers ?? []).map(helperGlob);
@@ -117,7 +119,9 @@ function startsProcesses(ctx: RuleContext): (specifier: string) => boolean {
     if (helpers.length === 0) return false;
     if (helpers.some((h) => specifier === h || specifier.startsWith(`${h}/`))) return true;
     const file = target(ctx, specifier);
-    return file !== undefined && matchesAny(helpers, file);
+    if (file === undefined) return false;
+    // `**/run.ts` means the project's own; an installed file is matched only by a glob that says so.
+    return matchesAny(installed(file) ? helpers.filter(installed) : helpers, file);
   };
 }
 
