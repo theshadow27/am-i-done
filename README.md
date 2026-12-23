@@ -25,7 +25,8 @@ copied into, and hardened in, more than half a dozen other projects. This packag
 merged into one, so they stop drifting apart, and in case it helps someone else.
 
 Bun only (1.4.5 or later), on macOS and Linux: it ends process trees with POSIX process groups.
-It ships TypeScript source, so you can read it in `node_modules`.
+It ships TypeScript source, so you can read it in `node_modules`. [CHANGELOG.md](CHANGELOG.md) lists
+what each release changed.
 
 ## Quick start
 
@@ -457,7 +458,8 @@ only checks: a fix there would land in the working tree while the commit takes t
 push sends the commits), so it
 fails and says how to fix and restage. Teammates run that
 same `git config` once after cloning, or add `"prepare": "git config core.hooksPath .githooks"` to
-package.json.
+package.json. Linked worktrees share that setting. Keep the path relative: git then runs the hooks of
+the worktree you commit or push from, where an absolute path runs one checkout's hooks for all of them.
 
 **CLAUDE.md** (or AGENTS.md). Tell agents the one command, and what not to do with it:
 
@@ -477,11 +479,23 @@ every commit. It runs typecheck, lint, the architecture rules and the tests.
 **CI.**
 
 ```yaml
-- uses: oven-sh/setup-bun@v2
+- uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
   with: { bun-version-file: package.json }
 - run: bun install --frozen-lockfile
 - run: bun run am-i-done # --ci is implied when CI is set
 ```
+
+## Working on this repository
+
+`bun run am-i-done` is the definition of done here too. After cloning, turn on the git hooks:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+This covers every worktree of the clone, so run it once. Nothing runs it for you. A commit then takes
+about a second longer. A push runs the whole gate, tests included: about 25 seconds, and longer on a
+busy machine.
 
 ## Status
 
