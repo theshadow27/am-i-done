@@ -40,6 +40,16 @@ describe("runStageCall", () => {
     expect(JSON.parse(readFileSync(dir.join("result.json"), "utf8"))).toEqual({ success: false, error: "no" });
   });
 
+  it("fails a stage that returns nothing", async () => {
+    using dir = tmpDir();
+    writeFileSync(dir.join("s.stage.ts"), `export default { id: "s", command: async () => {} };`);
+    await runStageCall(JSON.stringify(call(dir)));
+    expect(JSON.parse(readFileSync(dir.join("result.json"), "utf8"))).toEqual({
+      success: false,
+      error: "returned undefined: return true, false, or { success }",
+    });
+  });
+
   it("refuses a module that does not export that function stage", async () => {
     using dir = tmpDir();
     writeFileSync(dir.join("s.stage.ts"), `export default { id: "s", command: "true" };`);
@@ -72,6 +82,7 @@ describe("runStageCall", () => {
 describe("resultOf / describeThrown", () => {
   it("accepts a boolean or a result, and fails anything else", () => {
     expect(resultOf(true)).toEqual({ success: true });
+    expect(resultOf(false)).toEqual({ success: false });
     expect(resultOf({ success: false, error: "e" })).toEqual({ success: false, error: "e" });
     for (const value of [undefined, null, 1, { ok: true }])
       expect(resultOf(value)).toMatchObject({ success: false, error: expect.stringContaining("return true, false") });

@@ -428,7 +428,8 @@ every commit. It runs typecheck, lint, the architecture rules and the tests.
 git config core.hooksPath .githooks
 ```
 
-This covers every worktree of the clone, so run it once. Nothing runs it for you. A commit then takes
+This covers every worktree of the clone, so run it once. Nothing runs it for you. Git then ignores
+`.git/hooks`: a hook you already have there stops running until you unset `core.hooksPath`. A commit takes
 about a second longer. A push runs the whole gate, tests included: about 25 seconds, and longer on a
 busy machine.
 
