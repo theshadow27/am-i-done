@@ -535,11 +535,15 @@ became ready. A status stays on its commit, so only a pull request into the defa
 success: do not require the status on any other. A draft can get one, and GitHub still does not merge a draft.
 
 A pull request from a fork has no status, and is blocked, until its CI runs. For a first-time contributor,
-CI needs your approval to run. These trigger nothing: pointing a pull request at the default branch, reopening
-one, resolving a thread, a review (not a comment) on a fork's pull request, a check reported from outside GitHub
-Actions, and closing another pull request with the same head. After one, run
-`gh workflow run review-status.yml -f pr=<n>`. After pointing one at the default branch, rerun its CI too: those
-checks ran against the old base.
+CI needs your approval to run. These trigger nothing: resolving a thread, a review (not a comment) on a
+fork's pull request, a check reported from outside GitHub Actions, closing another pull request with the same head,
+and reopening one if your CI leaves out `reopened`, one of the default `pull_request` types. After one, run
+`gh workflow run review-status.yml -f pr=<n>`.
+
+After pointing a pull request at the default branch, start a new CI run before anything else: merge the default
+branch into it, push another commit, or, if your CI runs on `reopened`, close and reopen it. That run reaches the
+gate by itself. Rerunning the old one is not enough: a rerun tests the same merge commit again, with the old base,
+and the gate cannot tell those checks from new ones.
 
 Anyone who can push a branch can also write a workflow that sets the status, so it guards against mistakes, not
 against a maintainer.

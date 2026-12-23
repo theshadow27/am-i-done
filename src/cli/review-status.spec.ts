@@ -182,6 +182,12 @@ case "$1" in repo) echo example/current ;; *) echo "HTTP 401 ${token} $*" >&2; e
       expect(p.io.console.text()).toBe("");
     });
 
+    it("refuses an empty branch, which no pull request is into", async () => {
+      using p = inActions();
+      await expect(p.status("7", "--actions", "")).rejects.toThrow("--actions needs the branch");
+      expect(p.calls).toEqual([]);
+    });
+
     it("works without a summary file, and says so outside Actions", async () => {
       using p = inActions();
       delete p.io.env["GITHUB_STEP_SUMMARY"];

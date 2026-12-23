@@ -14,8 +14,10 @@ name: Review status
 # None of it rests on a file that a pull request could change in its own branch.
 #
 # It fails closed: `mark` sets the head to pending first, so an earlier success does not stand while it is
-# re-evaluated, or when that fails. The exception is a comment or a manual run while GitHub cannot say what the head
-# is: there is then no commit to mark.
+# re-evaluated, or when that fails. The exceptions, each with a failed run to show for it:
+#   - a comment or a manual run while GitHub cannot say what the head is: there is then no commit to mark.
+#   - a closed pull request while GitHub cannot say whether an open one has the same head.
+#   - a run that `refresh` could not start.
 #
 # No workflow event fires when a review thread is resolved or reopened, and a fork's review events cannot set a status:
 # also require conversation resolution on the branch. The next event below re-evaluates, or:
@@ -121,8 +123,9 @@ jobs:
   # Starts a run of this workflow for each pull request the event affects but does not name: all open ones when the
   # base branch moves, and a fork's own when its CI reports (GitHub leaves pull_requests empty for a fork).
   # And for a comment by someone GitHub does not name as a member, once it is known that they can write, which that
-  # name does not always show. Nobody else's comment can change the verdict, and each would cost two of the 1000
-  # statuses a commit takes. For an edited or deleted comment it is still its author who counts.
+  # name does not always show. Nobody else's comment in the conversation can change the verdict, and each would
+  # cost two of the 1000 statuses a commit takes. (A review comment can, whoever writes it: it opens a thread.)
+  # For an edited or deleted comment it is still its author who counts.
   refresh:
     if: >-
       github.event_name == 'push'
