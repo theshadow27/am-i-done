@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { PLAIN } from "./log.js";
 import { applyFilter, argvOf, type PlannedStage, type RunOptions, runStages } from "./runner.js";
-import { recordingLogger } from "./testing.js";
+import { processGone, recordingLogger } from "./testing.js";
 import { tmpDir } from "./tmp.js";
 import type { Stage, StageOptions } from "./types.js";
 
@@ -253,7 +253,7 @@ describe("runStages", () => {
       expect(report.outcomes[0]).toMatchObject({ status: "fail", reason: "timed out after 1s" });
       expect(report.durationMs).toBeLessThan(10_000);
       const child = Number(readFileSync(dir.join("child"), "utf8").trim());
-      expect(() => process.kill(child, 0)).toThrow();
+      expect(await processGone(child)).toBe(true);
     });
 
     it("fails a stage that exits without returning, whatever its exit code", async () => {
