@@ -1,0 +1,27 @@
+# @expect 17
+# @path .github/workflows/publish.yml
+name: publish
+jobs:
+  publish:
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@main # v4.4.0
+      - uses: actions/checkout@11d5960 # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout
+      - name: Set up Bun
+        uses: "oven-sh/setup-bun@v2"
+      - { uses: actions/setup-node@v4, with: { node-version: 24 } }
+      - uses: docker://alpine:3
+      - uses: >-
+          actions/checkout@v4
+      - run: npm install -g npm@latest
+      - run: npm i --global npm
+      - run: npm -g install typescript@^5.9.0
+      - run: echo installing && bun add -g some-tool@1
+      - run: |
+          yarn global add @example/tool
+          pnpm add -g exact@1.2.3 floating
+          npm install \
+            -g some-tool
+          npm install -g some-tool@${{ inputs.version }}
