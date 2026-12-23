@@ -479,7 +479,10 @@ describe("am-i-done's local skip", () => {
     expect(ci.console.text()).not.toContain("exact state passed");
   });
 
-  it("sees every edit in the repository from a project below its top", async () => {
+  it.each([
+    ["changed", ["packages/app/src/a.ts", "packages/lib/b.ts", "bun.lock", "packages/app/src/two words é.ts"]],
+    ["untracked", ["packages/app/src/new ü.ts", "packages/lib/new.ts", "nested/src/a.ts"]],
+  ])("sees every edit to %s files of the repository from a project below its top", async (kind, edited) => {
     using dir = project();
     const root = join(dir.path, "packages/app");
     const put = (path: string, text: string) => {
@@ -488,10 +491,12 @@ describe("am-i-done's local skip", () => {
     };
     const git = (...args: string[]) =>
       Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: dir.path });
-    put("packages/app/done.toml", "[stages]\nrecommended = false\n[rules]\nrecommended = false\n");
+    put(
+      "packages/app/done.toml",
+      '[run]\nrerun = "off"\n' + "[stages]\nrecommended = false\n[rules]\nrecommended = false\n",
+    );
     put("packages/app/scripts/stages/only.stage.ts", STAGE("only", ["sh", "-c", "! grep -rq 'BA[D]' ../.."]));
-    const files = ["packages/app/src/a.ts", "packages/lib/b.ts", "bun.lock", "packages/app/src/two words é.ts"];
-    for (const path of files) put(path, "committed");
+    if (kind === "changed") for (const path of edited) put(path, "committed");
     git("init", "-q");
     git("add", ".");
     git("commit", "-qm", "all");
@@ -502,7 +507,6 @@ describe("am-i-done's local skip", () => {
       return run.console.text().includes("exact state passed") ? "skipped" : code;
     };
     // The first edit makes each a changed file; the second changes nothing git status prints.
-    const edited = [...files, "packages/app/src/new ü.ts", "packages/lib/new.ts", "nested/src/a.ts"];
     for (const path of edited) put(path, "good");
     expect([await gate(), await gate()]).toEqual([0, "skipped"]);
     for (const path of edited) {
