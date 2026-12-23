@@ -4,6 +4,6 @@ import { orphansStage } from "../../samples/stages/orphans.stage.js";
 export default orphansStage([
   "scripts/*.ts",
   "src/rules/*.rule.ts", // the built-in rules and stages are found by glob
-  "src/stages/**/*.stage.ts",
+  "src/stages/builtin/*.stage.ts",
   "src/testing.ts", // shared by the specs, and not published
 ]);

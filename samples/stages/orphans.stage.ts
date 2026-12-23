@@ -27,7 +27,7 @@ import type { Stage } from "am-i-done";
  * - A non-script file an import names (`./data.json`, `./style.css`) counts as reached but is never
  *   scanned, and is never reported itself since only script sources are checked.
  * - Only string-literal dynamic imports are seen. A plug-in loaded by a directory scan is never
- *   imported: add its glob to ENTRY_GLOBS.
+ *   imported: add its glob to ENTRY_GLOBS, or pass your own globs to `orphansStage`.
  */
 
 /** Directories whose modules are checked for being reachable. */
