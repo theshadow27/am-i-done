@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { REACT_ACT } from "../output-guard.js";
@@ -103,7 +103,7 @@ describe("a test class's stage", () => {
     using dir = project({ "src/d.spec.ts": PASS });
     const result = await run(unit, dir.path, { args: ["--path-ignore-patterns=src/d.*"] });
     expect(result.success).toBe(false);
-    expect(result.error).toContain("bun test ran 1 of the class's 2 spec files");
+    expect(result.error).toContain("bun test ran 1 of the 2 spec files it was given");
     expect(result.error).toContain("  src/d.spec.ts");
   });
 
@@ -111,7 +111,7 @@ describe("a test class's stage", () => {
     using dir = project({ "src/a.spec.ts": spec("process.exit(0);") });
     const result = await run(unit, dir.path);
     expect(result.success).toBe(false);
-    expect(result.error).toContain("ran an unknown number of the class's 1 spec files");
+    expect(result.error).toContain("ran an unknown number of the 1 spec files it was given");
   });
 });
 
@@ -181,8 +181,23 @@ describe("coverage", () => {
   it("reports a short file count as that, threshold or not", async () => {
     using dir = project({ "src/d.spec.ts": PASS, "bunfig.toml": EVERYWHERE });
     const { error } = await run(unit, dir.path, { args: ["--path-ignore-patterns=src/d.*"] });
-    expect(error).toStartWith("bun test ran 1 of the class's 2 spec files");
+    expect(error).toStartWith("bun test ran 1 of the 2 spec files it was given");
     expect(error).not.toContain("coverageThreshold");
+  });
+
+  it("gives each measured class a report of its own", async () => {
+    const files = { ...halves, "bunfig.toml": '[test]\ncoverage = true\ncoverageReporter = ["lcov"]\n' };
+    using both = project(files);
+    for (const stage of [unit, integration]) expect((await run(stage, both.path)).success).toBe(true);
+    for (const id of ["unit", "integration"])
+      expect(existsSync(join(both.path, `coverage/${id}/lcov.info`))).toBe(true);
+    using one = project({
+      ...files,
+      "bunfig.toml": files["bunfig.toml"].replace("coverage = true\n", ""),
+      "done.toml": `${TOML}unit.coverage = true\n`,
+    });
+    expect((await run(unit, one.path)).success).toBe(true);
+    expect(existsSync(join(one.path, "coverage/lcov.info"))).toBe(true);
   });
 
   it("does not blame the threshold for a failing test", async () => {

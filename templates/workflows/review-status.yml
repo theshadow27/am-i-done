@@ -2,42 +2,46 @@
 name: Review status
 
 # Sets the commit status `review-status` on a pull request's head: whether `am-i-done review-status` says it may
-# merge. Require that status on the default branch. Installed by `am-i-done init --review-gate`.
+# merge into the default branch. Require that status there. Installed by `am-i-done init --review-gate`.
 #
 # The verdict comes from the default branch's code and done.toml, never the pull request's. No repository code runs
 # with a token that can write: `evaluate` runs the checker read-only, `mark` and `post` run only gh.
 #
+# It does without pull_request_target, which GitHub blocks in public repositories by default. What those events said:
+#   - a new head: it has no status, which blocks. CI starting on it, and finishing, are the workflow_run events below.
+#   - a new base: a status stays on its commit, so only a pull request into the default branch can get a success.
+#   - draft or ready: GitHub does not merge a draft, whatever its status, so the status does not say.
+# None of it rests on a file that a pull request could change in its own branch.
+#
 # It fails closed: `mark` sets the head to pending first, so an earlier success does not stand while it is
-# re-evaluated, or when that fails. The exception is a comment or a manual run while GitHub cannot say what the head
-# is: there is then no commit to mark.
+# re-evaluated, or when that fails. The exceptions, each with a failed run to show for it:
+#   - a comment or a manual run while GitHub cannot say what the head is: there is then no commit to mark.
+#   - a closed pull request while GitHub cannot say whether an open one has the same head.
+#   - a run that `refresh` could not start.
 #
 # No workflow event fires when a review thread is resolved or reopened, and a fork's review events cannot set a status:
 # also require conversation resolution on the branch. The next event below re-evaluates, or:
 #   gh workflow run review-status.yml -f pr=<number>
 
 on:
-  # pull_request_target, not pull_request: it runs this file as it is on the default branch, so a PR cannot edit
-  # the gate it is judged by. It is safe here because no step checks out or runs the PR's code.
-  pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, edited] # edited: the base may change
-  # Review and review-comment events run the PR merge ref's copy of this file (there is no _target variant); the
-  # checkout below still takes the default branch's code.
-  pull_request_review:
-    types: [submitted, edited, dismissed]
-  pull_request_review_comment:
-    types: [created, edited, deleted]
   # Reviews of record are comments. Runs from the default branch.
   issue_comment:
     types: [created, edited, deleted]
-  # A CI run starting (a rerun included) makes the head pending; its completion is evaluated.
+  # CI starting makes the head pending; its completion is evaluated. Runs from the default branch, forks' CI included.
   workflow_run:
     # The workflow whose checks done.toml requires, and any other that reports on pull requests: the verdict waits for
     # every check, and one that finishes after the last event here leaves it pending. A name you do not have is ignored.
     workflows: [ci, CodeQL]
     types: [requested, in_progress, completed] # a rerun starts at in_progress
+  # Review and review-comment events run the PR merge ref's copy of this file; the checkout below still takes the
+  # default branch's code.
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+  pull_request_review_comment:
+    types: [created, edited, deleted]
   # Every open pull request is behind once this branch moves.
   push:
-    branches: [main] # the default branch, and any other that pull requests are merged into
+    branches: [main] # the default branch
   workflow_dispatch:
     inputs:
       pr:
@@ -49,11 +53,13 @@ permissions: {}
 
 # One run per PR: a newer event cancels the older run, so a stale verdict never overwrites a newer one.
 # An event with no pull request of its own gets a group of its own (see refresh). So does a review on a fork's pull
-# request: its token cannot write, so it must not cancel a run that can.
+# request, whose token cannot write, and a comment by someone GitHub does not name as a member: neither may cancel a
+# run that will set the status.
 concurrency:
   group: >-
     review-status-${{
       github.event.pull_request.head.repo.full_name != github.repository && startsWith(github.event_name, 'pull_request_review') && github.run_id
+      || github.event_name == 'issue_comment' && !contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) && github.run_id
       || github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.pull_requests[0].number || inputs.pr
       || github.run_id }}
   cancel-in-progress: true
@@ -62,7 +68,8 @@ jobs:
   resolve:
     if: >-
       github.event_name != 'push'
-      && (github.event_name != 'issue_comment' || github.event.issue.pull_request)
+      && (github.event_name != 'issue_comment' || github.event.issue.pull_request
+        && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association))
       && (github.event_name != 'workflow_run' || github.event.workflow_run.pull_requests[0])
       && (!startsWith(github.event_name, 'pull_request_review') || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
@@ -89,10 +96,11 @@ jobs:
           fi
           # Without the head nothing can be marked, and an earlier success would stand: try again before giving up.
           for wait in 2 10 0; do
-            sha=$(gh api "repos/$GH_REPO/pulls/$PR" --jq .head.sha) && break
-            sha=""
+            head=$(gh api "repos/$GH_REPO/pulls/$PR" --jq '.head.sha + " " + .state') && break
+            head=""
             sleep "$wait"
           done
+          sha=${head%% *}
           if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::Could not read the head SHA of PR $PR."
             [[ "$EVENT_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
@@ -100,13 +108,30 @@ jobs:
             echo "sha=$EVENT_SHA" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # A closed pull request must not set the status of a commit that an open one shares.
+          if [ "$head" != "$sha open" ]; then
+            open=$(gh api --paginate "repos/$GH_REPO/pulls?state=open&per_page=100" --jq ".[] | select(.head.sha == \"$sha\") | .number") || {
+              # Unread is not alone: ending here leaves the commit to the open one's runs.
+              echo "::error::PR $PR is closed, and the open pull requests could not be read: run this again."
+              exit 1
+            }
+            if [ -n "$open" ]; then echo "::notice::PR $PR is closed, and its head is an open one's too."; exit 0; fi
+          fi
           echo "number=$PR" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
   # Starts a run of this workflow for each pull request the event affects but does not name: all open ones when the
   # base branch moves, and a fork's own when its CI reports (GitHub leaves pull_requests empty for a fork).
+  # And for a comment by someone GitHub does not name as a member, once it is known that they can write, which that
+  # name does not always show. Nobody else's comment in the conversation can change the verdict, and each would
+  # cost two of the 1000 statuses a commit takes. (A review comment can, whoever writes it: it opens a thread.)
+  # For an edited or deleted comment it is still its author who counts.
   refresh:
-    if: github.event_name == 'push' || (github.event_name == 'workflow_run' && !github.event.workflow_run.pull_requests[0])
+    if: >-
+      github.event_name == 'push'
+      || (github.event_name == 'workflow_run' && !github.event.workflow_run.pull_requests[0])
+      || (github.event_name == 'issue_comment' && github.event.issue.pull_request
+        && !contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -118,10 +143,25 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           SHA: ${{ github.event.workflow_run.head_sha }}
+          COMMENTED: ${{ github.event.issue.number }}
+          AUTHOR: ${{ github.event.comment.user.login }}
+          AUTHOR_TYPE: ${{ github.event.comment.user.type }}
         run: |
           set -euo pipefail
-          prs=$(gh api --paginate "repos/$GH_REPO/pulls?state=open&per_page=100" \
-            --jq '.[] | select(env.SHA == "" or .head.sha == env.SHA) | .number')
+          if [ -n "$COMMENTED" ]; then
+            # Nor is it the review that `[review] bots` asks for: only a formal review is, and that has its own event.
+            if [ "$AUTHOR_TYPE" = Bot ]; then echo "An app's comment is never a record."; exit 0; fi
+            # What cannot be read counts as able to write.
+            permission=unknown
+            if [[ "$AUTHOR" =~ ^[A-Za-z0-9_-]+$ ]]; then
+              permission=$(gh api "repos/$GH_REPO/collaborators/$AUTHOR/permission" --jq .permission) || permission=unknown
+            fi
+            case "$permission" in read|none) echo "The author cannot write: nothing to evaluate."; exit 0 ;; esac
+            prs=$COMMENTED
+          else
+            prs=$(gh api --paginate "repos/$GH_REPO/pulls?state=open&per_page=100" \
+              --jq '.[] | select(env.SHA == "" or .head.sha == env.SHA) | .number')
+          fi
           # One that cannot be started must not keep the rest on a stale verdict.
           failed=0
           for pr in $prs; do gh workflow run review-status.yml -f pr="$pr" || failed=1; done
@@ -144,7 +184,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Not a full SHA."; exit 1; }
-          # A commit takes 1000 statuses per context, and anyone can comment: do not spend one to say the same again.
+          # A commit takes 1000 statuses per context: do not spend one to say the same again.
           state=$(gh api "repos/$GH_REPO/commits/$SHA/statuses?per_page=100" --jq \
             '[.[] | select(.context == "review-status" and .creator.login == "github-actions[bot]")][0].state') || state=""
           case "$state" in pending|failure|error) echo "already $state"; exit 0 ;; esac
@@ -163,8 +203,8 @@ jobs:
       issues: read # the PR's comments, where the review records are
       checks: read # the check runs in the PR's status rollup
       statuses: read # the commit statuses in the PR's status rollup
-      # The checker asks each check run for the workflow and event it came from, which are Actions resources: it leaves
-      # out its own runs, and keeps a push's result apart from a pull request's. Without this it cannot read the checks.
+      # The checker asks each check run which workflow it came from, to leave out its own. A workflow is an Actions
+      # resource: without this it cannot read the checks.
       actions: read
     outputs:
       sha: ${{ steps.evaluate.outputs.sha }}
@@ -187,7 +227,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           PR: ${{ needs.resolve.outputs.number }}
-        run: bun run am-i-done review-status "$PR" --actions
+          BRANCH: ${{ github.event.repository.default_branch }}
+        # The package itself, not `bun run am-i-done`: that is a script of the project, which may do more or less.
+        run: |
+          package=$(bun -p 'Bun.resolveSync("am-i-done/package.json", process.cwd())')
+          bun "${package%package.json}bin/am-i-done.ts" review-status "$PR" --actions "$BRANCH"
 
   post:
     needs: [resolve, mark, evaluate]
