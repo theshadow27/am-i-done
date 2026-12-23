@@ -143,10 +143,11 @@ base = "origin/main" # compared through the merge-base
 mode = "report"      # a test that passes there is a warning; "fail": it fails the stage
 ```
 
-The stage checks the merge-base out in a scratch git worktree, installs what that commit's lockfile
+The stage checks the merge-base out in scratch git worktrees (a second one only where a test passes in
+the first, to try it again without the snapshots the first run wrote), installs what that commit's lockfile
 says (without install scripts, which could rewrite the git hooks and config the worktree shares with
 your checkout), copies in the spec files the change adds or edits (untracked ones too, each with its
-`__snapshots__` file), runs them there, and removes the worktree. It judges the tests that Bun's
+`__snapshots__` file), runs them there, and removes the worktrees. It judges the tests that Bun's
 reporter lists here and not on the base, by file and full `describe` path:
 
 - **failed there**: good.
@@ -181,9 +182,12 @@ What it cannot tell:
   the link is removed, so that nothing is written through it.
 - The tests that run there share the repository's git config, hooks and refs, as in any worktree: one
   that changes those of the repository it runs in changes yours, as it does under `bun test`.
+- They run as you, too. Where the temp root is inside the project, one that removes its worktree's
+  `.git` and then runs git reaches your repository. The stage itself runs no git command in there.
 - Submodules are not initialised there: a test that needs one counts as failed or not loaded.
 - `it.failing` behind a destructuring (`const { failing } = it`) or a conditional alias is not
-  recognised, and is judged by what Bun reports: the wrong way round.
+  recognised, nor is `.failing` on a wrapper of your own that is not named `it` or `test`. It is
+  judged by what Bun reports: the wrong way round.
 - A file the change adds for `toMatchFileSnapshot` is not copied, so the test is not judged.
 - In a file with a `.only`, Bun lists the focused tests alone.
 - It runs plain `bun test`, without the arguments of a `test` stage of your own.

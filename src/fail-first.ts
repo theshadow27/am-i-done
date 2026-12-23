@@ -120,17 +120,29 @@ const NO_SNAPSHOT = /snapshot creation is disabled in CI|Inline snapshot matcher
 export async function failingLines(file: string, code: string, parser: () => Promise<Parser>): Promise<Set<number>> {
   const lines = new Set<number>();
   if (!code.includes("failing")) return lines;
+  const tests = new Set(["it", "test"]);
   const aliases = new Set<string>();
+  const isTest = (node: TSESTree.Node): boolean => {
+    if (node.type === "Identifier") return tests.has(node.name);
+    if (node.type === "CallExpression") return isTest(node.callee);
+    if (node.type === "TSAsExpression" || node.type === "TSNonNullExpression") return isTest(node.expression);
+    // `bun.it`, of a namespace import, and `it.only`.
+    return node.type === "MemberExpression" && (isTest(node.property) || isTest(node.object));
+  };
   const isFailing = (node: TSESTree.Node): boolean => {
     if (node.type === "CallExpression") return isFailing(node.callee);
     if (node.type === "TaggedTemplateExpression") return isFailing(node.tag);
     if (node.type === "Identifier") return aliases.has(node.name);
     if (node.type !== "MemberExpression") return false;
-    return (node.property.type === "Identifier" && node.property.name === "failing") || isFailing(node.object);
+    const named = node.property.type === "Identifier" && node.property.name === "failing";
+    return (named && isTest(node.object)) || isFailing(node.object);
   };
   walk((await parse(file, code, await parser())).program, (node) => {
-    if (node.type === "VariableDeclarator" && node.id.type === "Identifier" && node.init && isFailing(node.init))
-      aliases.add(node.id.name);
+    if (node.type === "ImportSpecifier" && isTest(node.imported)) tests.add(node.local.name);
+    if (node.type === "VariableDeclarator" && node.id.type === "Identifier" && node.init) {
+      if (isFailing(node.init)) aliases.add(node.id.name);
+      else if (isTest(node.init)) tests.add(node.id.name);
+    }
     const first = node.type === "CallExpression" && isFailing(node.callee) ? node.arguments[0] : undefined;
     if (first !== undefined) lines.add(first.loc.start.line);
   });
@@ -281,16 +293,20 @@ async function install(tree: string, project: string, options: FailFirstOptions)
   if (!r.ok) throw new Error(`the base's dependencies could not be installed:\n${r.output}`);
 }
 
-/** Copy the change's specs into the base tree, each with the snapshot file Bun keeps for it. */
+/**
+ * Give the base tree the change's specs, each with the snapshot file Bun keeps for it, or without one
+ * where the change has none: an added test would be compared with what the base's file says.
+ */
 function copySpecs(root: string, tree: string, project: string, specs: readonly ChangedSpec[]): void {
   for (const { path } of specs) {
     for (const file of [path, join(dirname(path), "__snapshots__", `${basename(path)}.snap`)]) {
-      if (!existsSync(join(root, file))) continue;
+      const from = join(root, file);
       const to = join(project, file);
+      if (!existsSync(from) && !existsSync(to)) continue;
       ownDirectory(tree, dirname(to));
       // A copy onto a symlink writes to what it points at.
       rmSync(to, { recursive: true, force: true });
-      copyFileSync(join(root, file), to);
+      if (existsSync(from)) copyFileSync(from, to);
     }
   }
 }

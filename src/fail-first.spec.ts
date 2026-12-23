@@ -456,6 +456,18 @@ it("vacuous", () => {});
       ...file,
     ]);
   });
+
+  it("is not judged by the base's snapshot file when the change deletes that", async () => {
+    const snap = "__snapshots__/a.spec.ts.snap";
+    const root = repo({
+      "a.spec.ts": `${BUN}it("old", () => {});\n`,
+      [snap]: "// Bun Snapshot v1, https://bun.sh/docs/test/snapshots\n\nexports[`new 1`] = `2`;\n",
+    });
+    rmSync(join(root, snap));
+    write(root, { "a.spec.ts": `${BUN}it("old", () => {});\nit("new", () => expect(1).toMatchSnapshot());\n` });
+    const result = await runFailFirst(options(root), config());
+    expect(result.output).toContain("  a.spec.ts:3 new (it has no snapshot there)");
+  });
 });
 
 describe("what keeps it from judging fails, in report mode too", () => {
@@ -615,7 +627,10 @@ describe("didNotLoad", () => {
 describe("failingLines", () => {
   it("finds every form of it.failing where Bun puts its cases, and nothing that only mentions one", async () => {
     using dir = tmpDir("failing-");
-    const source = `${BUN}const title = "variable";
+    const source = `${BUN}import * as bun from "bun:test";
+import { it as spec } from "bun:test";
+const title = "variable";
+const same = it;
 const known = it.failing;
 it.failing("failing: literal", () => {});
 it.failing(\`failing: \${title}\`, () => {});
@@ -635,6 +650,12 @@ it.failing.each\`
 \`("failing: table", () => {});
 describe("d", () => { it.failing("failing: nested", () => {}); });
 known("failing: alias", () => {});
+spec.failing("failing: imported by another name", () => {});
+same.failing("failing: on an alias", () => {});
+bun.test.failing("failing: of a namespace", () => {});
+(it as any).failing("failing: cast", () => {});
+it.if(true).failing("failing: conditional", () => {});
+const job = { failing: (name: string) => it(name, () => {}) }; job.failing("plain, of something else");
 it("about it.failing", () => {});
 it("plain", () => {}); // was it.failing
 it("vacuous", () => {}); /* it.failing */
@@ -650,7 +671,7 @@ it.each([1])("plain each %d", () => {});
     Bun.spawnSync(argv, { cwd: dir.path, stdout: "ignore", stderr: "ignore" });
     const cases = parseJunit(readFileSync(dir.join("out.xml"), "utf8")).get("f.spec.ts")?.cases ?? [];
     // Bun 1.4 takes the heading of a table for a row.
-    expect(cases.length).toBeGreaterThanOrEqual(14);
+    expect(cases.length).toBeGreaterThanOrEqual(20);
     for (const parser of ["oxc", "typescript"] as const) {
       const lines = await failingLines("f.spec.ts", source, async () => parser);
       const found = cases.filter((c) => lines.has(c.line)).map((c) => c.path.at(-1));
