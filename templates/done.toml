@@ -11,6 +11,10 @@ recommended = true # bun-version, typecheck, lint, bun-lint, bun-fmt, rules, tes
 dirs = ["scripts/stages"] # this project's *.stage.ts
 # modes = { lint = ["default", "ci"] }   # a built-in stage's modes, in place of its own
 # skip = [{ id = "lint", reason = "<why>, until #<issue>" }]
+# [stages.fail-first] # a test a change adds must fail on the base ref; off by default
+# enabled = true
+# base = "origin/main"
+# mode = "report" # or "fail"
 
 [rules]
 recommended = true # the built-in rules (doing-it-wrong --list)
