@@ -38,8 +38,6 @@ describe("parseRecord", () => {
     expect(parseRecord(`${"text\n".repeat(8)}> **Disposition:** PASS\n> ${head}`)).toBeUndefined();
     expect(parseRecord("The disposition: unclear. My decision is to wait.")).toBeUndefined();
     expect(parseRecord("> __Disposition:__ PASS\n\n`Decision: merge` is the form.")).toBeUndefined();
-    for (const word of ["e.g.", "i.e.", "Note.", "OK.", "mix)"])
-      expect(parseRecord(`${word} Disposition: PASS`)).toBeUndefined();
     expect(parseRecord(`Start it with \`**Disposition:** PASS\`.`)).toBeUndefined();
     for (const fence of ["```", "~~~~"])
       expect(parseRecord(`Like this:\n${fence}md\n**Disposition:** PASS\n${head}\n${fence}\nthanks`)).toBeUndefined();
@@ -55,18 +53,68 @@ describe("parseRecord", () => {
     expect(parseRecord(body)).toMatchObject({ kind: "review", disposition: "PASS" });
   });
 
+  // One rule, so one table: what may stand before a verdict, and what makes the line ordinary text.
+  const PASSED = `**Disposition:** PASS\n${head}\n\n`;
+  it.each([
+    "Disposition: CHANGES_REQUESTED",
+    "disposition : CHANGES_REQUESTED",
+    "__Disposition:__ CHANGES_REQUESTED",
+    "__Disposition__: CHANGES_REQUESTED",
+    "- __Disposition:__ CHANGES_REQUESTED",
+    "+ Disposition: CHANGES_REQUESTED",
+    "| Disposition: CHANGES_REQUESTED |",
+    "\tDisposition: CHANGES_REQUESTED",
+    "## <b>Decision</b> : merge",
+    "<p>Disposition<br>: CHANGES_REQUESTED",
+    "1. Disposition: CHANGES_REQUESTED",
+    "1) Disposition: CHANGES_REQUESTED",
+    "(1) Disposition: CHANGES_REQUESTED",
+    "(1). Disposition: CHANGES_REQUESTED",
+    "1.2. Disposition: CHANGES_REQUESTED",
+    "a. Disposition: CHANGES_REQUESTED",
+    "(B) Disposition: CHANGES_REQUESTED",
+    "iii) Decision: merge",
+    "xviii) Decision: merge",
+    "- [ ] Disposition: CHANGES_REQUESTED",
+    "- [x] Disposition: CHANGES_REQUESTED",
+    "- [X] Disposition: CHANGES_REQUESTED",
+    "1. (b) [X] Disposition: CHANGES_REQUESTED",
+    "\u2192 Disposition: CHANGES_REQUESTED",
+    '"Disposition: CHANGES_REQUESTED"',
+    "- > Disposition: CHANGES_REQUESTED",
+  ])("takes %j for a verdict, alone and below a pass", (line) => {
+    expect(parseRecord(line)).toMatchObject({ why: expect.stringContaining("must start") });
+    expect(parseRecord(PASSED + line)).toMatchObject({ why: expect.stringContaining("more than one") });
+  });
+
+  it.each([
+    "e.g. Disposition: PASS",
+    "i.e. Disposition: PASS",
+    "Note. Disposition: PASS",
+    "OK. Decision: merge",
+    "pass. Disposition: PASS",
+    "a. b. Disposition: PASS",
+    "A decision: we wait",
+    "The disposition: unclear",
+    "My decision is to wait",
+    "\u00c9. Disposition: PASS",
+    "Disposition PASS",
+    "Dispositions: PASS",
+    "> Disposition: PASS",
+    "  > - __Disposition:__ PASS",
+    "`Disposition: PASS`",
+    "- `Decision: merge` is the form",
+    "<!-- Disposition: PASS -->",
+  ])("takes %j for text, alone and below a pass", (line) => {
+    expect(parseRecord(line)).toBeUndefined();
+    expect(parseRecord(PASSED + line)).toMatchObject({ kind: "review", disposition: "PASS" });
+  });
+
   it.each([
     ["a record below eight lines of text", `${"text\n".repeat(8)}**Disposition:** PASS\n${head}`, "must start"],
     ["a mark inside a line", `My verdict: **Disposition:** CHANGES_REQUESTED`, "must start"],
     ["a record in a list item", `- **Disposition:** CHANGES_REQUESTED\n- **Head:** ${SHA}`, "must start"],
-    ["a record in a numbered list", `1. **Disposition:** CHANGES_REQUESTED\n2. **Head:** ${SHA}`, "must start"],
-    ["a number in parentheses", "(1) Disposition: CHANGES_REQUESTED", "must start"],
-    ["a lettered list", "a. **Disposition:** CHANGES_REQUESTED", "must start"],
-    ["a lettered list in a numbered one", "1. (b) [x] Disposition: CHANGES_REQUESTED", "must start"],
-    ["a roman list", "iii) Decision: merge", "must start"],
     ["other emphasis", `__Disposition:__ CHANGES_REQUESTED\n__Head:__ ${SHA}`, "must start"],
-    ["no emphasis", "Disposition: CHANGES_REQUESTED", "must start"],
-    ["bold tags in a heading", "## <b>Decision</b> : merge", "must start"],
     [
       "a second verdict in a list below a pass",
       `**Disposition:** PASS\n${head}\n\n- **Disposition:** CHANGES_REQUESTED\n- **Head:** ${SHA}`,

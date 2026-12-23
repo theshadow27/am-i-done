@@ -74,22 +74,17 @@ function withoutFences(lines: readonly string[]): string[] {
   return out;
 }
 
+/** What Markdown shows as something other than text: inline code, tags, check boxes and emphasis. */
+const MARKUP = /`[^`]*`|<[^<>]*>|\[[ x]\]|[*_~]/i;
+/** No word before the verdict: only signs, digits, and at most one list marker of a letter or a roman numeral. */
+const VERDICT = /^\P{L}*(?:(?:[a-z]|[ivx]+)[.)]\P{L}*)?(?:Disposition|Decision)\s*:/iu;
+
 /**
  * Whether a line gives a verdict, however it is written: `- __Disposition:__ PASS` does. Looser than what is
  * read as a record, so that a change request in another form is asked about and not skipped. Quotes and
- * inline code only show one. A list may be lettered or roman, but one such marker is all a line has: "e.g." is
- * two, and "Note." is none.
+ * inline code only show one.
  */
-function givesVerdict(line: string): boolean {
-  if (/^\s*>/.test(line)) return false;
-  const text = line.replace(/`[^`]*`|[*_~]/g, "");
-  const start = /^(?:[\s+#|-]|\(?\d+[.)]|\[[ x]\]|<[^<>]*>)*/;
-  const rest = text
-    .replace(start, "")
-    .replace(/^\(?(?:[a-z]|[ivx]{2,5})[.)]/i, "")
-    .replace(start, "");
-  return /^(?:Disposition|Decision)(?:\s|<[^<>]*>)*:/i.test(rest);
-}
+const givesVerdict = (line: string) => !/^\s*>/.test(line) && VERDICT.test(line.split(MARKUP).join(""));
 
 /** The record a comment holds, or `undefined` when it is an ordinary comment. */
 export function parseRecord(body: string): Review | Decision | Malformed | undefined {
