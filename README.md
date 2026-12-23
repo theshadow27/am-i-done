@@ -79,6 +79,7 @@ Stages, in an order derived from what each declares. The built-ins load where th
 | `typecheck`   | `bun check --no-script`                                                        | there is a `tsconfig.json`    |
 | `rules`       | the rule engine (below)                                                        | always                        |
 | `test`        | `bun test`                                                                     | not in `pre-commit`           |
+| `fail-first`  | tests the change adds, on the base ref, where they must fail (below)           | opted in; `pre-push`, `ci`    |
 
 A built-in whose tool is missing is left out, and every run says so (`left out: typecheck (no
 tsconfig.json)`); one named in `[stages] load` must have its tool. `bun lint` is Bun 1.5; a job
@@ -130,6 +131,72 @@ included), plus any project-local test preload, Bun's version, the lockfile, `bu
 a file a spec reads without importing it (a fixture opened with `fs`), which is why it is off by
 default. It never applies in CI, nor when the stage has arguments of its own, nor when
 `bunfig.toml` measures coverage, which needs the whole suite.
+
+### Fail first (opt-in)
+
+A test written for a change should fail without it. One that already passes on the base ref tests
+something that was true before, and tells the reviewer nothing about the change.
+
+```toml
+[stages.fail-first]
+enabled = true
+base = "origin/main" # compared through the merge-base
+mode = "report"      # a test that passes there is a warning; "fail": it fails the stage
+```
+
+The stage checks the merge-base out in scratch git worktrees (a second one only where a test passes in
+the first, to try it again without the snapshots the first run wrote), installs what that commit's lockfile
+says (without install scripts, which could rewrite the git hooks and config the worktree shares with
+your checkout), copies in the spec files the change adds or edits (untracked ones too, each with its
+`__snapshots__` file), runs them there, and removes the worktrees. It judges the tests that Bun's
+reporter lists here and not on the base, by file and full `describe` path:
+
+- **failed there**: good.
+- **passed there**: "passes without the change".
+- **did not load there**: an import the change creates does not resolve, or the file has an error.
+  The assertions were never tried, so this is counted on its own, and is not a violation.
+- **not run there**: skipped, a todo, or behind a hook that threw.
+- **not found there**: the file loaded, and its report does not have the test (a name that holds the
+  checkout's path, a test registered only when some file exists). `mode = "fail"` fails on this too.
+- **not judged**: the test shares its name with one the base has, the base's own version of the file
+  did not load, it is an `it.failing`, which passes by failing, or it has no snapshot to compare
+  with there.
+
+It runs in `pre-push` and `ci`, after `test`. What stops it from judging fails it in either mode: a
+base that is not there, a base whose dependencies do not install, a changed spec that does not load
+here. A shallow CI clone has no base: set `fetch-depth: 0` on `actions/checkout`. No changed specs is
+a pass that says so. A changed spec that `bun test` would not run here (outside `[test] root`, under
+`pathIgnorePatterns`, another runner's) is left alone, and the output says so.
+
+What it cannot tell:
+
+- A test whose body changed is not judged: a tightened assertion looks the same as a refactor.
+- A renamed test counts as added, as does one moved to another file, and one whose name differs
+  between checkouts (it holds a path, a date or a random value). A renamed file does not, where
+  git sees the rename (an uncommitted one needs `git mv`). Renames are why `report` is the default.
+- Only specs and their snapshots are copied. A test that fails there for want of a changed fixture or
+  helper counts as failed; one that imports a new helper counts as not loaded.
+- Files git ignores are absent there: `.env.test`, generated code, build output. A test that needs
+  one counts as failed or not loaded.
+- A base whose dependencies need their install scripts (a native module built on install) lacks what
+  those make, with the same effect. So does a base with a symlink that leads out of the repository:
+  the link is removed, so that nothing is written through it.
+- The tests that run there share the repository's git config, hooks and refs, as in any worktree: one
+  that changes those of the repository it runs in changes yours, as it does under `bun test`.
+- They run as you, too. Where the temp root is inside the project, one that removes its worktree's
+  `.git` and then runs git reaches your repository. The stage itself runs no git command in there.
+- Submodules are not initialised there: a test that needs one counts as failed or not loaded.
+- `it.failing` behind a destructuring (`const { failing } = it`) or a conditional alias is not
+  recognised, nor is `.failing` on a wrapper of your own that is not named `it` or `test`. It is
+  judged by what Bun reports: the wrong way round.
+- A file the change adds for `toMatchFileSnapshot` is not copied, so the test is not judged. One kept
+  outside the repository is not cleared between the two worktrees: the first run writes it, the
+  second finds it, and the test counts as passing there.
+- In a file with a `.only`, Bun lists the focused tests alone.
+- It runs plain `bun test`, without the arguments of a `test` stage of your own.
+- A test that blocks the process there (a loop the change fixes) holds the stage to its time limit.
+- `[test.reporter] junit` in bunfig.toml overrides the report it reads, so it refuses to run: pass
+  `--reporter=junit --reporter-outfile=<path>` to `bun test` instead.
 
 ## Stages
 
@@ -360,6 +427,11 @@ load = []                          # exactly these built-ins, instead of all
 skip = []                          # [{ id = "lint", reason = "… (#123)" }]
 dirs = ["scripts/stages"]
 # modes = { lint = ["default", "ci"] }  # a built-in's modes, in place of its own
+
+[stages.fail-first]
+enabled = false                    # see Fail first above
+base = "origin/main"
+mode = "report"                    # "fail"
 
 [rules]
 recommended = true
