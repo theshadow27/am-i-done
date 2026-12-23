@@ -25,30 +25,55 @@ function write(root: string, files: Files): void {
   }
 }
 
-const IDENTITY = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
-
 function git(root: string, ...args: string[]): string {
-  const out = gitIn(root).run([...IDENTITY, ...args]);
+  const out = gitIn(root).run(args);
   if (out === undefined) throw new Error(`git ${args.join(" ")} failed`);
   return out;
 }
 
-function commit(root: string, message: string): void {
-  git(root, "add", "-A");
-  git(root, "commit", "-q", "--allow-empty", "-m", message);
-}
-
-/** A repository whose `origin/main` holds `files`. */
-function repo(files: Files): string {
+/**
+ * A repository whose `origin/main` holds `files` and `links`. Each test makes one, and a git process
+ * is slow on a loaded machine, so what is only a file under `.git` is written as one.
+ */
+function repo(files: Files, links: Files = {}): string {
   const root = scope.dir("repo-");
-  git(root, "init", "-q", "-b", "work");
-  write(root, files);
-  commit(root, "base");
-  git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+  write(root, {
+    ...files,
+    ".git/HEAD": "ref: refs/heads/work\n",
+    ".git/config":
+      "[core]\n\trepositoryformatversion = 0\n[user]\n\tname = t\n\temail = t@example.com\n[commit]\n\tgpgsign = false\n",
+  });
+  for (const dir of ["objects", "refs", "hooks"]) mkdirSync(join(root, ".git", dir));
+  for (const [path, target] of Object.entries(links)) symlinkSync(target, join(root, path));
+  commit(root);
+  write(root, { ".git/refs/remotes/origin/main": readFileSync(join(root, ".git/refs/heads/work"), "utf8") });
   return root;
 }
 
-const worktrees = (root: string) => git(root, "worktree", "list").split("\n").length;
+function commit(root: string): void {
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "x");
+}
+
+/** package.json and the lockfile of a project whose one dependency is its own `dep` folder. */
+const withDep = (manifest: object = {}, lock: object = {}): Files => {
+  const project = { name: "p", dependencies: { dep: "file:./dep" } };
+  return {
+    "package.json": JSON.stringify({ ...project, ...manifest }),
+    "bun.lock": JSON.stringify({
+      lockfileVersion: 1,
+      workspaces: { "": project },
+      ...lock,
+      packages: { dep: ["dep@file:dep", {}] },
+    }),
+  };
+};
+
+/** What `git worktree list` lists: the repository, and an entry in here for each other tree. */
+const worktrees = (root: string) => {
+  const entries = join(root, ".git/worktrees");
+  return 1 + (existsSync(entries) ? readdirSync(entries).length : 0);
+};
 const options = (root: string, signal = new AbortController().signal) => ({ root, env: process.env, signal });
 const config = (over: Partial<Parameters<typeof runFailFirst>[1]> = {}) => ({
   ...parseConfig("", "/").stages["fail-first"],
@@ -67,10 +92,10 @@ describe("a change with every kind of added test", () => {
     // The project is a folder of the repository, with a dependency that needs no network.
     root = repo({
       ".gitignore": "node_modules/\n.am-i-done/\n",
-      "pkg/done.toml": "[stages]\nload = ['fail-first']\n[stages.fail-first]\nenabled = true\n[run]\nstrip_env = []\n",
+      "pkg/done.toml": "",
       "pkg/dep/package.json": '{ "name": "dep", "version": "1.0.0", "main": "index.ts" }',
       "pkg/dep/index.ts": "export const zero = 0;\n",
-      "pkg/package.json": '{ "name": "p", "dependencies": { "dep": "file:./dep" } }',
+      ...Object.fromEntries(Object.entries(withDep()).map(([name, text]) => [`pkg/${name}`, text])),
       "pkg/src/sum.ts":
         'import { zero } from "dep";\nexport const sum = (a: number, b: number) => (b === zero ? a : 0);\n',
       "pkg/src/sum.spec.ts": `${SUM_SPEC}});\n`,
@@ -82,11 +107,6 @@ describe("a change with every kind of added test", () => {
       "pkg/src/exits.spec.ts": "process.exit(0);\n",
     });
     project = join(root, "pkg");
-    const install = Bun.spawnSync([process.execPath, "install"], { cwd: project, stdout: "ignore", stderr: "ignore" });
-    expect(install.exitCode).toBe(0);
-    commit(root, "lockfile");
-    git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
-
     git(root, "mv", "pkg/src/old-name.spec.ts", "pkg/src/new-name.spec.ts");
     git(root, "mv", "pkg/src/moved.spec.ts", "pkg/src/elsewhere.spec.ts");
     write(root, {
@@ -122,7 +142,7 @@ describe("a change with every kind of added test", () => {
       "pkg/src/exits.spec.ts": `${BUN}it("no longer exits", () => {});\n`,
       "pkg/src/fresh.ts": "export const fresh = 1;\n",
     });
-    commit(root, "the change");
+    commit(root);
     // Not committed, nor added.
     write(root, {
       "pkg/src/fresh.spec.ts": `${BUN}import { fresh } from "./fresh";\nit("uses the new module", () => expect(fresh).toBe(1));\n`,
@@ -179,43 +199,45 @@ describe("a change with every kind of added test", () => {
     expect(result.warnings?.at(-1)).toContain("src/type.spec.ts changed, but lists no tests here");
     expect(worktrees(root)).toBe(1);
   });
+});
+
+describe("the stage, as the gate runs it", () => {
+  const VACUOUS = { "a.spec.ts": `${BUN}it("a", () => {});\n` };
 
   it("acts on its own repository when a hook names another, even with nothing stripped from the environment", async () => {
     const decoy = repo({ "a.txt": "a" });
+    const root = repo({ "done.toml": "[stages.fail-first]\nenabled = true\n[run]\nstrip_env = []\n" });
+    write(root, VACUOUS);
     const before = readdirSync(join(decoy, ".git")).sort();
     const index = readFileSync(join(decoy, ".git/index"));
     const logger = recordingLogger();
     const env = { PATH: process.env["PATH"], GIT_DIR: join(decoy, ".git"), GIT_INDEX_FILE: join(decoy, ".git/index") };
-    const code = await amIDone(["--ci", "--only", "fail-first"], { cwd: project, env, console: logger, isTTY: false });
-    expect(logger.text()).toContain("passes without the change: src/sum.spec.ts:6 sum > vacuous");
+    const code = await amIDone(["--ci", "--only", "fail-first"], { cwd: root, env, console: logger, isTTY: false });
+    expect(logger.text()).toContain("passes without the change: a.spec.ts:2 a");
     expect(code).toBe(0);
     expect(readdirSync(join(decoy, ".git")).sort()).toEqual(before);
     expect(readFileSync(join(decoy, ".git/index"))).toEqual(index);
     expect(worktrees(root)).toBe(1);
   });
 
-  it("fails in mode fail, which the stage reads from done.toml", async () => {
-    using _ = { [Symbol.dispose]: () => void git(root, "checkout", "-q", "--", "pkg/done.toml") };
-    write(project, { "done.toml": '[stages.fail-first]\nenabled = true\nmode = "fail"\n' });
-    const result = await failFirst.command({ ...options(project) } as Parameters<typeof failFirst.command>[0]);
+  it("fails in mode fail, which it reads from done.toml, and is off until enabled", async () => {
+    const root = repo({ "done.toml": '[stages.fail-first]\nenabled = true\nmode = "fail"\n' });
+    write(root, VACUOUS);
+    const result = await failFirst.command({ ...options(root) } as Parameters<typeof failFirst.command>[0]);
     expect(result).toMatchObject({
       success: false,
-      error: expect.stringMatching(/^2 added test\(s\) passed there: passes without the change\n {2}→ .*assert what/),
+      error: expect.stringMatching(/^1 added test\(s\) passed there: passes without the change\n {2}→ .*assert what/),
     });
-    expect(await failFirst.enabled(project)).toBe(true);
+    expect(await failFirst.enabled(root)).toBe(true);
     using off = tmpDir();
     expect(await failFirst.enabled(off.path)).toBe("opt-in: [stages.fail-first] enabled = true");
   });
 
   it("says so when no spec changed", async () => {
-    git(root, "update-ref", "refs/remotes/origin/same", "HEAD");
-    const other = scope.dir("clean-");
-    git(root, "worktree", "add", "-q", "--detach", join(other, "w"));
-    expect(await runFailFirst(options(join(other, "w/pkg")), config({ base: "origin/same" }))).toEqual({
+    expect(await runFailFirst(options(repo({ "a.spec.ts": "" })), config())).toEqual({
       success: true,
-      output: expect.stringMatching(/^no specs added or changed since origin\/same \(\w{9}\)$/),
+      output: expect.stringMatching(/^no specs added or changed since origin\/main \(\w{9}\)$/),
     });
-    git(root, "worktree", "remove", "--force", join(other, "w"));
   });
 });
 
@@ -228,21 +250,17 @@ describe("installing the base", () => {
     const root = repo({
       ".gitignore": "node_modules/\n",
       "dep/package.json": JSON.stringify({ name: "dep", version: "1.0.0", scripts: { postinstall: script("dep") } }),
-      "package.json": JSON.stringify({
-        name: "p",
-        scripts,
-        dependencies: { dep: "file:./dep" },
-        trustedDependencies: ["dep"],
-      }),
+      ...withDep({ scripts, trustedDependencies: ["dep"] }, { trustedDependencies: ["dep"] }),
     });
-    const argv = [process.execPath, "install", "--ignore-scripts"];
-    expect(Bun.spawnSync(argv, { cwd: root, stdout: "ignore", stderr: "ignore" }).exitCode).toBe(0);
-    commit(root, "lockfile");
-    git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
-    write(root, { "a.spec.ts": `${BUN}import "dep/package.json";\nit("a", () => {});\n` });
+    write(root, {
+      "a.spec.ts": `${BUN}import "dep/package.json";\nit("a", () => {});\n`,
+      "node_modules/dep/package.json": '{ "name": "dep" }',
+    });
     const state = () => [readFileSync(join(root, ".git/config"), "utf8"), readdirSync(join(root, ".git/hooks")).sort()];
     const before = state();
-    expect((await runFailFirst(options(root), config())).output).toContain("1 passed there");
+    expect(await runFailFirst(options(root), config())).toMatchObject({
+      output: expect.stringContaining("1 passed there"),
+    });
     expect(existsSync(ran) ? readFileSync(ran, "utf8") : "").toBe("");
     expect(state()).toEqual(before);
   });
@@ -252,19 +270,16 @@ describe("a bunfig.toml that differs between the change and the base", () => {
   const VACUOUS = `${BUN}describe("sum", () => { it("vacuous", () => expect(1).toBe(1)); });\nit("fails", () => expect(1).toBe(2));\n`;
   const failMode = (root: string) => runFailFirst(options(root), config({ mode: "fail" }));
 
-  it("does not hide a vacuous test, whichever side sends the report into another shape", async () => {
-    const shape = "[test]\nrerunEach = 2\n[test.reporter]\njunitSuites = 'flat'\n";
-    const here = repo({ "bunfig.toml": "" });
-    write(here, { "a.spec.ts": VACUOUS, "bunfig.toml": shape });
-    const there = repo({
-      "bunfig.toml": `${shape}[test]\npathIgnorePatterns = ["**"]\n`.replace("\n[test]\npath", "\npath"),
-    });
-    write(there, { "a.spec.ts": VACUOUS, "bunfig.toml": "" });
-    for (const root of [here, there]) {
-      const result = await failMode(root);
-      expect(result.error).toStartWith("1 added test(s) passed there");
-      expect(result.output).toStartWith("2 test(s) added");
-    }
+  const SHAPE = "[test]\nrerunEach = 2\npathIgnorePatterns = ['nothing/**']\n[test.reporter]\njunitSuites = 'flat'\n";
+  it.each([
+    ["the change", "", SHAPE],
+    ["the base", SHAPE.replace("nothing/", ""), ""],
+  ])("does not hide a vacuous test when %s sends the report into another shape", async (_, there, here) => {
+    const root = repo({ "bunfig.toml": there });
+    write(root, { "a.spec.ts": VACUOUS, "bunfig.toml": here });
+    const result = await failMode(root);
+    expect(result.error).toStartWith("1 added test(s) passed there");
+    expect(result.output).toStartWith("2 test(s) added");
   });
 
   it("fails for a test the base's report does not have, though its file loaded", async () => {
@@ -273,7 +288,6 @@ describe("a bunfig.toml that differs between the change and the base", () => {
     const result = await failMode(root);
     expect(result.error).toStartWith("1 added test(s) not found there");
     expect(result.error).toContain("the same in every checkout");
-    expect((await runFailFirst(options(root), config())).warnings?.[0]).toContain("1 not found there");
   });
 });
 
@@ -306,13 +320,6 @@ describe("a base with symlinks", () => {
         .sort()
         .map((path) => [path, readFileSync(join(outside, path), "utf8")]);
     const before = contents();
-    const root = scope.dir("links-");
-    git(root, "init", "-q", "-b", "work");
-    write(root, {
-      "dep/package.json": '{ "name": "dep", "version": "1.0.0" }',
-      "package.json": '{ "name": "p", "dependencies": { "dep": "file:./dep" } }',
-      "lib.ts": "export const one = 1;\n",
-    });
     const links = {
       "a.spec.ts": join(outside, "a.spec.ts"),
       __snapshots__: outside,
@@ -322,9 +329,14 @@ describe("a base with symlinks", () => {
       "within.spec.ts": "lib.ts",
       folder: "dep",
     };
-    for (const [path, target] of Object.entries(links)) symlinkSync(target, join(root, path));
-    commit(root, "base");
-    git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+    const root = repo(
+      {
+        "dep/package.json": '{ "name": "dep", "version": "1.0.0" }',
+        "lib.ts": "export const one = 1;\n",
+        ...withDep(),
+      },
+      links,
+    );
     for (const path of Object.keys(links)) rmSync(join(root, path));
     const spec = `${BUN}it("snapshot", () => expect(1).toMatchSnapshot());\n`;
     const snapshot = "// Bun Snapshot v1, https://bun.sh/docs/test/snapshots\n\nexports[`snapshot 1`] = `1`;\n";
@@ -341,20 +353,18 @@ describe("a base with symlinks", () => {
     expect(contents()).toEqual(before);
     expect(result.output).toContain("3 passed there");
     // What these two held on the base was outside the repository, so what they add is not known.
+    const why = "it was a symlink to a file outside the repository, or to none";
     expect(result.output).toContain("2 not judged\n  a.spec.ts:2 snapshot");
+    expect(result.output).toContain(
+      `absent.spec.ts:2 absent (the base's own version of the file lists no tests: ${why})`,
+    );
   });
 
   it("keeps a link that stays inside the repository, with the temp root itself behind a link", async () => {
-    const root = scope.dir("inward-");
-    git(root, "init", "-q", "-b", "work");
-    write(root, {
-      "done.toml": "[stages.fail-first]\nenabled = true\n",
-      "real/one.ts": "export const one = 1;\n",
-    });
-    symlinkSync("real", join(root, "folder"));
-    symlinkSync("real/one.ts", join(root, "file.ts"));
-    commit(root, "base");
-    git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+    const root = repo(
+      { "done.toml": "[stages.fail-first]\nenabled = true\n", "real/one.ts": "export const one = 1;\n" },
+      { folder: "real", "file.ts": "real/one.ts" },
+    );
     write(root, {
       "a.spec.ts": `${BUN}import { one } from "./folder/one";\nimport { one as same } from "./file";\nit("a", () => expect(one).toBe(same));\n`,
     });
@@ -368,7 +378,11 @@ describe("a base with symlinks", () => {
 });
 
 describe("an added snapshot test", () => {
-  it("is not judged while it has no snapshot, and is once it has one", async () => {
+  const { CI: _, ...local } = process.env;
+  it.each([
+    ["locally", local, "passed"],
+    ["in CI", { ...local, CI: "true" }, "failed"],
+  ])("is not judged %s while it has no snapshot, and is once it has one", async (_, env, seesNoCi) => {
     const root = repo({ "a.txt": "a" });
     write(root, {
       "a.spec.ts": `${BUN}it("new", () => expect(1).toMatchSnapshot());
@@ -382,20 +396,16 @@ it("sees no CI", () => expect(process.env["CI"]).toBeUndefined());
       // Its base has no snapshot file at all.
       "b.spec.ts": `${BUN}it("first", () => expect(1).toMatchSnapshot());\n`,
     });
-    const { CI: _, ...env } = process.env;
-    const local = await runFailFirst({ ...options(root), env }, config());
-    expect(local.output?.split("\n").slice(1)).toEqual([
-      "3 passed there: passes without the change",
-      "  a.spec.ts:4 kept",
-      "  a.spec.ts:5 kept inline",
-      "  a.spec.ts:6 sees no CI",
-      "3 not judged",
+    const result = await runFailFirst({ ...options(root), env }, config());
+    const lines = (result.output ?? "").split("\n");
+    const under = (outcome: string) => lines.slice(lines.findIndex((l) => l.includes(` ${outcome}`)) + 1);
+    expect(under("passed there").slice(0, 2)).toEqual(["  a.spec.ts:4 kept", "  a.spec.ts:5 kept inline"]);
+    expect(under(`${seesNoCi} there`)).toContain("  a.spec.ts:6 sees no CI");
+    expect(under("not judged")).toEqual([
       "  a.spec.ts:2 new (it has no snapshot yet)",
       "  a.spec.ts:3 new inline (it has no snapshot yet)",
       "  b.spec.ts:2 first (it has no snapshot yet)",
     ]);
-    const ci = await runFailFirst({ ...options(root), env: { ...env, CI: "true" } }, config());
-    expect(ci.output).toContain("3 not judged\n  a.spec.ts:2 new (");
   });
 });
 
@@ -414,13 +424,14 @@ describe("what keeps it from judging fails, in report mode too", () => {
     expect(missing).toContain('the base "origin/release" is not a commit here');
     expect(missing).toContain("fetch-depth: 0");
     git(root, "checkout", "-q", "--orphan", "alone");
-    commit(root, "unrelated");
+    write(root, { "a.txt": "unrelated" });
+    commit(root);
     expect(await failure(root)).toMatch(/share no commit here.*fetch-depth: 0/);
   });
 
   it("without advice meant for a test that passes there", async () => {
     const root = repo({ "done.toml": "[stages.fail-first]\nenabled = true\n[run]\nrerun = 'off'\n" });
-    git(root, "update-ref", "-d", "refs/remotes/origin/main");
+    rmSync(join(root, ".git/refs/remotes/origin/main"));
     const io = { cwd: root, env: { PATH: process.env["PATH"] }, console: recordingLogger(), isTTY: false };
     // Enabled is all it takes to load it.
     expect(await amIDone(["--ci", "--only", "fail-first"], io)).toBe(1);
@@ -428,15 +439,16 @@ describe("what keeps it from judging fails, in report mode too", () => {
     expect(io.console.text()).not.toContain("assert what this change does");
   });
 
-  it("a base whose dependencies do not install, a report sent elsewhere, a spec that ends the listing", async () => {
-    const root = repo({
-      "package.json": '{ "name": "p", "dependencies": { "dep": "file:./nowhere" } }',
-      "bun.lock": '{ "lockfileVersion": 1, "workspaces": { "": { "name": "p" } }, "packages": {} }',
-    });
+  it("a base whose dependencies do not install", async () => {
+    const root = repo(withDep({ dependencies: { dep: "file:./nowhere" } }));
     write(root, { "a.spec.ts": `${BUN}it("a", () => {});\n` });
     expect(await failure(root)).toContain("the base's dependencies could not be installed:\n");
     expect(worktrees(root)).toBe(1);
-    write(root, { "bunfig.toml": '[test.reporter]\njunit = "mine.xml"\n' });
+  });
+
+  it("a report sent elsewhere, and a spec that ends the listing or does not load", async () => {
+    const root = repo({ "a.txt": "a" });
+    write(root, { "bunfig.toml": '[test.reporter]\njunit = "mine.xml"\n', "a.spec.ts": "" });
     expect(await failure(root)).toContain("bunfig.toml sets [test.reporter] junit");
     expect(existsSync(join(root, "mine.xml"))).toBe(false);
     write(root, { "bunfig.toml": "", "a.spec.ts": "process.exit(0);\n" });
@@ -533,6 +545,7 @@ describe("resultOf", () => {
       "main",
       "report",
     );
+    expect(resultOf([verdict("missing")], [], "main", "report").warnings?.[0]).toContain("1 not found there");
     expect(many.warnings).toHaveLength(12);
     expect(many.warnings?.at(-1)).toBe("and 2 more that pass without the change (--verbose)");
   });
@@ -563,6 +576,12 @@ describe("d", () => { it.failing("failing: nested", () => {}); });
 known("failing: alias", () => {});
 it("about it.failing", () => {});
 it("plain", () => {}); // was it.failing
+it("vacuous", () => {}); /* it.failing */
+it.failing(
+  // The bug this waits for.
+  "failing: below a comment",
+  () => {},
+);
 it.each([1])("plain each %d", () => {});
 `;
     writeFileSync(dir.join("f.spec.ts"), source);
@@ -570,7 +589,7 @@ it.each([1])("plain each %d", () => {});
     Bun.spawnSync(argv, { cwd: dir.path, stdout: "ignore", stderr: "ignore" });
     const cases = parseJunit(readFileSync(dir.join("out.xml"), "utf8")).get("f.spec.ts")?.cases ?? [];
     // Bun 1.4 takes the heading of a table for a row.
-    expect(cases.length).toBeGreaterThanOrEqual(12);
+    expect(cases.length).toBeGreaterThanOrEqual(14);
     for (const parser of ["oxc", "typescript"] as const) {
       const lines = await failingLines("f.spec.ts", source, async () => parser);
       const found = cases.filter((c) => lines.has(c.line)).map((c) => c.path.at(-1));

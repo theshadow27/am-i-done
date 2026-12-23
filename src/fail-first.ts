@@ -290,10 +290,10 @@ function copySpecs(root: string, tree: string, project: string, specs: readonly 
 /** The commit this change starts from. */
 export function mergeBase(root: string, base: string): string {
   const git = gitIn(root);
-  if (git.run(["rev-parse", "--git-dir"]) === undefined)
-    throw new Error(`${root} is not in a git repository, so there is no base to compare with`);
   const fix = "a shallow clone lacks it: in CI, set fetch-depth: 0 on actions/checkout";
   const commit = git.run(["rev-parse", "--verify", "--quiet", `${base}^{commit}`]);
+  if (commit === undefined && git.run(["rev-parse", "--git-dir"]) === undefined)
+    throw new Error(`${root} is not in a git repository, so there is no base to compare with`);
   if (commit === undefined)
     throw new Error(
       `the base "${base}" is not a commit here. Fetch it (${fix}), or set [stages.fail-first] base in done.toml`,
@@ -428,14 +428,18 @@ async function runOnBase(
   ownDirectory(tree, project);
   refuseOwnReport(project, " on the base");
   await install(tree, project, options);
-  const existing = specs.flatMap((s) => s.before ?? []);
-  const before = await listCases(project, existing, "named", options);
+  const old = specs.flatMap((s) => s.before ?? []);
+  const present = old.filter((path) => existsSync(join(project, path)));
+  const before = await listCases(project, present, "named", options);
+  // A checkout has every file of its commit, but for the links scratchTree() removes and any that lead nowhere.
+  const loadError = "it was a symlink to a file outside the repository, or to none";
+  for (const path of old) if (!present.includes(path)) before.set(path, { cases: [], loadError });
   copySpecs(root, tree, project, specs);
 
   const verdicts: Verdict[] = [];
   for (const spec of specs) {
-    const old = spec.before === undefined ? undefined : before.get(spec.before);
-    const { added, unknown } = addedCases(spec.path, here.get(spec.path) as FileReport, old);
+    const was = spec.before === undefined ? undefined : before.get(spec.before);
+    const { added, unknown } = addedCases(spec.path, here.get(spec.path) as FileReport, was);
     const source = readFileSync(join(root, spec.path), "utf8");
     const parser = async () => chooseParser((await loadConfig(root)).rules.parser, root);
     const lines = added.length === 0 ? new Set() : await failingLines(spec.path, source, parser);
