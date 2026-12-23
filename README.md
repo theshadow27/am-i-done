@@ -576,6 +576,7 @@ every commit. It runs typecheck, lint, the architecture rules and the tests.
 **A merge gate.** `am-i-done review-status <pr>` says whether a pull request may merge. It needs all of:
 
 - a passing review of the head commit, posted as a comment by someone who can write to the repository
+- no reviewer whose last review requests changes, whoever else has passed it
 - every check in `[review] checks` succeeded, and no other check failed or still running
 - no open review threads, not a draft, and not behind the base branch
 - no GitHub review by someone who can write still requesting changes, and no other open pull request with
@@ -589,15 +590,33 @@ A review is a comment that starts like this. `review-pr --post` in this reposito
 **Head:** `<full commit SHA>`
 **Base:** `main`
 **Material:** 2
+**Reviewer:** claude
 ```
 
 The other dispositions are `PASS`, and `NO_VERDICT` for a review that failed: it allows nothing and is not a
-change request. `**Material:**`, the number of blocking issues, is optional. When change requests on two
+change request. `**Material:**`, the number of blocking issues, is optional. When one reviewer's change requests on two
 commits in a row do not bring that number down, the verdict is `decide`: more rounds are not settling it. A maintainer can overrule a review with `**Decision:** merge`, the same `**Head:**` and `**Base:**`
 lines, and a reason. It covers that commit only, and never the checks. The record must be the first thing in
 its comment, below at most a heading. One further down, or a line that starts
-with `Disposition:` or `Decision:` in any other form, gives `decide`, unless it is quoted or in a code block. Editing one voids it, even if it no longer looks like a record, since others can edit a comment that still
+with `Disposition:`, `Decision:` or `Verdict:` in any other form, gives `decide`, unless it is quoted or in a code block. Editing one voids it, even if it no longer looks like a record, since others can edit a comment that still
 shows its author's name: post a new one. Deleting one leaves no trace, and the record before it counts again.
+
+`**Reviewer:**` says whose verdict it is, by one name or several with commas. Each reviewer's last record counts:
+
+- A pass replaces the same reviewer's change request, on the same commit too. It never replaces another's.
+- Who requested changes has to pass a later commit, or the same one. A pass of an older commit does not take back a
+  change request on the head.
+- Who passed an earlier commit need not read the head again, as long as one reviewer passes it.
+- Records without the line count as one reviewer for each person who posts them. Their change request on an earlier
+  commit gives way to any later review of the head.
+
+The name is taken at its word: whoever can write to the repository can post for any reviewer, as they can post a
+decision. Comments by anyone else are not read at all.
+
+A change request that is not a record (`Verdict: CHANGES_REQUESTED` in a comment written by hand, say) gives
+`decide`. If it names the head's commit, or no commit that is known here, no review settles it, since nothing says
+whose it is: that takes a decision, or posting it as a record and deleting it. If it names only other commits, a
+later review of the head settles it.
 
 Every check on the head counts, two with one name included. Only rerunning a workflow's job replaces its result: a
 failure in an earlier run of the workflow stands until that run is rerun, or a commit is pushed. Of the results an

@@ -102,12 +102,17 @@ export async function readPull(gh: Gh, repo: string, pr: number): Promise<PullSt
     base: pull.baseRefName,
     open: pull.state === "OPEN",
     draft: pull.isDraft,
-    comments: comments.map((c) => ({
-      body: c.body,
-      trusted: person(c.author).some((login) => writers.has(login)),
-      voided: c.lastEditedAt !== null && (parseRecord(c.body) !== undefined || wasRecord(c)),
-      createdAt: c.createdAt,
-    })),
+    comments: comments.map((c) => {
+      const voided = c.lastEditedAt !== null && (parseRecord(c.body) !== undefined || wasRecord(c));
+      return {
+        body: c.body,
+        author: c.author?.login ?? "",
+        trusted: person(c.author).some((login) => writers.has(login)),
+        voided,
+        earlier: voided ? (c.userContentEdits?.nodes ?? []).flatMap(({ diff }) => diff ?? []) : [],
+        createdAt: c.createdAt,
+      };
+    }),
     // All of them. When a workflow's job is rerun, GitHub's rollup leaves out the attempt it replaced and keeps
     // other jobs of the same name, so two entries are two jobs and neither says anything about the other. Of an
     // app's checks it keeps the newest of each name, as for a required check: the app has corrected itself.

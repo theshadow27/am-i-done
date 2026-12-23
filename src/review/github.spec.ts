@@ -97,7 +97,12 @@ describe("readPull", () => {
       base: "release/1",
       open: true,
       draft: false,
-      comments: [{ body: "hi", trusted: false, voided: false, createdAt: "2026-01-01T00:00:00Z" }],
+      comments: [
+        {
+          ...{ body: "hi", author: "someone", trusted: false, voided: false, earlier: [] },
+          createdAt: "2026-01-01T00:00:00Z",
+        },
+      ],
       checks: [
         { name: "gate", conclusion: "SUCCESS" },
         { name: "deploy", conclusion: "" },
@@ -176,6 +181,16 @@ describe("readPull", () => {
     const pull = await readPull(gh, "example/repo", 7);
     expect(pull.comments.map((c) => c.voided)).toEqual([false, true, true, true, true, true, false, true]);
     expect(pull.comments.map((c) => c.trusted)).toEqual([true, true, true, true, true, true, true, false]);
+    expect(pull.comments.map((c) => c.earlier)).toEqual([
+      [],
+      ["hi", record],
+      ["never mind", record],
+      [],
+      [],
+      [],
+      [],
+      [record],
+    ]);
   });
 
   const levels: Record<string, string> = { writer: "write", owner: "admin", reader: "read" };

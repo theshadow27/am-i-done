@@ -9,14 +9,20 @@ const BOT = "review-bot";
 const policy = { checks: ["gate"], bots: [] };
 
 let clock = 0;
-const comment = (body: string, trusted = true) => ({
+const comment = (body: string, trusted = true, author = "owner") => ({
   body,
+  author,
   trusted,
   voided: false,
+  earlier: [] as string[],
   createdAt: new Date(Date.UTC(2026, 0, 1) + 1000 * clock++).toISOString(),
 });
 const review = (disposition: Disposition, sha: string, material: number) =>
   comment(reviewHeader(disposition, sha, "main", material).join("\n"));
+const by = (reviewer: string, disposition: Disposition, sha = HEAD) => {
+  const material = disposition === "CHANGES_REQUESTED" ? 1 : 0;
+  return comment(reviewHeader(disposition, sha, "main", material, reviewer.split(", ")).join("\n"));
+};
 const decision = (sha: string) =>
   comment(`**Decision:** merge\n**Head:** ${sha}\n**Base:** main\n\nThe finding is wrong.`);
 
@@ -203,6 +209,168 @@ describe("evaluate", () => {
   it("asks a person about a later change request written another way", () => {
     for (const body of ["__Disposition:__ CHANGES_REQUESTED", "- Disposition: CHANGES_REQUESTED"])
       expect(evaluate(pull({ comments: [review("PASS", HEAD, 0), comment(body)] }), policy).verdict).toBe("decide");
+  });
+
+  describe("with a change request written by hand", () => {
+    const pass = () => review("PASS", HEAD, 0);
+    const second = (at: string, verdict = "Verdict: CHANGES_REQUESTED") =>
+      comment(
+        `## Second review, round 2: someone, with a checkout of \`${at.slice(0, 7)}\`\n\n${verdict}\n\n**Material.** It throws.`,
+      );
+    const since = (before: string, at: string) =>
+      comment(
+        `## Second review: someone, the changes since \`${before.slice(0, 7)}\`, at \`${at.slice(0, 7)}\`\n\nVerdict: CHANGES_REQUESTED\n\n## Material\n\nIt throws.`,
+      );
+    const verdict = (...comments: PullState["comments"]) => evaluate(pull({ comments }), policy).verdict;
+
+    it("never allows a merge of the commit it is about, whatever review comes before or after it", () => {
+      expect(verdict(pass(), second(HEAD))).toBe("decide");
+      expect(verdict(pass(), since(OLD, HEAD))).toBe("decide");
+      expect(verdict(pass(), second(HEAD, "**VERDICT: CHANGES_REQUESTED**"))).toBe("decide");
+      expect(verdict(second(HEAD), pass())).toBe("decide");
+      expect(verdict(since(OLD, HEAD), pass())).toBe("decide");
+      expect(evaluate(pull({ comments: [second(HEAD), pass()] }), policy).reasons).toEqual([
+        "a change request on the head is not a record: it needs a decision",
+      ]);
+      expect(evaluate(pull({ comments: [second(OLD)] }), policy).reasons).toContain(
+        "a change request on another commit is not a record: it needs a later review of the head",
+      );
+    });
+
+    it("is about the head when it names no commit known here", () => {
+      expect(verdict(comment("Verdict: CHANGES_REQUESTED"), pass())).toBe("decide");
+      expect(verdict(second("3".repeat(40)), pass())).toBe("decide");
+    });
+
+    it("gives way to a decision, and to a later review of the head when it is about another commit", () => {
+      expect(verdict(second(HEAD), decision(HEAD))).toBe("merge");
+      expect(verdict(second(HEAD), decision(OLD), pass())).toBe("decide");
+      expect(verdict(pass(), second(OLD))).toBe("decide");
+      expect(verdict(second(OLD), pass())).toBe("merge");
+      expect(verdict(second(OLD), review("NO_VERDICT", HEAD, 0))).toBe("decide");
+      // A force push took the commit off the branch, but a record still names it.
+      const dropped = "3".repeat(40);
+      expect(verdict(review("PASS", dropped, 0), second(dropped), pass())).toBe("merge");
+    });
+
+    it("does nothing in a stranger's comment, or as ordinary text", () => {
+      expect(verdict(pass(), { ...second(HEAD), trusted: false })).toBe("merge");
+      expect(verdict(pass(), comment("The verdict: we wait for the changes requested upstream."))).toBe("merge");
+    });
+
+    it("counts one that was edited away", () => {
+      const away = { ...comment("never mind"), voided: true, earlier: ["never mind", second(HEAD).body] };
+      expect(verdict(away, pass())).toBe("decide");
+      const record = by("codex", "CHANGES_REQUESTED");
+      const edited = { ...by("codex", "PASS"), voided: true, earlier: [record.body] };
+      expect(verdict(edited, by("claude", "PASS"))).toBe("decide");
+      expect(verdict(edited, by("claude", "PASS"), by("codex", "PASS"))).toBe("merge");
+    });
+
+    it("asks a bot reviewer to look again", () => {
+      const seen = pull({ comments: [second(OLD), pass()], reviews: [{ login: BOT, sha: OLD }] });
+      expect(evaluate(seen, { ...policy, bots: [BOT] }).reasons).toEqual([
+        expect.stringContaining("since changes were requested"),
+      ]);
+    });
+  });
+
+  describe("with more than one reviewer", () => {
+    const result = (...comments: PullState["comments"]) => evaluate(pull({ comments }), policy);
+
+    it("does not let one's pass cover the other's change request, in either order", () => {
+      const waits = { verdict: "wait", reasons: ["codex requests changes"] };
+      expect(result(by("claude", "PASS"), by("codex", "CHANGES_REQUESTED"))).toMatchObject(waits);
+      expect(result(by("codex", "CHANGES_REQUESTED"), by("claude", "PASS"))).toMatchObject(waits);
+    });
+
+    it("lets a reviewer's later verdict on the same head replace its own", () => {
+      expect(result(by("codex", "CHANGES_REQUESTED"), by("codex", "PASS")).verdict).toBe("merge");
+      expect(result(by("codex", "PASS"), by("Codex", "CHANGES_REQUESTED")).verdict).toBe("wait");
+    });
+
+    it("does not let a review of another commit take back a change request on the head", () => {
+      const asked = by("codex", "CHANGES_REQUESTED");
+      const late = by("codex", "PASS", OLD);
+      expect(result(asked, late, by("claude", "PASS")).reasons).toEqual(["codex requests changes"]);
+      const unread = comment(`**Disposition:** CHANGES_REQUESTED\n**Head:** ${HEAD.slice(0, 7)}\n**Reviewer:** codex`);
+      expect(result(unread, late, by("claude", "PASS"))).toMatchObject({
+        verdict: "decide",
+        reasons: ["a change request by codex cannot be read: it needs their next review"],
+      });
+      expect(result(unread, by("codex", "PASS")).verdict).toBe("merge");
+    });
+
+    it("counts a change request on the head whatever branch it was read against", () => {
+      const release = comment(reviewHeader("CHANGES_REQUESTED", HEAD, "release", 1, ["codex"]).join("\n"));
+      expect(result(release, by("claude", "PASS")).reasons).toEqual(["codex requests changes"]);
+    });
+
+    it("takes the record of a run by several for each of them", () => {
+      const both = by("claude, codex", "CHANGES_REQUESTED");
+      expect(result(both, by("claude", "PASS")).reasons).toEqual(["codex requests changes"]);
+      expect(result(both, by("claude", "PASS"), by("codex", "PASS")).verdict).toBe("merge");
+    });
+
+    it("needs whoever requested changes on an earlier commit to pass a later one", () => {
+      const asked = by("codex", "CHANGES_REQUESTED", OLD);
+      expect(result(asked, by("claude", "PASS"))).toMatchObject({
+        verdict: "wait",
+        reasons: ["codex requested changes on 1111111 and has not passed a commit since"],
+      });
+      expect(result(asked, by("codex", "PASS")).verdict).toBe("merge");
+      const between = "3".repeat(40);
+      expect(result(asked, by("codex", "PASS", between), by("claude", "PASS")).verdict).toBe("merge");
+    });
+
+    it("lets an older pass stand beside a pass of the head, but not in place of one", () => {
+      expect(result(by("codex", "PASS", OLD), by("claude", "PASS")).verdict).toBe("merge");
+      expect(result(by("claude", "PASS"), by("codex", "PASS", OLD)).verdict).toBe("merge");
+      expect(result(by("claude", "PASS", OLD), by("codex", "PASS", OLD)).reasons).toEqual([
+        "the last review is of 1111111, the head is 2222222",
+      ]);
+    });
+
+    it("does not take a reviewer that failed for one that passed or withdrew", () => {
+      const failed = by("codex", "NO_VERDICT");
+      expect(result(by("claude", "PASS"), failed).reasons).toEqual(["codex reached no verdict"]);
+      expect(result(by("codex", "NO_VERDICT", OLD), by("claude", "PASS")).verdict).toBe("merge");
+      const asked = by("codex", "CHANGES_REQUESTED", OLD);
+      expect(result(asked, by("codex", "NO_VERDICT"), by("claude", "PASS")).verdict).toBe("wait");
+      expect(result(failed, by("codex", "PASS")).verdict).toBe("merge");
+    });
+
+    it("lets a decision settle them all, for that commit only", () => {
+      const asked = by("codex", "CHANGES_REQUESTED");
+      expect(result(asked, decision(HEAD))).toMatchObject({ verdict: "merge", reasons: ["decision of 2222222"] });
+      expect(result(by("claude", "PASS"), asked, decision(OLD)).verdict).toBe("wait");
+      expect(result(decision(HEAD), by("codex", "CHANGES_REQUESTED")).verdict).toBe("wait");
+    });
+
+    it("counts whether issues go down for each reviewer alone", () => {
+      const first = by("claude", "CHANGES_REQUESTED", OLD);
+      expect(result(first, by("claude", "PASS"), by("codex", "CHANGES_REQUESTED")).verdict).toBe("wait");
+      expect(result(first, by("codex", "PASS"), by("claude", "CHANGES_REQUESTED"))).toMatchObject({
+        verdict: "decide",
+        reasons: ["claude requests changes, and the count of material issues did not drop (1, then 1)"],
+      });
+    });
+
+    it("tells unnamed records apart by who posted them", () => {
+      const unnamed = (author: string, disposition: Disposition, sha = HEAD) => ({
+        ...review(disposition, sha, disposition === "PASS" ? 0 : 1),
+        author,
+      });
+      const waits = ["the last review requests changes"];
+      expect(result(unnamed("owner", "CHANGES_REQUESTED"), unnamed("writer", "PASS")).reasons).toEqual(waits);
+      expect(result(unnamed("owner", "CHANGES_REQUESTED"), by("claude", "PASS")).reasons).toEqual(waits);
+      expect(result(unnamed("owner", "CHANGES_REQUESTED"), unnamed("owner", "PASS")).verdict).toBe("merge");
+      // Nothing says who would have to come back, so a later review of the head settles an earlier commit's.
+      expect(result(unnamed("owner", "CHANGES_REQUESTED", OLD), unnamed("writer", "PASS")).verdict).toBe("merge");
+      expect(result(unnamed("writer", "PASS"), unnamed("owner", "CHANGES_REQUESTED", OLD)).reasons).toEqual([
+        "the last review is of 1111111, the head is 2222222",
+      ]);
+    });
   });
 
   it("gives a malformed record as the reason, not also that there is none", () => {

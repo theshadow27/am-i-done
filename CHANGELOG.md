@@ -16,6 +16,9 @@ behaviour.
 - New command `am-i-done review-status <pr>`: whether a pull request may merge. It needs a passing review of
   the head, the checks in `[review] checks`, no open threads and an up-to-date branch. A review recorded as
   `NO_VERDICT`, because the reviewer failed, allows nothing and is not a change request.
+- `review-status` counts each reviewer's last review: a record can say `**Reviewer:** <name>`, and one reviewer's
+  pass no longer covers another's change request. A change request written by hand (`Verdict: CHANGES_REQUESTED`)
+  is no longer passed over: it blocks until it is settled.
 - `init --review-gate` installs a workflow that sets the verdict as the `review-status` commit status, for
   pull requests into the default branch. It does without `pull_request_target`, which GitHub blocks in public
   repositories.
