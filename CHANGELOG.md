@@ -26,6 +26,14 @@ behaviour.
   of a child you started, and a process ending itself. `test-timeouts` leaves alone the pause between
   polls. `no-silent-default` leaves alone `?? []` returned from a `flatMap` callback.
 - The `specs-ran` sample finds spec files in any case, as `bun test` does (`a.Test.ts`).
+- The `no-large-files`, `privacy-guard` and `zone-matrix` samples work in a project that is not at the top
+  of its repository. If you copied one, copy it again:
+  - `no-large-files` passed every commit in such a project. It now checks the staged files under the project.
+  - `zone-matrix` did not see changes to tracked files in such a project. In any project it did not see a
+    changed file with non-ASCII letters in its name.
+  - `privacy-guard` checks the whole commit, files outside the project too, and reports those as `../file`.
+    With `diff.relative` set in git it had left them out. In any project it missed an added line that
+    starts with `++ `, and could name the wrong file when a name had non-ASCII letters.
 - A gate killed with SIGKILL as it starts its first stage command is much less likely to leave that
   command running.
 - Test classes: `[tests.unit]`, `[tests.integration]` and `[tests.e2e]` in done.toml each become a

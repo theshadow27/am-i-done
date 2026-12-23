@@ -82,6 +82,39 @@ describe("privacy-guard", () => {
     expect(await run(dir.path, "pre-commit")).toMatchObject({ success: false, output: "a.txt:2" });
   });
 
+  it("checks the whole commit from a project below the top of its repository", async () => {
+    using dir = repo();
+    const app = join(dir.path, "app");
+    mkdirSync(app);
+    writeFileSync(join(app, "before.txt"), "fine\n".repeat(20));
+    git(dir.path, "add", "-A");
+    git(dir.path, "commit", "-q", "-m", "app");
+    // Set by some people for their own reading; it would hide everything outside the project.
+    git(dir.path, "config", "diff.relative", "true");
+    git(app, "mv", "before.txt", "renamed.txt");
+    writeFileSync(join(app, "renamed.txt"), `${"fine\n".repeat(20)}${leak(NAME)}\n`);
+    writeFileSync(join(app, "two words.txt"), `${leak(NAME)}\n`);
+    writeFileSync(join(app, "é.txt"), `${leak(NAME)}\n`);
+    writeFileSync(join(dir.path, "outside.txt"), `${leak(NAME)}\n`);
+    git(dir.path, "add", "-A");
+    writeFileSync(join(app, "untracked.txt"), `${leak(NAME)}\n`);
+    expect(await run(app, "pre-commit")).toMatchObject({
+      success: false,
+      output: "renamed.txt:21\ntwo words.txt:1\né.txt:1\n../outside.txt:1",
+    });
+    expect(await run(app, "default")).toMatchObject({
+      success: false,
+      output: "renamed.txt:21\ntwo words.txt:1\né.txt:1",
+    });
+  });
+
+  it("reads an added line that looks like a diff header", async () => {
+    using dir = repo();
+    writeFileSync(join(dir.path, "a.txt"), `fine\n++ ${leak(NAME)}\n++ b/other.txt\n${leak(NAME)}\n`);
+    git(dir.path, "add", "-A");
+    expect(await run(dir.path, "pre-commit")).toMatchObject({ success: false, output: "a.txt:2\na.txt:4" });
+  });
+
   it("matches the home directory from HOME", async () => {
     using dir = repo();
     mkdirSync(join(dir.path, "d"));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { StageOptions } from "am-i-done";
@@ -71,6 +71,28 @@ describe("no-large-files", () => {
     writeFileSync(join(dir.path, "new.mp4"), "v");
     git(dir.path, "add", "-A");
     expect(await run(dir.path, "pre-commit")).toMatchObject({ success: false, output: "new.mp4: binary type" });
+  });
+
+  it("checks staged files of a project below the top of its repository", async () => {
+    using dir = repo();
+    const app = join(dir.path, "app");
+    mkdirSync(app);
+    writeFileSync(join(app, "old.zip"), "committed before");
+    writeFileSync(join(app, "before.zip"), "to be renamed");
+    git(dir.path, "add", "-A");
+    git(dir.path, "commit", "-q", "-m", "old");
+    git(app, "mv", "before.zip", "after.zip");
+    writeFileSync(join(app, "new.mp4"), "v");
+    writeFileSync(join(app, "é ü.mp4"), "v");
+    writeFileSync(join(app, "doc.pdf"), "pointer");
+    git(dir.path, "add", "-A");
+    writeFileSync(join(app, "untracked.mp4"), "v");
+    writeFileSync(join(dir.path, "outside.mp4"), "v");
+    git(dir.path, "add", "outside.mp4");
+    expect(await run(app, "pre-commit")).toMatchObject({
+      success: false,
+      output: "after.zip: binary type\nnew.mp4: binary type\né ü.mp4: binary type",
+    });
   });
 
   it("fails when git cannot run", async () => {
