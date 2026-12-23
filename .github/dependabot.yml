@@ -1,0 +1,9 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    # A bad release is usually found and pulled within days, so let others meet it first.
+    cooldown: { default-days: 7 }
+    groups:
+      actions: { patterns: ["*"] }
