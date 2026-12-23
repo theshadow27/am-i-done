@@ -48,7 +48,7 @@ describe("worktreeState", () => {
     expect(git.run(["diff", "--cached", "--name-only"])).toBe("");
   });
 
-  it("looks inside a changed submodule", () => {
+  it("looks inside a changed submodule, also where git is told to ignore it", () => {
     const { dir, git } = repo();
     using _ = dir;
     const sub = join(dir.path, "sub");
@@ -59,10 +59,22 @@ describe("worktreeState", () => {
     inner.run(["add", "."]);
     inner.run(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "s"]);
     git.run(["add", "sub"]);
+    git.run(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "sub"]);
     const before = worktreeState(git);
     writeFileSync(join(sub, "s.ts"), "2");
     const changed = worktreeState(git);
     expect(changed).not.toBe(before);
+    writeFileSync(join(dir.path, ".gitmodules"), '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n');
+    for (const setting of ["diff.ignoreSubmodules", "submodule.sub.ignore"]) {
+      git.run(["config", setting, "all"]);
+      expect(git.run(["status", "--porcelain", "sub"])).toBe("");
+      const states = ["3", "4"].map((text) => {
+        writeFileSync(join(sub, "s.ts"), text);
+        return worktreeState(git);
+      });
+      expect([setting, new Set(states).size]).toEqual([setting, 2]);
+      git.run(["config", "--unset", setting]);
+    }
     // Without its own .git, git in there would answer for the repository around it, without end.
     rmSync(join(sub, ".git"), { recursive: true });
     git.run(["update-index", "--cacheinfo", `160000,${"1".repeat(40)},sub`]);
