@@ -5,6 +5,9 @@ behaviour.
 
 ## Unreleased
 
+- New opt-in stage `fail-first`: reports a test the change adds that already passes on the base ref.
+  Turn it on with `[stages.fail-first] enabled = true`. In CI it needs the history: set
+  `fetch-depth: 0` on `actions/checkout`. Until it is on, `pre-push` and `ci` runs list it as left out.
 - The `am-i-done` script that `init` adds uses `--no-summary`, not `--silent`, so a stale `bun.lock`
   says why it failed.
 - New command `am-i-done review-status <pr>`: whether a pull request may merge. It needs a passing review of

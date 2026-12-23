@@ -21,7 +21,8 @@ import { dotenvLines, envLines, fileHash, sha } from "./fingerprint.js";
  */
 
 export const SPEC_CACHE_FILE = "spec-cache.json";
-const SPEC = /(?:\.|_)(?:test|spec)\.[cm]?[jt]sx?$/;
+/** A spec, by the names `bun test` looks for. */
+export const SPEC = /(?:\.|_)(?:test|spec)\.[cm]?[jt]sx?$/;
 const SHARED = ["bun.lock", "bunfig.toml", "package.json", "tsconfig.json", "done.toml"];
 
 const read = (path: string) => (existsSync(path) ? readFileSync(path, "utf8") : "");
