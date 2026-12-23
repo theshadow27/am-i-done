@@ -228,8 +228,10 @@ export default {
     walk(program, (node) => {
       const module = declared(node);
       if (module !== undefined && banned(module)) flag(node);
-      if (node.type === "ImportDeclaration" || node.type === "ExportNamedDeclaration") {
-        const from = module === undefined ? undefined : own(MODULES, module);
+      const from = module === undefined ? undefined : own(MODULES, module);
+      if (node.type === "ExportAllDeclaration") {
+        if (from === "bun") flag(node);
+      } else if (node.type === "ImportDeclaration" || node.type === "ExportNamedDeclaration") {
         for (const s of node.specifiers) if (!isType(s) && member(from, sourceName(s)) === "spawn") flag(s);
       } else if (node.type === "MemberExpression") {
         if (meaning(node) === "spawn" && !replacesOrAsserts(node)) flag(node);

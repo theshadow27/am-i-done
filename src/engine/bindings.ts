@@ -92,8 +92,12 @@ export function bindings(program: TSESTree.Program): Bindings {
       else if (pattern.type === "AssignmentPattern") take(pattern.left, keys);
       else if (pattern.type === "ObjectPattern")
         for (const p of pattern.properties) {
-          const key = p.type === "Property" ? staticKey(p.key, p.computed) : undefined;
-          if (key !== undefined) take((p as TSESTree.Property).value, [...keys, key]);
+          // A rest is the object again, less what was taken beside it.
+          if (p.type === "RestElement") take(p.argument, keys);
+          else {
+            const key = staticKey(p.key, p.computed);
+            if (key !== undefined) take(p.value, [...keys, key]);
+          }
         }
     };
     take(id, []);

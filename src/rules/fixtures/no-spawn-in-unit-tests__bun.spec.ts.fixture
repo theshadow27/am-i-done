@@ -1,4 +1,4 @@
-// @expect 25
+// @expect 28
 import * as everything from "bun";
 import Default from "bun";
 
@@ -41,3 +41,10 @@ let kept;
 kept = spyOn(Bun, "spawn").mockName("still real");
 kept.mockClear();
 this.kept = spyOn(Bun, "spawn");
+const { version: v, ...rest } = Bun;
+rest.spawn(["ls"]);
+const {
+  Bun: { ...inner },
+} = globalThis;
+inner.$`ls`;
+export * from "bun";

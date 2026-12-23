@@ -7,6 +7,8 @@ export type { Serializable } from "node:child_process";
 export { type ExecOptions as Options2 } from "node:child_process";
 export { file as open, type spawn as Spawn2 } from "bun";
 export { argvFor };
+export type * from "bun";
+export * from "./argv";
 
 type Options = Parameters<typeof Bun.spawn>;
 // Bun.spawn(["ls"]) in a comment, and "Bun.spawn" in a string, start nothing.
@@ -36,6 +38,8 @@ test("other things by the same names", () => {
   pool.spawn(1);
   const a = a;
   a.spawn;
+  const { spawn: other, ...left } = pool;
+  left.spawn(1);
   const [first, ...rest] = [pool];
   first.spawn(1);
   ((Bun: typeof pool, { x: { deep } = {}, ...others }) => Bun.spawn(deep))(pool, {});

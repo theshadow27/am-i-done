@@ -159,7 +159,8 @@ timeout_seconds = 1200
 
 A run that leaves a class out says so (`left out: integration (…)`). `[stages.modes]` changes when a
 class runs, and `[stages] skip`, with its reason, turns one off; `load` and `recommended` do not
-affect them. A stage that names `test` in `after` or `before` then means every class.
+affect them. A stage that names `test` in `after` or `before` then means every class, unless the
+project has a `test` stage of its own, which keeps the name.
 
 - **Nothing goes untested unnoticed.** Every spec file must be in exactly one class. A spec in none or
   in two, a class that matches no spec, and a run in which Bun ran fewer files than it was given each
@@ -170,7 +171,8 @@ affect them. A stage that names `test` in `after` or `before` then means every c
   `Bun.$` or `node:child_process`, or runs `new Worker`, through aliases and namespace imports too.
   It reads the spec, not what the spec imports: name your own process helpers in `helpers`, a file by
   its path with the extension, a package by its name. An entry that is neither fails. Like every rule
-  it does not see a file git ignores.
+  it does not see a file git ignores, and it does not follow a destructured parameter
+  (`({ spawn } = Bun) => …`).
 - **A rule for one class.** Any rule of yours can set `testClass: "unit"` to see only that class's
   specs. It fails to load if the class is not configured.
 - **The spec cache** applies to `unit` only. Integration and e2e specs run things they do not import.

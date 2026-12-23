@@ -46,16 +46,16 @@ describe("no-spawn-in-unit-tests", () => {
     using dir = tmpDir();
     const root = join(dir.path, "real");
     const files = {
-      "tsconfig.json": '{ "compilerOptions": { "paths": { "@/*": ["./src/*"] } } }',
-      "src/testing/run.ts": "export const run = 1;\n",
-      "src/a.spec.ts": 'import { run } from "@/testing/run";\nconsole.log(run);\n',
+      "tsconfig.json": '{ "compilerOptions": { "paths": { "@t/*": ["./gen/*"] } } }',
+      "gen/run.ts": "export const run = 1;\n",
+      "src/a.spec.ts": 'import { run } from "@t/run";\nconsole.log(run);\n',
     };
     for (const [path, text] of Object.entries(files)) {
       mkdirSync(dirname(join(root, path)), { recursive: true });
       writeFileSync(join(root, path), text);
     }
     symlinkSync(root, join(dir.path, "link"));
-    const toml = '[tests.unit]\nfiles = ["src/**"]\nrules.no-spawn-in-unit-tests.helpers = ["src/testing/**"]\n';
+    const toml = '[tests.unit]\nfiles = ["src/**"]\nrules.no-spawn-in-unit-tests.helpers = ["gen/run.ts"]\n';
     for (const at of [root, join(dir.path, "link")]) {
       const config = parseConfig(toml, at);
       const only = { today: "2026-01-01", only: ["no-spawn-in-unit-tests"] };

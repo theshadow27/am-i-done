@@ -7,6 +7,14 @@ behaviour.
 
 - The `am-i-done` script that `init` adds uses `--no-summary`, not `--silent`, so a stale `bun.lock`
   says why it failed.
+- Test classes: `[tests.unit]`, `[tests.integration]` and `[tests.e2e]` in done.toml each become a
+  stage of their own in place of `test`, and every spec file must be in exactly one. Off until one is
+  configured.
+- New built-in rule `no-spawn-in-unit-tests`, on once `[tests.unit]` is configured. A rule of your own
+  can set `testClass` to see one class's specs only.
+- A stage that names `test` in `after` or `before` waits for, or goes before, every configured class.
+- Fixed: with `[cache] specs = true`, the `test` stage never ran a spec that git ignores, though
+  `bun test` does, so one that failed was not reported. Such a spec now runs every time.
 
 ## 0.12.1 - 2026-12-21
 
