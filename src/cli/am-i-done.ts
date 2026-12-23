@@ -5,7 +5,7 @@ import { parseArgs } from "node:util";
 import { findPass, recordPass, stateKey } from "../cache.js";
 import { type Config, loadConfig } from "../config.js";
 import { detectContext } from "../context.js";
-import { gitIn } from "../fingerprint.js";
+import { gitIn, hookIndex } from "../fingerprint.js";
 import { consoleLogger, PLAIN, runOutput, styleFor } from "../log.js";
 import { type PlannedStage, type RunOptions, runStages } from "../runner.js";
 import { BUILTIN_DIR, planStages } from "../stages/load.js";
@@ -90,7 +90,8 @@ export async function amIDone(argv: string[], io: Io): Promise<number> {
   const skipped = values.skip ?? [];
   const selected = without(select(plan, values.only, values.from), skipped);
   const whole = wholeRun(values);
-  const cache = whole ? localCache(config, context, mode, io.env) : undefined;
+  const indexFile = hookIndex(config.root, io.env);
+  const cache = whole ? localCache(config, context, mode, io.env, indexFile) : undefined;
   const age = cache?.lastPass();
   if (age !== undefined) {
     io.console.info(`✅ Done: this exact state passed ${age} min ago (--no-cache runs it anyway)`);
@@ -102,6 +103,7 @@ export async function amIDone(argv: string[], io: Io): Promise<number> {
   const report = await runStages(selected, {
     ...runOptions(config, values, io, context, mode),
     ...(classes.length > 0 ? { testClasses: classes.filter(inRun) } : {}),
+    indexFile,
     log: out.log,
     progress: out.progress,
   });
@@ -155,10 +157,10 @@ function coresFlag(value: string | undefined): number | undefined {
  * a pass is recorded only if the state is the same at the end, so a run whose fixer changed the tree
  * is not recorded and the next run checks the fixed tree.
  */
-function localCache(config: Config, context: Context, mode: string, env: Io["env"]) {
+function localCache(config: Config, context: Context, mode: string, env: Io["env"], index: string | undefined) {
   if (!config.cache.skip || context === "ci") return undefined;
   const git = gitIn(config.root);
-  const key = () => stateKey(config.root, git, { context, mode, env, today: today() });
+  const key = () => stateKey(config.root, git, { context, mode, env, today: today(), index });
   const start = key();
   if (start === undefined) return undefined;
   return {

@@ -100,7 +100,7 @@ checkout`, `switch`, `reset` or `stash` in a checkout it does not own. Parse the
   with the commit, so CI can skip the job when the pushed head already passed the same gate.
 - **Staged-file tiers** for hooks: a commit that touches only docs skips the gate, only config runs
   the static stages, source runs everything that commit mode runs.
-- **Pre-commit judges what is staged.** Today a pre-commit run checks the working tree, so a file
+- **Pre-commit judges what is staged.** Today the built-in stages check the working tree, so a file
   whose fix is unstaged (or a partial `git add -p`) passes the hook and fails CI. Checking the index
   means materialising it (a temporary worktree, or `git stash --keep-index` with care) before the
   static stages run.

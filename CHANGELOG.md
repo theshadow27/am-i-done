@@ -59,6 +59,13 @@ behaviour.
   `bun test` does, so one that failed was not reported. Such a spec now runs every time.
 - With `[cache] specs = true`, the `test` stage no longer runs a spec that `bun test` does not find by itself: one
   in a dot directory, outside `[test] root`, or in `pathIgnorePatterns`.
+- Fixed: before `git commit -a`, `-p` or `-- <path>`, the `no-large-files` and `privacy-guard` samples checked
+  what was staged before the command, not what it commits, so a large file or your account name went through. If
+  you copied one, copy it again; the new copies need this version of `am-i-done`. `no-large-files` also goes by the
+  staged `.gitattributes`, not one that is changed and not staged.
+- New stage option `indexFile`: the index a git hook's commit is made from. A stage of your own that reads the
+  index before a commit has the same mistake until it uses it.
+- Fixed: a local run could say "this exact state passed" when only what is staged had changed, not the files.
 
 ## 0.12.1 - 2026-12-21
 

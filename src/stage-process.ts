@@ -22,6 +22,7 @@ export interface StageCall {
   root: string;
   context: Context;
   mode: string;
+  indexFile?: StageOptions["indexFile"];
   testClasses?: StageOptions["testClasses"];
   verbose: boolean;
   /** Where to write the {@link StageResult}, as JSON. */
@@ -54,6 +55,7 @@ export async function runStageCall(json: string, logger: Logger = consoleLogger)
     signal: new AbortController().signal,
     context: call.context,
     mode: call.mode,
+    indexFile: call.indexFile,
     testClasses: call.testClasses,
     verbose: call.verbose,
     failOnOutput: stage?.failOnOutput ?? [],

@@ -95,6 +95,16 @@ describe("no-large-files", () => {
     });
   });
 
+  it("goes by the staged .gitattributes, not by one that will not be in the commit", async () => {
+    using dir = repo();
+    writeFileSync(join(dir.path, "new.mp4"), "v");
+    git(dir.path, "add", "new.mp4");
+    writeFileSync(join(dir.path, ".gitattributes"), "*.mp4 filter=lfs\n");
+    expect(await run(dir.path, "pre-commit")).toMatchObject({ success: false, output: "new.mp4: binary type" });
+    git(dir.path, "add", ".gitattributes");
+    expect(await run(dir.path, "pre-commit")).toEqual({ success: true });
+  });
+
   it("fails when git cannot run", async () => {
     using dir = tmpDir();
     await expect(run(dir.path)).rejects.toThrow("git ls-files failed");
