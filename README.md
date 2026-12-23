@@ -414,7 +414,7 @@ every commit. It runs typecheck, lint, the architecture rules and the tests.
 **CI.**
 
 ```yaml
-- uses: oven-sh/setup-bun@v2
+- uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
   with: { bun-version-file: package.json }
 - run: bun install --frozen-lockfile
 - run: bun run am-i-done # --ci is implied when CI is set
