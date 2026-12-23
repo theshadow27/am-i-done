@@ -11,9 +11,21 @@ export interface BunfigTest {
   reporter?: { junit?: unknown };
 }
 
-/** `bunfig.toml`'s `[test]` table, `{}` without one. */
-export function bunfigTest(root: string): BunfigTest {
+function bunfig(root: string): { test?: BunfigTest } {
   const path = join(root, "bunfig.toml");
-  const text = existsSync(path) ? readFileSync(path, "utf8") : "";
-  return (Bun.TOML.parse(text) as { test?: BunfigTest }).test ?? {};
+  return Bun.TOML.parse(existsSync(path) ? readFileSync(path, "utf8") : "");
+}
+
+/** `bunfig.toml`'s `[test]` table, `{}` without one. */
+export const bunfigTest = (root: string): BunfigTest => bunfig(root).test ?? {};
+
+/**
+ * `bunfig.toml` with coverage off, as text for `bun test --config=<file>`, or `undefined` where it is
+ * off already. No flag does it: Bun ignores `--no-coverage`, and takes `coverageDir` over
+ * `--coverage-dir`. Bun reads the paths in any config from the directory it runs in, so `preload` and
+ * the rest work from wherever the file is.
+ */
+export function bunfigWithoutCoverage(root: string): string | undefined {
+  const all = bunfig(root);
+  return all.test?.coverage ? Bun.TOML.stringify({ ...all, test: { ...all.test, coverage: false } }) : undefined;
 }
