@@ -1,7 +1,8 @@
-import { copyFileSync, existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
-import type { Config } from "./config.js";
+import { type Config, loadConfig } from "./config.js";
+import { chooseParser, parse, type Parser, type TSESTree, walk } from "./engine/ast.js";
 import { gitIn, gitlessEnv } from "./fingerprint.js";
 import { type FileReport, parseJunit, type ReportedCase } from "./junit.js";
 import { ownDirectory, run, scratchTree } from "./scratch-tree.js";
@@ -109,18 +110,31 @@ export function addedCases(file: string, here: FileReport, before: FileReport | 
 }
 
 const NOT_THROWN = "test marked with .failing() did not throw";
-const FAILING = /(?:\b(?:it|test)(?:\.\w+)*|^\s*)\.failing\b/;
+/** What Bun says when a test has no snapshot to compare with, and it may not write one. */
+const NO_SNAPSHOT = /snapshot creation is disabled in CI|Inline snapshot matchers must be called from the test file/i;
 
 /**
- * Whether the case Bun puts at `line` is an `it.failing`. The report does not say: one that throws
- * is a plain pass in it. Bun's line is that of the first argument, which a formatter may have put
- * below the call.
+ * The lines where Bun puts the cases of an `it.failing`: those of each call's first argument. The
+ * report does not say which cases they are, and one that throws is a plain pass in it.
  */
-export function expectsFailure(source: readonly string[], line: number): boolean {
-  const at = source[line - 1] ?? "";
-  // Without strings and comments: a title may mention it.failing, and that test is to be judged.
-  const calls = (text = "") => FAILING.test(text.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, "").replace(/\/\/.*/, ""));
-  return calls(at) || (/^\s*["'`]/.test(at) && calls(source[line - 2]));
+export async function failingLines(file: string, code: string, parser: () => Promise<Parser>): Promise<Set<number>> {
+  const lines = new Set<number>();
+  if (!code.includes("failing")) return lines;
+  const aliases = new Set<string>();
+  const isFailing = (node: TSESTree.Node): boolean => {
+    if (node.type === "CallExpression") return isFailing(node.callee);
+    if (node.type === "TaggedTemplateExpression") return isFailing(node.tag);
+    if (node.type === "Identifier") return aliases.has(node.name);
+    if (node.type !== "MemberExpression") return false;
+    return (node.property.type === "Identifier" && node.property.name === "failing") || isFailing(node.object);
+  };
+  walk((await parse(file, code, await parser())).program, (node) => {
+    if (node.type === "VariableDeclarator" && node.id.type === "Identifier" && node.init && isFailing(node.init))
+      aliases.add(node.id.name);
+    const first = node.type === "CallExpression" && isFailing(node.callee) ? node.arguments[0] : undefined;
+    if (first !== undefined) lines.add(first.loc.start.line);
+  });
+  return lines;
 }
 
 /** What each added case did on the base, given what the base reported for its file. */
@@ -136,6 +150,7 @@ export function judge(file: string, added: ReportedCase[], there: FileReport): V
     }
     if (result.status === "skipped") return verdictOf(file, c, "not-run", "skipped");
     if (result.message === NOT_THROWN) return verdictOf(file, c, "unknown", "it.failing");
+    if (NO_SNAPSHOT.test(result.message ?? "")) return verdictOf(file, c, "unknown", "it has no snapshot yet");
     return verdictOf(file, c, result.status, result.message);
   });
 }
@@ -255,10 +270,13 @@ async function install(tree: string, project: string, options: FailFirstOptions)
   if (!r.ok) throw new Error(`the base's dependencies could not be installed:\n${r.output}`);
 }
 
+/** The snapshot file Bun keeps for a spec. */
+const snapshotOf = (path: string): string => join(dirname(path), "__snapshots__", `${basename(path)}.snap`);
+
 /** Copy the change's specs into the base tree, each with the snapshot file Bun keeps for it. */
 function copySpecs(root: string, tree: string, project: string, specs: readonly ChangedSpec[]): void {
   for (const { path } of specs) {
-    for (const file of [path, join(dirname(path), "__snapshots__", `${basename(path)}.snap`)]) {
+    for (const file of [path, snapshotOf(path)]) {
       if (!existsSync(join(root, file))) continue;
       const to = join(project, file);
       ownDirectory(tree, dirname(to));
@@ -368,6 +386,34 @@ async function check(options: FailFirstOptions, { base, mode }: FailFirstConfig)
   return resultOf(verdicts, notes, since, mode);
 }
 
+/**
+ * Run one of the change's specs on the base.
+ *
+ * Outside CI, Bun writes a snapshot that is missing and passes the test. That pass says nothing, so
+ * where a run wrote one, the file is put back and run again as in CI, where Bun refuses; what it
+ * refused is taken from the second run. Not CI from the start: a test may behave otherwise there.
+ */
+async function runSpec(project: string, path: string, options: FailFirstOptions): Promise<FileReport | undefined> {
+  const files = [path, snapshotOf(path)].map((file) => join(project, file));
+  const read = () => files.map((file) => (existsSync(file) ? readFileSync(file, "utf8") : undefined));
+  const before = read();
+  const report = await bunTestFile(project, path, "named", [], options);
+  const after = read();
+  if (report === undefined || after.every((text, i) => text === before[i])) return report;
+  for (const [i, file] of files.entries()) {
+    rmSync(file, { force: true });
+    const text = before[i];
+    if (text !== undefined) writeFileSync(file, text);
+  }
+  const env = { ...options.env, CI: "true" };
+  const refusing = byKey((await bunTestFile(project, path, "named", [], { ...options, env })) ?? { cases: [] });
+  const cases = report.cases.map((c) => {
+    const again = refusing.get(keyOf(c.path))?.shift();
+    return again !== undefined && NO_SNAPSHOT.test(again.message ?? "") ? again : c;
+  });
+  return { ...report, cases };
+}
+
 /** Judge every case the change adds, in a tree of `commit` that is gone when this returns. */
 async function runOnBase(
   options: FailFirstOptions,
@@ -390,13 +436,15 @@ async function runOnBase(
   for (const spec of specs) {
     const old = spec.before === undefined ? undefined : before.get(spec.before);
     const { added, unknown } = addedCases(spec.path, here.get(spec.path) as FileReport, old);
-    const source = readFileSync(join(root, spec.path), "utf8").split("\n");
-    const failing = added.filter((c) => expectsFailure(source, c.line));
+    const source = readFileSync(join(root, spec.path), "utf8");
+    const parser = async () => chooseParser((await loadConfig(root)).rules.parser, root);
+    const lines = added.length === 0 ? new Set() : await failingLines(spec.path, source, parser);
+    const failing = added.filter((c) => lines.has(c.line));
     const judged = added.filter((c) => !failing.includes(c));
     verdicts.push(...unknown, ...failing.map((c) => verdictOf(spec.path, c, "unknown", "it.failing")));
     if (judged.length === 0) continue;
     // One file at a time: without the change one may end the whole process, and its report with it.
-    const there = await bunTestFile(project, spec.path, "named", [], options);
+    const there = await runSpec(project, spec.path, options);
     verdicts.push(...judge(spec.path, judged, there ?? { cases: [] }));
   }
   return { verdicts };
@@ -404,7 +452,8 @@ async function runOnBase(
 
 /**
  * Judge the change at `options.root` against `config.base`. Anything that keeps it from judging is a
- * failure in either mode; only a test that passes on the base is left to `config.mode`.
+ * failure in either mode; an added test that passes on the base, or is not found there, is left to
+ * `config.mode`.
  */
 export async function runFailFirst(options: FailFirstOptions, config: FailFirstConfig): Promise<StageResult> {
   // The runner ends a stage with a signal, and this one must take its worktree with it.

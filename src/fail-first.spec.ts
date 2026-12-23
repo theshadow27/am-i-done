@@ -4,8 +4,9 @@ import { join } from "node:path";
 
 import { amIDone } from "./cli/am-i-done.js";
 import { parseConfig } from "./config.js";
-import { addedCases, changedSpecs, expectsFailure, resultOf, runFailFirst, type Verdict } from "./fail-first.js";
+import { addedCases, changedSpecs, failingLines, resultOf, runFailFirst, type Verdict } from "./fail-first.js";
 import { gitIn } from "./fingerprint.js";
+import { parseJunit } from "./junit.js";
 import { sweepScratchTrees } from "./scratch-tree.js";
 import { stageArgv } from "./stage-process.js";
 import failFirst from "./stages/builtin/fail-first.stage.js";
@@ -183,10 +184,10 @@ describe("a change with every kind of added test", () => {
     const decoy = repo({ "a.txt": "a" });
     const before = readdirSync(join(decoy, ".git")).sort();
     const index = readFileSync(join(decoy, ".git/index"));
-    const console = recordingLogger();
+    const logger = recordingLogger();
     const env = { PATH: process.env["PATH"], GIT_DIR: join(decoy, ".git"), GIT_INDEX_FILE: join(decoy, ".git/index") };
-    const code = await amIDone(["--ci", "--only", "fail-first"], { cwd: project, env, console, isTTY: false });
-    expect(console.text()).toContain("passes without the change: src/sum.spec.ts:6 sum > vacuous");
+    const code = await amIDone(["--ci", "--only", "fail-first"], { cwd: project, env, console: logger, isTTY: false });
+    expect(logger.text()).toContain("passes without the change: src/sum.spec.ts:6 sum > vacuous");
     expect(code).toBe(0);
     expect(readdirSync(join(decoy, ".git")).sort()).toEqual(before);
     expect(readFileSync(join(decoy, ".git/index"))).toEqual(index);
@@ -342,6 +343,60 @@ describe("a base with symlinks", () => {
     // What these two held on the base was outside the repository, so what they add is not known.
     expect(result.output).toContain("2 not judged\n  a.spec.ts:2 snapshot");
   });
+
+  it("keeps a link that stays inside the repository, with the temp root itself behind a link", async () => {
+    const root = scope.dir("inward-");
+    git(root, "init", "-q", "-b", "work");
+    write(root, {
+      "done.toml": "[stages.fail-first]\nenabled = true\n",
+      "real/one.ts": "export const one = 1;\n",
+    });
+    symlinkSync("real", join(root, "folder"));
+    symlinkSync("real/one.ts", join(root, "file.ts"));
+    commit(root, "base");
+    git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+    write(root, {
+      "a.spec.ts": `${BUN}import { one } from "./folder/one";\nimport { one as same } from "./file";\nit("a", () => expect(one).toBe(same));\n`,
+    });
+    const link = join(scope.dir("tmpdir-"), "link");
+    symlinkSync(scope.dir("tmpdir-real-"), link);
+    const logger = recordingLogger();
+    const env = { PATH: process.env["PATH"], TMPDIR: link };
+    await amIDone(["--ci", "--only", "fail-first"], { cwd: root, env, console: logger, isTTY: false });
+    expect(logger.text()).toContain("passes without the change: a.spec.ts:4 a");
+  });
+});
+
+describe("an added snapshot test", () => {
+  it("is not judged while it has no snapshot, and is once it has one", async () => {
+    const root = repo({ "a.txt": "a" });
+    write(root, {
+      "a.spec.ts": `${BUN}it("new", () => expect(1).toMatchSnapshot());
+it("new inline", () => expect(1).toMatchInlineSnapshot());
+it("kept", () => expect(1).toMatchSnapshot());
+it("kept inline", () => expect(1).toMatchInlineSnapshot("1"));
+it("sees no CI", () => expect(process.env["CI"]).toBeUndefined());
+`,
+      "__snapshots__/a.spec.ts.snap":
+        "// Bun Snapshot v1, https://bun.sh/docs/test/snapshots\n\nexports[`kept 1`] = `1`;\n",
+      // Its base has no snapshot file at all.
+      "b.spec.ts": `${BUN}it("first", () => expect(1).toMatchSnapshot());\n`,
+    });
+    const { CI: _, ...env } = process.env;
+    const local = await runFailFirst({ ...options(root), env }, config());
+    expect(local.output?.split("\n").slice(1)).toEqual([
+      "3 passed there: passes without the change",
+      "  a.spec.ts:4 kept",
+      "  a.spec.ts:5 kept inline",
+      "  a.spec.ts:6 sees no CI",
+      "3 not judged",
+      "  a.spec.ts:2 new (it has no snapshot yet)",
+      "  a.spec.ts:3 new inline (it has no snapshot yet)",
+      "  b.spec.ts:2 first (it has no snapshot yet)",
+    ]);
+    const ci = await runFailFirst({ ...options(root), env: { ...env, CI: "true" } }, config());
+    expect(ci.output).toContain("3 not judged\n  a.spec.ts:2 new (");
+  });
 });
 
 describe("what keeps it from judging fails, in report mode too", () => {
@@ -483,29 +538,44 @@ describe("resultOf", () => {
   });
 });
 
-describe("expectsFailure", () => {
-  it("reads it.failing where Bun puts the case, on the line of its first argument, and not in a title or comment", () => {
-    const source = [
-      'it.failing("a", f);',
-      "test.failing.each([1])(",
-      '  "b", f);',
-      "it",
-      '  .failing("c", f);',
-      'it("about it.failing", f);',
-      'it("d", f); // was it.failing',
-      'describe("e", () => { it.failing("f", f); });',
-    ];
-    expect(source.map((_, i) => expectsFailure(source, i + 1))).toEqual([
-      true,
-      true,
-      true,
-      false,
-      true,
-      false,
-      false,
-      true,
-    ]);
-    expect(expectsFailure([], 1)).toBe(false);
+describe("failingLines", () => {
+  it("finds every form of it.failing where Bun puts its cases, and nothing that only mentions one", async () => {
+    using dir = tmpDir("failing-");
+    const source = `${BUN}const title = "variable";
+const known = it.failing;
+it.failing("failing: literal", () => {});
+it.failing(\`failing: \${title}\`, () => {});
+it.failing(
+  "failing: " + title + " below",
+  () => {},
+);
+it
+  .failing("failing: chained", () => {});
+it.failing.each([
+  [1],
+  [2],
+])("failing: each %d", () => {});
+it.failing.each\`
+  n
+  \${1}
+\`("failing: table", () => {});
+describe("d", () => { it.failing("failing: nested", () => {}); });
+known("failing: alias", () => {});
+it("about it.failing", () => {});
+it("plain", () => {}); // was it.failing
+it.each([1])("plain each %d", () => {});
+`;
+    writeFileSync(dir.join("f.spec.ts"), source);
+    const argv = [process.execPath, "test", "--reporter=junit", "--reporter-outfile=out.xml", "./f.spec.ts"];
+    Bun.spawnSync(argv, { cwd: dir.path, stdout: "ignore", stderr: "ignore" });
+    const cases = parseJunit(readFileSync(dir.join("out.xml"), "utf8")).get("f.spec.ts")?.cases ?? [];
+    // Bun 1.4 takes the heading of a table for a row.
+    expect(cases.length).toBeGreaterThanOrEqual(12);
+    for (const parser of ["oxc", "typescript"] as const) {
+      const lines = await failingLines("f.spec.ts", source, async () => parser);
+      const found = cases.filter((c) => lines.has(c.line)).map((c) => c.path.at(-1));
+      expect(found).toEqual(cases.map((c) => c.path.at(-1)).filter((name) => name?.startsWith("failing: ")));
+    }
   });
 });
 
