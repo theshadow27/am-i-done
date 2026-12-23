@@ -381,6 +381,7 @@ async function check(options: FailFirstOptions, { base, mode }: FailFirstConfig)
     return why === undefined ? [] : [`  ${path}: ${why}`];
   });
   if (failed.length > 0) throw new Error(`bun test could not list the tests in\n${failed.join("\n")}`);
+  // default-ok: a spec with no report has no tests to judge, and `unchecked` below names it
   const specs = changed.filter((s) => (here.get(s.path)?.cases.length ?? 0) > 0);
   const unchecked = changed.flatMap(({ path }) => {
     if (all.includes(path) && !runsWhenNamed(path))
