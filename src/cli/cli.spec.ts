@@ -345,6 +345,8 @@ describe("init", () => {
     };
     const install = SCRIPTS["am-i-done"].replace(/am-i-done$/, "");
     expect(scripts["am-i-done"]).toBe(`${install}bun bin/am-i-done.ts`);
+    // --silent also hides why a stale lockfile failed.
+    expect(install).toBe("bun install --frozen-lockfile --no-summary && ");
   });
 
   it("prints help", async () => {
