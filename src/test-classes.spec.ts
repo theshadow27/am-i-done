@@ -113,4 +113,20 @@ describe("assignSpecs", () => {
     const { problems } = assignSpecs(dir.path, tests(toml));
     expect(problems.map((p) => /helpers: "(.*?)" is no file/.exec(p)?.[1])).toEqual(unknown);
   });
+
+  it("refuses a directory as a helper, which would match none of its files, and says what to write", () => {
+    using dir = project(["src/a.spec.ts", "src/testing/run.ts", "util/run.ts"]);
+    const problems = (helpers: string[]) => {
+      const toml = `[tests.unit]\nfiles = ["src/**"]\nrules.no-spawn-in-unit-tests.helpers = ${JSON.stringify(helpers)}\n`;
+      return assignSpecs(dir.path, tests(toml)).problems;
+    };
+    const message = (helper: string, glob: string) =>
+      `[tests.unit.rules.no-spawn-in-unit-tests] helpers: "${helper}" is a directory: write "${glob}" for the files below it`;
+    expect(problems(["src/testing", "./src/testing/", "util"])).toEqual([
+      message("src/testing", "src/testing/**"),
+      message("./src/testing/", "./src/testing/**"),
+      message("util", "util/**"),
+    ]);
+    expect(problems(["src/testing/**", "./src/testing/**", "util/**"])).toEqual([]);
+  });
 });

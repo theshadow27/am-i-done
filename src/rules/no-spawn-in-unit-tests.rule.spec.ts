@@ -1,7 +1,11 @@
 import { describe, expect, it } from "bun:test";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 import { parseConfig } from "../config.js";
+import { loadRules, runEngine } from "../engine/engine.js";
 import { testRule } from "../engine/test-rule.js";
+import { tmpDir } from "../tmp.js";
 import rule from "./no-spawn-in-unit-tests.rule.js";
 
 /** Fixtures cover the syntax; what done.toml sets is covered here, since a fixture has no done.toml. */
@@ -36,5 +40,27 @@ describe("no-spawn-in-unit-tests", () => {
       '[tests.unit]\nfiles = ["src/**"]\nrules.no-spawn-in-unit-tests.helpers = ["./src/testing/*.ts", "execa"]\n',
     );
     expect(found.map((v) => v.line)).toEqual([1, 2, 4, 5, 7]);
+  });
+
+  it("sees a helper imported by an alias in a project reached through a link", async () => {
+    using dir = tmpDir();
+    const root = join(dir.path, "real");
+    const files = {
+      "tsconfig.json": '{ "compilerOptions": { "paths": { "@t/*": ["./gen/*"] } } }',
+      "gen/run.ts": "export const run = 1;\n",
+      "src/a.spec.ts": 'import { run } from "@t/run";\nconsole.log(run);\n',
+    };
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), text);
+    }
+    symlinkSync(root, join(dir.path, "link"));
+    const toml = '[tests.unit]\nfiles = ["src/**"]\nrules.no-spawn-in-unit-tests.helpers = ["gen/run.ts"]\n';
+    for (const at of [root, join(dir.path, "link")]) {
+      const config = parseConfig(toml, at);
+      const only = { today: "2026-01-01", only: ["no-spawn-in-unit-tests"] };
+      const { violations } = await runEngine(config, await loadRules(config), only);
+      expect(violations.map((v) => `${v.file}:${v.line}`)).toEqual(["src/a.spec.ts:1"]);
+    }
   });
 });

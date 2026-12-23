@@ -4,7 +4,7 @@ import { bunfigTest } from "../bunfig-test.js";
 import { type Config, loadConfig } from "../config.js";
 import { assignSpecs, type ClassConfig, configuredClasses, type TestClass } from "../test-classes.js";
 import type { StageOptions, StageResult } from "../types.js";
-import { bunTestAndLeftovers, cachedRun, cacheOff, SETTLE_MS } from "./bun-test.js";
+import { bunTestAndLeftovers, cachedRun, cacheOff, checkCount, SETTLE_MS } from "./bun-test.js";
 import { rawTemps, STRICT_TEMP, withLeftovers } from "./class-hygiene.js";
 
 const IO_FENCE = join(import.meta.dir, "..", "io-fence-preload.ts");
@@ -36,6 +36,7 @@ export async function runClass(id: TestClass, options: StageOptions): Promise<St
     ...(own.coverage ? ["--coverage"] : []),
     ...(strict?.args ?? []),
     ...(id === "unit" && config.tests.unit?.io_fence ? [`--preload=${IO_FENCE}`] : []),
+    ...reportDir(config, id, options.root),
     ...options.args,
   ];
   const classOptions = { ...options, args, env: { ...options.env, ...strict?.env } };
@@ -50,30 +51,20 @@ export async function runClass(id: TestClass, options: StageOptions): Promise<St
   return { ...result, warnings: [...(result.warnings ?? []), coverage.gap] };
 }
 
-/**
- * Bun treats a path as a filter over the files it scans, and says nothing about one that matched no
- * file when another did. So a pass counts only if as many files ran as were named.
- */
-function checkCount(result: StageResult, paths: readonly string[]): StageResult {
-  if (!result.success) return result;
-  const ran = [...Bun.stripANSI(result.output as string).matchAll(/^Ran \d+ tests? across (\d+) files?\./gm)].at(
-    -1,
-  )?.[1];
-  if (Number(ran) === paths.length) return result;
-  return {
-    ...result,
-    success: false,
-    error:
-      `bun test ran ${ran ?? "an unknown number"} of the class's ${paths.length} spec files. Something keeps the rest from it ` +
-      `(a [test] setting in bunfig.toml, a spec that exits the process); it was given:\n${paths.map((p) => `  ${p}`).join("\n")}`,
-  };
-}
-
 interface Coverage {
   /** The threshold this class's process holds each file to, as Bun reads it, when it measures coverage at all. */
   threshold?: unknown;
   /** What the threshold does not see, when some classes are measured and others are not. */
   gap?: string;
+}
+
+const isMeasured = (config: Config, id: TestClass, root: string): boolean =>
+  bunfigTest(root).coverage === true || config.tests[id]?.coverage === true;
+
+/** A directory of its own for the class's coverage report (`lcov.info`), where another class would write over it. */
+function reportDir(config: Config, id: TestClass, root: string): string[] {
+  const measured = configuredClasses(config.tests).filter((c) => isMeasured(config, c, root));
+  return measured.length > 1 && measured.includes(id) ? [`--coverage-dir=coverage/${id}`] : [];
 }
 
 /**
@@ -84,8 +75,8 @@ interface Coverage {
  * {@link explainCoverage}.
  */
 function coverageOf(config: Config, id: TestClass, root: string): Coverage {
-  const { coverage, coverageThreshold: threshold } = bunfigTest(root);
-  const measured = (c: TestClass) => coverage === true || config.tests[c]?.coverage === true;
+  const { coverageThreshold: threshold } = bunfigTest(root);
+  const measured = (c: TestClass) => isMeasured(config, c, root);
   if (threshold === undefined || !measured(id)) return {};
   const unmeasured = configuredClasses(config.tests).filter((c) => !measured(c));
   if (unmeasured.length === 0) return { threshold };

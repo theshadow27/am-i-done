@@ -39,7 +39,7 @@ import { type FileMeta, SCRIPT_EXTENSIONS } from "./rule.js";
  */
 
 export const GRAPH_CACHE_FILE = "import-graph.json";
-const VERSION = 4;
+const VERSION = 5;
 
 /** How the last load used the cache. Tests read this to see that a second run did not re-parse. */
 export const graphCacheStats = { parsed: 0, reusedImports: 0, resolved: 0 };

@@ -1,4 +1,4 @@
-// @expect 23
+// @expect 31
 import * as everything from "bun";
 import Default from "bun";
 
@@ -37,3 +37,26 @@ spyOn(Bun, "spawn");
 jest.spyOn(Bun, "spawnSync").mockName("still real");
 const watched = spyOn(Bun, "spawn");
 const { calls } = spyOn(Bun, "spawn").mock;
+let kept;
+kept = spyOn(Bun, "spawn").mockName("still real");
+kept.mockClear();
+this.kept = spyOn(Bun, "spawn");
+const { version: v, ...rest } = Bun;
+rest.spawn(["ls"]);
+const {
+  Bun: { ...inner },
+} = globalThis;
+inner.$`ls`;
+export * from "bun";
+Bun.$.nothrow();
+{
+  const spy = spyOn(Bun, "spawn");
+}
+{
+  let spy;
+  spy = spyOn(Bun, "spawn");
+}
+{
+  const spy = spyOn(Bun, "spawn");
+  spy.mockReturnValue(fake);
+}

@@ -60,7 +60,9 @@ export const DATE_CODE = new RegExp(
 
 const SPEC = /\.(?:spec|test)\.[cm]?tsx?$/;
 const NOT_UNIT_GLOBS = NOT_UNIT.map((p) => new Bun.Glob(p));
-const transpiler = new Bun.Transpiler({ loader: "tsx" });
+/** In a `.ts` file `<T>() => x` is a generic arrow function; the `tsx` loader reads it as JSX and throws. */
+const TYPESCRIPT = /\.[cm]?ts$/;
+const loaders = { ts: new Bun.Transpiler({ loader: "ts" }), tsx: new Bun.Transpiler({ loader: "tsx" }) };
 
 export const isUnitSpec = (path: string): boolean => SPEC.test(path) && !NOT_UNIT_GLOBS.some((g) => g.match(path));
 
@@ -99,7 +101,10 @@ export function buildGraph(root: string): Graph {
   for (const file of files) {
     let specifiers: string[];
     try {
-      specifiers = transpiler.scanImports(readFileSync(join(root, file), "utf8")).map((i) => i.path);
+      // The scanner refuses a `#!` line, which a command's entry point starts with.
+      const code = readFileSync(join(root, file), "utf8").replace(/^#!.*/, "");
+      const transpiler = TYPESCRIPT.test(file) ? loaders.ts : loaders.tsx;
+      specifiers = transpiler.scanImports(code).map((i) => i.path);
     } catch {
       unscannable.push(file);
       continue;

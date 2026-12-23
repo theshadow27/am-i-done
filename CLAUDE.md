@@ -9,6 +9,8 @@ A definition-of-done gate for Bun projects: a stage runner (`am-i-done`) and a r
 `bun check`, and `bun test --coverage` with a 100% line and function threshold (`bunfig.toml`).
 The Biome `lint` stage stays for consumers that still have a `biome.json`; this tree has none.
 Nothing is left uncovered or excluded to reach it; if a line cannot be covered, restructure it.
+`.githooks/` runs it before a commit (without the tests) and before a push, once someone has run
+`git config core.hooksPath .githooks` in the clone. Its files are the ones in `templates/hooks/`.
 
 ## Layout
 
@@ -17,19 +19,26 @@ Nothing is left uncovered or excluded to reach it; if a line cannot be covered, 
 - `src/spawn.ts`: children in their own process groups, output to unlinked files, a watchdog.
 - `src/stage-process.ts`: where a function stage runs, a `bun` process of its own.
 - `src/stages/`: autoload (`load.ts`), derived order (`order.ts`), built-ins (`builtin/*.stage.ts`),
-  test class stages (`classes/*.stage.ts`, run by `class-run.ts`, held to `class-hygiene.ts`; config and assignment in `src/test-classes.ts`).
+  test class stages (`classes/*.stage.ts`, run by `class-run.ts`, held to `class-hygiene.ts`; config and
+  assignment in `src/test-classes.ts`).
 - `src/discover-specs.ts`: the spec files `bun test` runs, held to a real run by its spec.
+- `src/fail-first.ts`: the opt-in `fail-first` stage's work; `src/scratch-tree.ts` its base worktree, `src/junit.ts` Bun's report.
 - `src/engine/`: rule DSL (`rule.ts`), dispatch and suppression (`evaluate.ts`, `suppress.ts`),
   lexer (`mask.ts`), syntax trees (`ast.ts`, held to one shape across parsers by `ast.spec.ts` over
-  `ast-corpus/`), import graph (`graph.ts`), parsed-import cache (`graph-cache.ts`), what names are bound to (`bindings.ts`), fixtures,
-  liveness and the run (`engine.ts`), report.
+  `ast-corpus/`), what names are bound to (`bindings.ts`), import graph (`graph.ts`), parsed-import
+  cache (`graph-cache.ts`), fixtures, liveness and the run (`engine.ts`), report.
 - `src/rules/`: built-in rules; `src/rules/fixtures/` their fixtures.
 - `src/fingerprint.ts`: hashing and git, shared by the caches. `src/cache.ts`: the local skip. `src/spec-cache.ts`: the per-spec cache the `test` stage uses. `src/tmp.ts`, `src/tmp-preload.ts`: the temp-file helper. `src/io-fence.ts`,
   `src/io-fence-preload.ts`: the unit class's I/O fence.
 - `src/cli/`: the commands; `bin/` the two-line entry points.
+- `src/review/`: the merge gate behind `am-i-done review-status`: what a review comment looks like
+  (`record.ts`, which `scripts/review-pr.ts` writes with), the verdict (`evaluate.ts`, pure), and reading
+  GitHub (`github.ts`). `.github/workflows/review-status.yml` is the template, byte for byte.
 - `templates/`: what `am-i-done init` copies.
-- `samples/`: rules and stages to copy, not run on this tree; `samples.spec.ts` holds them to their
-  fixtures and loads the stages. Samples import only from `am-i-done`. `docs/ideas.md`: the rest.
+- `scripts/rules/`, `scripts/stages/`: this repository's own, not shipped. A sample it runs on itself is
+  imported from `samples/`, never copied.
+- `samples/`: rules and stages to copy; `samples.spec.ts` holds them to their fixtures and loads the
+  stages. Samples import only from `am-i-done`. `docs/ideas.md`: the rest.
 
 ## Conventions
 
@@ -40,5 +49,6 @@ Nothing is left uncovered or excluded to reach it; if a line cannot be covered, 
 - A parser upgrade that changes the tree fails `ast.spec.ts`; fix the normalizer in `ast.ts` with the
   measured difference, never by loosening the comparison.
 - Temp files come from `src/tmp.ts`, including in specs. Never `mkdtemp` or `tmpdir()`.
+- A change a user would notice adds a line under `## Unreleased` in `CHANGELOG.md`.
 - Comments say why, not what. No issue numbers or names from other projects, in samples too: they
   use `@example/*`, `example.com`, "someone".

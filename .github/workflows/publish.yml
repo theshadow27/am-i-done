@@ -9,13 +9,19 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         # The packageManager pin: publish builds on the same Bun as the full gate (currently 1.5.0).
         with: { bun-version-file: package.json }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 24, registry-url: "https://registry.npmjs.org" }
-      - run: npm install -g npm@latest # trusted publishing needs npm 11.5.1 or later
+      # npm does the publishing, so it is one exact release, checked against a hash kept here.
+      # Trusted publishing needs 11.5.1 or later. Dependabot does not update this one.
+      - name: Install npm 12.2.3
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/npm.tgz" https://registry.npmjs.org/npm/-/npm-12.2.3.tgz
+          echo "a2f98d4517bbe89bdca7513a88e78f43a1fd66be1730eaea81f69e18d86d46f3f75d29762e8fdaf42d4de7f8d194b2ebb2a09e9bfa268067591e96796baca7d5  $RUNNER_TEMP/npm.tgz" | sha512sum --check
+          npm install -g "$RUNNER_TEMP/npm.tgz"
       - name: Tag matches package.json
         run: test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
       - run: bun install --frozen-lockfile

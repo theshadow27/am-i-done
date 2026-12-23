@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { PlannedStage } from "../runner.js";
@@ -8,7 +8,7 @@ import { tmpDir } from "../tmp.js";
 import type { Stage } from "../types.js";
 import { amIDone, type CliProcess, type Io, listPlan, runCli, select, stripEnv, without } from "./am-i-done.js";
 import { doingItWrong } from "./doing-it-wrong.js";
-import { init, SCRIPTS } from "./init.js";
+import { init, SCRIPTS, TEMPLATES } from "./init.js";
 
 const STAGE = (id: string, command: string, extra = "") =>
   `export default { id: "${id}", description: "${id} stage", command: ${JSON.stringify(command)}${extra} };\n`;
@@ -68,6 +68,24 @@ describe("am-i-done", () => {
       expect(await amIDone(["--list", ...args], run)).toBe(0);
       expect(run.console.text()).not.toContain("second");
     }
+  });
+
+  it("tells a stage which test classes the run includes, whatever --only narrows it to", async () => {
+    const show =
+      'export default { id: "show", description: "d", command: async (o) => ({ success: true, warnings: [`has ${JSON.stringify(o.testClasses)}`] }) };\n';
+    const base = "[stages]\nrecommended = false\n[cache]\nskip = false\n";
+    const classes = ["unit", "integration", "e2e"].map((c) => `[tests.${c}]\nfiles = ["${c}/**"]\n`).join("");
+    const shows = async (expected: string, toml: string, args: string[]) => {
+      using dir = project({ "done.toml": toml, "scripts/stages/show.stage.ts": show });
+      const run = io(dir.path);
+      expect(await amIDone(args, run)).toBe(0);
+      expect(run.console.text()).toContain(`has ${expected}\n`);
+    };
+    await shows("undefined", base, ["--only", "show"]);
+    await shows('["unit"]', base + classes, ["--only", "show", "--pre-push"]);
+    await shows('["unit","integration","e2e"]', base + classes, ["--only", "show", "--ci"]);
+    const without = ["--skip", "unit", "--skip", "integration", "--skip", "e2e"];
+    await shows("[]", base + classes, ["--ci", ...without]);
   });
 
   it("refuses a mode no stage declares, two modes at once, and a core count that is not one", async () => {
@@ -366,6 +384,18 @@ describe("init", () => {
     expect(scripts["am-i-done"]).toBe(`${install}bun bin/am-i-done.ts`);
     // --silent also hides why a stale lockfile failed.
     expect(install).toBe("bun install --frozen-lockfile --no-summary && ");
+  });
+
+  it("this repository's own git hooks are the ones init writes", () => {
+    const own = join(import.meta.dir, "../../.githooks");
+    const names = readdirSync(join(TEMPLATES, "hooks")).sort();
+    expect(names).toEqual(["pre-commit", "pre-push"]);
+    expect(readdirSync(own).sort()).toEqual(names);
+    for (const name of names) {
+      expect(readFileSync(join(own, name), "utf8")).toBe(readFileSync(join(TEMPLATES, "hooks", name), "utf8"));
+      // git passes over a hook its owner cannot execute, with only a hint. The other bits are the umask's.
+      expect(statSync(join(own, name)).mode & 0o100).toBe(0o100);
+    }
   });
 
   it("prints help", async () => {

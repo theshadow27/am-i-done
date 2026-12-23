@@ -18,6 +18,7 @@ import { BUILTIN_DIR, planStages } from "./load.js";
 function project(toml: string, files: Record<string, string>, dir = "scripts/stages") {
   const root = tmpDir();
   mkdirSync(join(root.path, dir), { recursive: true });
+  writeFileSync(join(root.path, "done.toml"), toml);
   for (const [name, body] of Object.entries(files)) writeFileSync(join(root.path, dir, name), body);
   return { root, config: parseConfig(toml, root.path) };
 }
@@ -142,6 +143,7 @@ describe("planStages", () => {
       "bun-fmt",
       "bun-lint",
       "bun-version",
+      "fail-first",
       "lint",
       "rules",
       "test",
@@ -162,7 +164,7 @@ describe("test classes", () => {
     using _ = root;
     const { plan, absent } = await planStages(config, mode, BUILTIN_DIR, requested);
     const tests = plan.map((p) => p.stage).filter((s) => s.phase === "test");
-    const missing = new Set(["bun-fmt", "bun-lint", "bun-version", "lint", "typecheck"]);
+    const missing = new Set(["fail-first", "bun-fmt", "bun-lint", "bun-version", "lint", "typecheck"]);
     return {
       plan,
       ids: tests.map((s) => s.id),
@@ -244,6 +246,10 @@ describe("test classes", () => {
     // A project's own test stage is what the name means where there is one.
     const own = { ...named, "test.stage.ts": stageFile("test", ', phase: "test"') };
     expect(await edges(own, "ci")).toEqual({ after: ["test"], before: ["test"] });
+    const { plan } = await planned(`${CLASSES}[stages.fail-first]\nenabled = true\n`, "ci");
+    const last = plan.at(-1);
+    expect(last?.stage.id).toBe("fail-first");
+    expect(last?.deps.map((i) => plan[i]?.stage.id)).toEqual(["rules", ...every]);
     const typo = { "x.stage.ts": stageFile("x", ', phase: "test", after: ["tset"]') };
     await expect(edges(typo, "ci")).rejects.toThrow('stage "x" names unknown stage "tset"');
   });

@@ -74,7 +74,8 @@ function importsOf(content: string, loader: Bun.JavaScriptLoader | undefined): s
   if (loader === undefined) return [];
   scans++;
   try {
-    return new Bun.Transpiler({ loader }).scanImports(content).map((i) => i.path);
+    // The scanner refuses a `#!` line, which would leave a command's entry point with no imports.
+    return new Bun.Transpiler({ loader }).scanImports(content.replace(/^#!.*/, "")).map((i) => i.path);
   } catch {
     return [];
   }

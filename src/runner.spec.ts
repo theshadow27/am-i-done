@@ -1,12 +1,22 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout, spyOn } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { PLAIN } from "./log.js";
 import { applyFilter, argvOf, type PlannedStage, type RunOptions, runStages } from "./runner.js";
-import { recordingLogger } from "./testing.js";
+import { processGone, recordingLogger } from "./testing.js";
 import { tmpDir } from "./tmp.js";
 import type { Stage, StageOptions } from "./types.js";
+
+/**
+ * Nearly every spec here starts a process or two, and that is the slow part: with enough other gates
+ * on the machine, one `sh -c "exit 1"` took three seconds. A spec that hits the limit also harms
+ * the next one: its run goes on, and ends every process group there is when it finishes.
+ */
+setDefaultTimeout(30_000);
+
+/** A duration as the log prints it, whatever the host's load made it: `12ms`, `3s`, `1m 5s`. */
+const TIME = /\((?:\d+m )?\d+m?s\)/;
 
 function setup(over: Partial<RunOptions> = {}) {
   const log = recordingLogger();
@@ -55,7 +65,7 @@ describe("runStages", () => {
       ["one", "pass"],
       ["two", "pass"],
     ]);
-    expect(progress[0]).toMatch(/^\[1\/2\] ✓ one \(\d+ms\)$/);
+    expect(progress[0]?.replace(TIME, "(t)")).toBe("[1/2] ✓ one (t)");
     expect(progress.at(-1)).toMatch(/^✅ Done/);
     expect(log.text()).toContain("info   $ sh -c echo hi");
     expect(log.text()).not.toContain("info hi");
@@ -202,26 +212,20 @@ describe("runStages", () => {
       return { stage: { id, description: id, command: async () => true, ...over }, deps: [], module };
     };
 
-    it("reads every kind of result, and fails anything else", async () => {
+    // What counts as a result is stage-process.spec.ts's to check, with no process for each case.
+    it("reports the result each stage's process wrote, and without failFast goes on after a failure", async () => {
       using dir = tmpDir();
-      const { options } = setup({ failFast: false, rerun: "off" });
+      const { options, log } = setup({ failFast: false, rerun: "off" });
       const plan = [
-        fn(dir.path, "true", "return true;"),
-        fn(dir.path, "false", "return false;"),
-        fn(dir.path, "ok", 'return { success: true, warnings: ["mind this"], output: "said" };'),
-        fn(dir.path, "bad", 'return { success: false, error: "it broke" };'),
-        fn(dir.path, "void", "return;"),
-        fn(dir.path, "throws", 'throw new Error("nope");'),
+        fn(dir.path, "bad", 'return { success: false, error: "it broke", output: "said" };'),
+        fn(dir.path, "ok", 'return { success: true, warnings: ["mind this"] };'),
       ];
       const report = await runStages(plan, options);
       expect(report.outcomes.map((o) => [o.id, o.status, o.reason, o.warnings])).toEqual([
-        ["true", "pass", undefined, []],
-        ["false", "fail", undefined, []],
-        ["ok", "pass", undefined, ["mind this"]],
         ["bad", "fail", "it broke", []],
-        ["void", "fail", "returned undefined: return true, false, or { success }", []],
-        ["throws", "fail", "nope", []],
+        ["ok", "pass", undefined, ["mind this"]],
       ]);
+      expect(log.lines).toContain("info said");
     });
 
     it("gets the options the runner chose, and shows its log only when it fails or under --verbose", async () => {
@@ -249,11 +253,25 @@ describe("runStages", () => {
         `Bun.spawn(["sh", "-c", 'echo "$$" > ${dir.join("child")}; exec sleep 30']); const end = Date.now() + 30_000; while (Date.now() < end) {}`,
         { timeoutMs: 1000 },
       );
-      const report = await runStages([spin], options);
-      expect(report.outcomes[0]).toMatchObject({ status: "fail", reason: "timed out after 1s" });
-      expect(report.durationMs).toBeLessThan(10_000);
-      const child = Number(readFileSync(dir.join("child"), "utf8").trim());
-      expect(() => process.kill(child, 0)).toThrow();
+      // The time limit passes when the spec says so: once the child runs, however long that takes.
+      const limit = new AbortController();
+      const timer = spyOn(AbortSignal, "timeout").mockReturnValue(limit.signal);
+      try {
+        let ended = false;
+        const running = runStages([spin], options).finally(() => (ended = true));
+        const started = () => existsSync(dir.join("child")) && readFileSync(dir.join("child"), "utf8").endsWith("\n");
+        while (!started() && !ended) await Bun.sleep(10);
+        expect(timer.mock.calls).toEqual([[1000]]);
+        const due = performance.now();
+        limit.abort();
+        const report = await running;
+        expect(report.outcomes[0]).toMatchObject({ status: "fail", reason: "timed out after 1s" });
+        expect(performance.now() - due).toBeLessThan(10_000);
+        const child = Number(readFileSync(dir.join("child"), "utf8").trim());
+        expect(await processGone(child)).toBe(true);
+      } finally {
+        timer.mockRestore();
+      }
     });
 
     it("fails a stage that exits without returning, whatever its exit code", async () => {
@@ -343,7 +361,7 @@ describe("runStages", () => {
     // Both ran at once, yet each stage's lines arrive as one unbroken block: header, command, output, verdict.
     const block = (id: string) => {
       const start = log.lines.findIndex((l) => l.includes(`] ${id} `));
-      return log.lines.slice(start, start + 4).map((l) => l.replace(/\(\d+ms\)/, "(t)"));
+      return log.lines.slice(start, start + 4).map((l) => l.replace(TIME, "(t)"));
     };
     expect(block("a")).toEqual([
       "info \n[1/2] a a stage",
@@ -354,17 +372,8 @@ describe("runStages", () => {
     expect(block("b")[2]).toBe("info b1\nb2");
   });
 
-  it("reports a stop with no failed stage (the dependency of a stage failed to start)", async () => {
-    const { options, log } = setup({ rerun: "off", failFast: false });
-    const plan: PlannedStage[] = [
-      { stage: sh("a", "exit 1", { warnUntil: { date: "2027-01-01", reason: "#1" } }), deps: [] },
-    ];
-    const blocked: PlannedStage = { stage: sh("b", "true"), deps: [2] };
-    const report = await runStages([...plan, blocked, { stage: sh("c", "exit 1", { ci: false }), deps: [] }], {
-      ...options,
-      context: "sh",
-    });
-    expect(report.outcomes.map((o) => o.status)).toEqual(["warn", "blocked", "fail"]);
+  it("reports a stop with no failed stage (each waits on the other, so neither starts)", async () => {
+    const { options, log } = setup();
     const none = await runStages(
       [
         { stage: sh("b", "true"), deps: [1] },

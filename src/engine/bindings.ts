@@ -16,7 +16,8 @@ export type Binding =
   /** A parameter, function, class or anything else that says nothing about its value. */
   | { kind: "other" };
 
-const OTHER: Binding = { kind: "other" };
+/** One for each declaration, so that two names are the same variable when their bindings are the same object. */
+const other = (): Binding => ({ kind: "other" });
 const FUNCTIONS = new Set(["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"]);
 const SCOPES = new Set([
   ...FUNCTIONS,
@@ -71,9 +72,9 @@ export function bindings(program: TSESTree.Program): Bindings {
     const names = scopes.get(scope) ?? new Map<string, Binding>();
     scopes.set(scope, names.set(name, binding));
   };
-  /** Every name a pattern declares, as `OTHER`: parameters, nested destructuring, a rest. */
+  /** Every name a pattern declares, as `other`: parameters, nested destructuring, a rest. */
   const declarePattern = (scope: TSESTree.Node, pattern: TSESTree.Node) => {
-    if (pattern.type === "Identifier") declare(scope, pattern.name, OTHER);
+    if (pattern.type === "Identifier") declare(scope, pattern.name, other());
     else if (pattern.type === "AssignmentPattern") declarePattern(scope, pattern.left);
     else if (pattern.type === "RestElement") declarePattern(scope, pattern.argument);
     else if (pattern.type === "TSParameterProperty") declarePattern(scope, pattern.parameter);
@@ -92,8 +93,12 @@ export function bindings(program: TSESTree.Program): Bindings {
       else if (pattern.type === "AssignmentPattern") take(pattern.left, keys);
       else if (pattern.type === "ObjectPattern")
         for (const p of pattern.properties) {
-          const key = p.type === "Property" ? staticKey(p.key, p.computed) : undefined;
-          if (key !== undefined) take((p as TSESTree.Property).value, [...keys, key]);
+          // A rest is the object again, less what was taken beside it.
+          if (p.type === "RestElement") take(p.argument, keys);
+          else {
+            const key = staticKey(p.key, p.computed);
+            if (key !== undefined) take(p.value, [...keys, key]);
+          }
         }
     };
     take(id, []);
@@ -105,11 +110,11 @@ export function bindings(program: TSESTree.Program): Bindings {
     else if (node.type === "TSImportEqualsDeclaration") {
       const { moduleReference: from } = node;
       const source = from.type === "TSExternalModuleReference" ? staticString(from.expression) : undefined;
-      declare(program, node.id.name, source === undefined ? OTHER : { kind: "import", source, name: "*" });
+      declare(program, node.id.name, source === undefined ? other() : { kind: "import", source, name: "*" });
     } else if (node.type === "VariableDeclarator") declareVariable(node, parent as TSESTree.VariableDeclaration);
     else if (node.type === "CatchClause" && node.param !== null) declarePattern(node, node.param);
     else if (node.type === "ClassDeclaration" || node.type === "FunctionDeclaration") {
-      if (node.id !== null) declare(enclosing(parent as TSESTree.Node, SCOPES), node.id.name, OTHER);
+      if (node.id !== null) declare(enclosing(parent as TSESTree.Node, SCOPES), node.id.name, other());
     }
     if ("params" in node && FUNCTIONS.has(node.type))
       for (const param of node.params as TSESTree.Node[]) declarePattern(node, param);

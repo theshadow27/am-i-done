@@ -26,6 +26,25 @@ export async function bunTestAndLeftovers(
 export const bunTest = async (options: StageOptions, paths: readonly string[]): Promise<StageResult> =>
   (await bunTestAndLeftovers(options, paths)).result;
 
+/**
+ * Bun treats a path as a filter over the files it scans, and says nothing about one that matched no
+ * file when another did. So a pass counts only if as many files ran as were named.
+ */
+export function checkCount(result: StageResult, paths: readonly string[]): StageResult {
+  if (!result.success) return result;
+  const ran = [...Bun.stripANSI(result.output as string).matchAll(/^Ran \d+ tests? across (\d+) files?\./gm)].at(
+    -1,
+  )?.[1];
+  if (Number(ran) === paths.length) return result;
+  return {
+    ...result,
+    success: false,
+    error:
+      `bun test ran ${ran ?? "an unknown number"} of the ${paths.length} spec files it was given. Something keeps the rest from it ` +
+      `(a [test] setting in bunfig.toml, a spec that exits the process, or one it may not read):\n${paths.map((p) => `  ${p}`).join("\n")}`,
+  };
+}
+
 /** Why the spec cache sits this run out, if it does. */
 export function cacheOff(config: Config, options: StageOptions): string | undefined {
   if (!config.cache.specs) return "off";

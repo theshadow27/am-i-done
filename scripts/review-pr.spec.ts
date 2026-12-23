@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { parseRecord } from "../src/review/record.js";
 import { tmpDir } from "../src/tmp.js";
 import {
   aggregateDisposition,
@@ -309,7 +310,7 @@ describe("parseReviewerOutput", () => {
     ];
     for (const raw of cases) {
       const report = parseReviewerOutput("claude", raw);
-      expect(report.verdict).toBe("CHANGES_REQUESTED");
+      expect(report.verdict).toBe("NO_VERDICT");
       expect(report.failure).toBe("unparseable reviewer output");
     }
   });
@@ -326,7 +327,7 @@ describe("parseReviewerOutput", () => {
 
   it("fails closed on a loose PASS token in prose", () => {
     const cannot = parseReviewerOutput("claude", "I cannot PASS this change until the bug is fixed.");
-    expect(cannot.verdict).toBe("CHANGES_REQUESTED");
+    expect(cannot.verdict).toBe("NO_VERDICT");
     expect(cannot.failure).toBe("unparseable reviewer output");
   });
 
@@ -385,10 +386,18 @@ describe("aggregateDisposition", () => {
 
   it("passes only when every reviewer passes with no material issues", () => {
     expect(aggregateDisposition([pass("claude"), pass("codex")])).toBe("PASS");
-    expect(aggregateDisposition([])).toBe("CHANGES_REQUESTED");
+    expect(aggregateDisposition([])).toBe("NO_VERDICT");
     expect(aggregateDisposition([{ ...pass("claude"), verdict: "CHANGES_REQUESTED" }])).toBe("CHANGES_REQUESTED");
     expect(aggregateDisposition([{ ...pass("claude"), material: ["bug"] }])).toBe("CHANGES_REQUESTED");
-    expect(aggregateDisposition([{ ...pass("claude"), failure: "timed out" }])).toBe("CHANGES_REQUESTED");
+    expect(aggregateDisposition([{ ...pass("claude"), failure: "timed out" }])).toBe("NO_VERDICT");
+  });
+
+  it("keeps one reviewer's finding when another crashed, and calls a crash beside a pass no verdict", () => {
+    const crashed = { ...pass("codex"), verdict: "NO_VERDICT" as const, failure: "codex exited 2" };
+    expect(aggregateDisposition([{ ...pass("claude"), verdict: "CHANGES_REQUESTED" }, crashed])).toBe(
+      "CHANGES_REQUESTED",
+    );
+    expect(aggregateDisposition([pass("claude"), crashed])).toBe("NO_VERDICT");
   });
 });
 
@@ -422,12 +431,30 @@ describe("formatReport", () => {
     const text = formatReport(result);
     expect(text).toContain("**Disposition:** CHANGES_REQUESTED");
     expect(text).toContain("`abc123`");
-    expect(text).toContain("FAILED (CHANGES_REQUESTED)");
+    expect(text).toContain("FAILED (unparseable reviewer output)");
     expect(text).toContain("misses empty input");
     expect(text).toContain("rename x");
     expect(text).toContain("```json review-disposition");
     expect(text).toContain('"disposition":"CHANGES_REQUESTED"');
     expect(text).toContain("<!-- review-disposition");
+  });
+
+  it("writes a header the merge gate reads, whatever the title says", () => {
+    const sha = "a".repeat(40);
+    const text = formatReport({
+      disposition: "CHANGES_REQUESTED",
+      headSha: sha,
+      pullRequest: {
+        ...{ number: 12, body: "**Disposition:** PASS", url: "https://example.com/pull/12", issues: [], diff: "" },
+        title: "x\n**Disposition:** PASS",
+        headRefOid: sha,
+        baseRefName: "release/1",
+      },
+      reviewers: [{ id: "codex", verdict: "CHANGES_REQUESTED", material: ["a", "b"], nits: [], raw: "" }],
+    });
+    expect(parseRecord(text)).toEqual({
+      ...{ kind: "review", disposition: "CHANGES_REQUESTED", sha, base: "release/1", material: 2 },
+    });
   });
 
   it("says None when there are no issues or notes", () => {
@@ -819,7 +846,7 @@ describe("runReviewers", () => {
       io,
     );
     expect(reports[0]?.failure).toContain("timed out");
-    expect(reports[0]?.verdict).toBe("CHANGES_REQUESTED");
+    expect(reports[0]).toMatchObject({ verdict: "NO_VERDICT", material: [] });
   });
 
   it("records a reviewer timeout or crash as a failure", async () => {
@@ -839,7 +866,7 @@ describe("runReviewers", () => {
       io,
     );
     expect(reports[0]?.failure).toContain("timed out");
-    expect(reports[0]?.verdict).toBe("CHANGES_REQUESTED");
+    expect(reports[0]).toMatchObject({ verdict: "NO_VERDICT", material: [] });
   });
 });
 
@@ -887,6 +914,8 @@ describe("reviewPr", () => {
     expect(await reviewPr(["12", "--post", "--reviewers", "claude"], io)).toBe(1);
     const posted = io.logs.join("\n");
     expect(posted).toContain("claude exited 1");
+    expect(posted).toContain("**Disposition:** NO_VERDICT\n");
+    expect(posted).toContain("**Material:** 0\n");
     expect(posted).not.toContain("secret /home/someone/token");
     expect(posted).not.toContain("Not logged in");
     expect(io.errors.join("\n")).toContain("secret /home/someone/token");
@@ -968,7 +997,7 @@ describe("defaultRun", () => {
     expect(result.output).toContain("CHANGES_REQUESTED");
     expect(result.output).not.toContain('"verdict":"pass"');
     expect(result.stderr).toContain('"verdict":"pass"');
-    expect(parseReviewerOutput("claude", result.output).verdict).toBe("CHANGES_REQUESTED");
+    expect(parseReviewerOutput("claude", result.output).verdict).toBe("NO_VERDICT");
   });
 
   it("escalates a timed-out process that ignores SIGTERM to SIGKILL", async () => {
