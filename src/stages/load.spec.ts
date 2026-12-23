@@ -218,6 +218,11 @@ describe("test classes", () => {
     );
   });
 
+  it("refuse a project stage that still waits for test", async () => {
+    const waits = { "x.stage.ts": stageFile("x", ', phase: "report", after: ["test"]') };
+    await expect(planned(CLASSES, "default", undefined, waits)).rejects.toThrow('stage "x" names unknown stage "test"');
+  });
+
   it("give way to a project stage with the class's id", async () => {
     const own = { "unit.stage.ts": stageFile("unit", ', phase: "test", modes: ["ci"]') };
     expect(await planned(CLASSES, "default", "integration", own)).toMatchObject({ ids: ["integration"] });

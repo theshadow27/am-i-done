@@ -4,6 +4,8 @@ import { file, type spawn as SpawnType } from "bun";
 import { expect, mock, spyOn, test } from "bun:test";
 import { argvFor } from "./argv";
 export type { Serializable } from "node:child_process";
+export { type ExecOptions as Options2 } from "node:child_process";
+export { file as open, type spawn as Spawn2 } from "bun";
 export { argvFor };
 
 type Options = Parameters<typeof Bun.spawn>;

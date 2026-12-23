@@ -1,5 +1,8 @@
+import { statSync } from "node:fs";
+import { dirname } from "node:path";
+
 import { type TSESTree, walk } from "../engine/ast.js";
-import { type Binding, type Bindings, bindings, importedName, staticKey, staticString } from "../engine/bindings.js";
+import { type Binding, type Bindings, bindings, sourceName, staticKey, staticString } from "../engine/bindings.js";
 import { matchesAny } from "../engine/files.js";
 import { resolveRelative } from "../engine/graph.js";
 import { type Rule, type RuleContext, snippetAt } from "../engine/rule.js";
@@ -79,42 +82,53 @@ function meanings(names: Bindings) {
   return of;
 }
 
+/**
+ * The project file an import lands on. Asked of the disk as well as of the loaded files, and not of
+ * the import graph: both of those leave out a helper that `[rules] include` or `exclude` keeps from
+ * the rules, and the spec that imports it starts a process all the same.
+ */
+function target({ file, files }: RuleContext, specifier: string): string | undefined {
+  const root = file.path.slice(0, -file.relativePath.length);
+  if (specifier.startsWith("."))
+    return resolveRelative(file.relativePath, specifier, {
+      has: (path) => files.has(path) || statSync(root + path, { throwIfNoEntry: false })?.isFile() === true,
+    });
+  try {
+    const path = Bun.resolveSync(specifier, dirname(file.path));
+    return path.startsWith(root) ? path.slice(root.length) : undefined;
+  } catch {
+    return undefined; // Not installed, or not a module: it is no project file either way.
+  }
+}
+
 /** Whether a module specifier in this file is `node:child_process` or a configured helper. */
 function startsProcesses(ctx: RuleContext): (specifier: string) => boolean {
   const helpers = (ctx.testClasses.unit?.rules["no-spawn-in-unit-tests"].helpers ?? []).map(helperGlob);
-  const { relativePath } = ctx.file;
-  const known = new Set(ctx.files.keys());
-  /** The project file an import lands on. The graph follows what a path cannot: a tsconfig alias, a workspace name. */
-  const target = (specifier: string) =>
-    specifier.startsWith(".")
-      ? resolveRelative(relativePath, specifier, known)
-      : ctx
-          .graph()
-          .edges.get(relativePath)
-          ?.find((to) => ctx.graph().via(relativePath, to) === specifier);
   return (specifier) => {
     if (CHILD_PROCESS.test(specifier)) return true;
     if (helpers.length === 0) return false;
     if (helpers.some((h) => specifier === h || specifier.startsWith(`${h}/`))) return true;
-    const file = target(specifier);
+    const file = target(ctx, specifier);
     return file !== undefined && matchesAny(helpers, file);
   };
 }
 
-const isType = (s: TSESTree.ImportClause): boolean => s.type === "ImportSpecifier" && s.importKind === "type";
+const isType = (s: TSESTree.ImportClause | TSESTree.ExportSpecifier): boolean =>
+  (s.type === "ImportSpecifier" && s.importKind === "type") ||
+  (s.type === "ExportSpecifier" && s.exportKind === "type");
+/** Every name it lists is a type, so nothing is loaded. An empty list still loads the module. */
+const onlyTypes = (specifiers: ReadonlyArray<TSESTree.ImportClause | TSESTree.ExportSpecifier>): boolean =>
+  specifiers.length > 0 && specifiers.every(isType);
 
 /** The module a declaration brings in at run time, if it does. */
 function declared(node: TSESTree.Node): string | undefined {
   switch (node.type) {
-    case "ImportDeclaration": {
-      const types = node.specifiers.filter(isType).length;
-      return node.importKind === "type" || (types > 0 && types === node.specifiers.length)
-        ? undefined
-        : node.source.value;
-    }
+    case "ImportDeclaration":
+      return node.importKind === "type" || onlyTypes(node.specifiers) ? undefined : node.source.value;
     case "ExportNamedDeclaration":
+      return node.exportKind === "type" || onlyTypes(node.specifiers) ? undefined : staticString(node.source);
     case "ExportAllDeclaration":
-      return node.exportKind === "type" ? undefined : staticString(node.source);
+      return node.exportKind === "type" ? undefined : node.source.value;
     case "TSExternalModuleReference":
       return staticString(node.expression);
     default:
@@ -160,9 +174,9 @@ export default {
     walk(program, (node) => {
       const module = declared(node);
       if (module !== undefined && banned(module)) flag(node);
-      if (node.type === "ImportDeclaration" && node.importKind !== "type") {
-        for (const s of node.specifiers.filter((s) => !isType(s)))
-          if (member(own(MODULES, node.source.value), importedName(s)) === "spawn") flag(s);
+      if (node.type === "ImportDeclaration" || node.type === "ExportNamedDeclaration") {
+        const from = module === undefined ? undefined : own(MODULES, module);
+        for (const s of node.specifiers) if (!isType(s) && member(from, sourceName(s)) === "spawn") flag(s);
       } else if (node.type === "MemberExpression") {
         if (meaning(node) === "spawn" && !replacesOrAsserts(node)) flag(node);
       } else if (node.type === "VariableDeclarator" && node.id.type === "ObjectPattern" && node.init !== null) {

@@ -25,7 +25,7 @@ export async function runClass(id: TestClass, options: StageOptions): Promise<St
   const coverage = coverageOf(config, id, options.root);
   const args = [`--timeout=${own.test_timeout_ms}`, ...(own.coverage ? ["--coverage"] : []), ...options.args];
   const run = async (paths: readonly string[]) =>
-    explainCoverage(id, checkCount(await bunTest({ ...options, args }, paths), paths), coverage);
+    checkCount(explainCoverage(id, await bunTest({ ...options, args }, paths), coverage), paths);
   // Integration and e2e specs run things they do not import, which the cache cannot see change.
   const cached = id === "unit" && !own.coverage && cacheOff(config, options) === undefined;
   const result = cached ? await cachedRun(config, options, run, { name: id, specs: mine }) : await run(mine);
@@ -52,8 +52,8 @@ function checkCount(result: StageResult, paths: readonly string[]): StageResult 
 }
 
 interface Coverage {
-  /** This class's process measures coverage against a threshold. */
-  held: boolean;
+  /** The threshold this class's process holds each file to, as Bun reads it, when it measures coverage at all. */
+  threshold?: unknown;
   /** What the threshold does not see, when some classes are measured and others are not. */
   gap?: string;
 }
@@ -66,23 +66,43 @@ interface Coverage {
  * {@link explainCoverage}.
  */
 function coverageOf(config: Config, id: TestClass, root: string): Coverage {
-  const { coverage, coverageThreshold } = bunfigTest(root);
+  const { coverage, coverageThreshold: threshold } = bunfigTest(root);
   const measured = (c: TestClass) => coverage === true || config.tests[c]?.coverage === true;
-  if (coverageThreshold === undefined || !measured(id)) return { held: false };
+  if (threshold === undefined || !measured(id)) return {};
   const unmeasured = configuredClasses(config.tests).filter((c) => !measured(c));
-  if (unmeasured.length === 0) return { held: true };
-  const gap = `coverage: a file that only the ${unmeasured.join(" and ")} specs load is not held to the threshold, because that class sets no \`coverage = true\``;
-  return { held: true, gap };
+  if (unmeasured.length === 0) return { threshold };
+  const tables = unmeasured.map((c) => `[tests.${c}]`).join(" and ");
+  const gap = `coverage: a file that only the ${unmeasured.join(" and ")} specs load is not held to the threshold, without \`coverage = true\` in ${tables}`;
+  return { threshold, gap };
 }
 
-/** Say when a failure is the threshold, seen by one class alone, and not a failing test. */
-function explainCoverage(id: TestClass, result: StageResult, { held }: Coverage): StageResult {
+/** The files Bun's coverage table shows under `threshold` (a fraction, or one each for lines and functions). */
+function filesBelow(output: string, threshold: unknown): string[] {
+  const { lines, functions } = (
+    typeof threshold === "object" ? threshold : { lines: threshold, functions: threshold }
+  ) as { lines?: number; functions?: number };
+  return [...output.matchAll(/^ *(\S.*?) *\| *([\d.]+) *\| *([\d.]+) *\|/gm)]
+    .filter(([, file, funcs, covered]) => {
+      const under = (percent: string | undefined, floor = 0) => Number(percent) < floor * 100;
+      return file !== "All files" && (under(funcs, functions) || under(covered, lines));
+    })
+    .map(([, file]) => file as string);
+}
+
+/**
+ * Say when a failure is the threshold, seen by one class alone, and not a failing test. Bun does not
+ * name the threshold when it fails on it, so only a file its table shows below it is proof; without
+ * one (an lcov-only reporter prints no table) the threshold is offered as a possible cause.
+ */
+function explainCoverage(id: TestClass, result: StageResult, { threshold }: Coverage): StageResult {
   const output = Bun.stripANSI(result.output ?? "");
-  if (result.success || !held || !/^\s*0 fail$/m.test(output) || /^\s*\d+ errors?$/m.test(output)) return result;
-  return {
-    ...result,
-    error:
-      `${result.error}: every test passed, so this is bunfig.toml's coverageThreshold, held against the ${id} specs alone. ` +
-      `Coverage is not added up across classes: cover the files listed from the ${id} specs too`,
-  };
+  if (result.success || threshold === undefined) return result;
+  if (!/^\s*0 fail$/m.test(output) || /^\s*\d+ errors?$/m.test(output)) return result;
+  const below = filesBelow(output, threshold);
+  const why =
+    below.length > 0
+      ? `no test failed, but ${below.join(", ")} ${below.length > 1 ? "are" : "is"} below bunfig.toml's coverageThreshold, held against the ${id} specs alone. ` +
+        `Coverage is not added up across classes: cover the rest from the ${id} specs too`
+      : `no test failed; it may be bunfig.toml's coverageThreshold, which is held against the ${id} specs alone`;
+  return { ...result, error: `${result.error}: ${why}` };
 }

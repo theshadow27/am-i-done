@@ -61,6 +61,24 @@ describe("loadRules", () => {
     }
   });
 
+  it("flags a helper the rules themselves never load, by path and by alias", async () => {
+    const { root, config } = project(
+      {
+        "package.json": '{ "name": "p" }',
+        "tsconfig.json": '{ "compilerOptions": { "paths": { "@t/*": ["./gen/*"] } } }',
+        "gen/run.ts": "export const run = 1;\n",
+        "gen/other.ts": "export const other = 1;\n",
+        "src/a.spec.ts":
+          'import { run } from "../gen/run";\nimport { run as r } from "@t/run";\nimport { other } from "../gen/other";\nimport { x } from "../gen";\nconsole.log(run, r, other, x);\n',
+      },
+      '[rules]\nexclude = ["gen/**"]\n[tests.unit]\nfiles = ["src/**"]\nrules.no-spawn-in-unit-tests.helpers = ["gen/run.ts"]\n',
+    );
+    using _ = root;
+    const only = { today: TODAY, only: ["no-spawn-in-unit-tests"] };
+    const { violations } = await runEngine(config, await loadRules(config), only);
+    expect(violations.map((v) => v.line)).toEqual([1, 2]);
+  });
+
   it("refuses a project rule for a class done.toml does not have", async () => {
     const files = { "scripts/rules/a.rule.ts": RULE("a", ', testClass: "e2e"') };
     const missing = project(files);

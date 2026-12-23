@@ -63,6 +63,16 @@ describe("specFiles", () => {
     ]);
     writeFileSync(join(dir.path, "bunfig.toml"), '[test]\nroot = "./src/"\npathIgnorePatterns = ["src/browser"]\n');
     expect(specFiles(listed, dir.path)).toEqual(["src/a.spec.ts", "src/b_test.js"]);
+    const hidden = [".specs/e.spec.ts", "specs/f.spec.ts"];
+    for (const [scanned, found] of [
+      [".specs", hidden.slice(0, 1)],
+      ["./.specs/", hidden.slice(0, 1)],
+      [".", hidden],
+      ["./", hidden],
+    ] as const) {
+      writeFileSync(join(dir.path, "bunfig.toml"), `[test]\nroot = "${scanned}"\n`);
+      expect(specFiles(hidden, dir.path)).toEqual([...found]);
+    }
   });
 });
 
@@ -91,12 +101,16 @@ describe("assignSpecs", () => {
     ]);
   });
 
-  it("names a helper file that does not exist, and takes a package at its word", () => {
-    using dir = project(["src/a.spec.ts", "src/run.ts"]);
-    const helpers = '["./src/run.ts", "src/*.ts", "execa", "@example/run", "src/gone.ts"]';
-    const toml = `[tests.unit]\nfiles = ["src/**"]\nrules.no-spawn-in-unit-tests.helpers = ${helpers}\n`;
-    expect(assignSpecs(dir.path, tests(toml)).problems).toEqual([
-      '[tests.unit.rules.no-spawn-in-unit-tests] helpers: "src/gone.ts" matches no file',
-    ]);
+  it("names a helper that is no file, no declared dependency and no built-in module", () => {
+    using dir = project(["src/a.spec.ts", "src/run.ts", "packages/x/package.json", "fixtures/package.json"]);
+    writeFileSync(
+      join(dir.path, "packages/x/package.json"),
+      '{ "name": "@example/x", "dependencies": { "decimal.js": "1" }, "devDependencies": { "execa": "1" } }',
+    );
+    const known = ["./src/run.ts", "src/*.ts", "execa/node", "decimal.js", "@example/x/cli", "node:cluster", "bun:ffi"];
+    const unknown = ["src/gone.ts", "src/run", "exceca", "@example/y"];
+    const toml = `[tests.unit]\nfiles = ["src/**"]\nrules.no-spawn-in-unit-tests.helpers = ${JSON.stringify([...known, ...unknown])}\n`;
+    const { problems } = assignSpecs(dir.path, tests(toml));
+    expect(problems.map((p) => /helpers: "(.*?)" is no file/.exec(p)?.[1])).toEqual(unknown);
   });
 });

@@ -33,7 +33,11 @@ const JS_TO_TS: Record<string, string[]> = {
 };
 
 /** The project file a relative `specifier` written in `from` names, if any. */
-export function resolveRelative(from: string, specifier: string, files: ReadonlySet<string>): string | undefined {
+export function resolveRelative(
+  from: string,
+  specifier: string,
+  files: Pick<ReadonlySet<string>, "has">,
+): string | undefined {
   const base = normalize(join(dirname(from), specifier.split(/[?#]/)[0] as string));
   const ext = EXTENSIONS.find((e) => base.endsWith(e));
   const candidates = [

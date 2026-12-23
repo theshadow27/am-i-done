@@ -1,3 +1,7 @@
+import { readFileSync } from "node:fs";
+import { isBuiltin } from "node:module";
+import { basename, join } from "node:path";
+
 import { z } from "zod";
 
 import { listFiles, matchesAny } from "./engine/files.js";
@@ -67,7 +71,7 @@ export const inClass = (config: ClassConfig, path: string): boolean =>
  */
 export function specFiles(listed: readonly string[], root: string): string[] {
   const { root: scanned, pathIgnorePatterns } = bunfigTest(root);
-  const base = typeof scanned === "string" ? scanned.replace(/^\.\/?|\/+$/g, "") : "";
+  const base = typeof scanned === "string" ? scanned.replace(/^\.(?:\/+|$)|\/+$/g, "") : "";
   const ignored = [pathIgnorePatterns].flat().filter((p): p is string => typeof p === "string");
   // Bun drops a file when a pattern matches it or any directory above it.
   const dropped = (path: string) =>
@@ -75,14 +79,49 @@ export function specFiles(listed: readonly string[], root: string): string[] {
   return listed.filter((p) => SPEC.test(p) && (base === "" || p.startsWith(`${base}/`)) && !dropped(p));
 }
 
-/** A helper entry that names project files, not a package. */
-const namesFiles = (helper: string): boolean => /^\.|[*{]|\.[cm]?[jt]sx?$/.test(helper);
 export const helperGlob = (helper: string): string => helper.replace(/^\.\//, "");
+
+/** The packages any package.json of the project declares, and the names of its own. */
+function packageNames(root: string, listed: readonly string[]): Set<string> {
+  const names = new Set<string>();
+  for (const path of listed.filter((p) => basename(p) === "package.json")) {
+    let pkg: Record<string, unknown>;
+    try {
+      pkg = JSON.parse(readFileSync(join(root, path), "utf8")) as Record<string, unknown>;
+    } catch {
+      continue; // A manifest that is broken on purpose (a fixture) declares nothing.
+    }
+    if (typeof pkg["name"] === "string") names.add(pkg["name"]);
+    for (const field of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"])
+      for (const name of Object.keys(pkg[field] ?? {})) names.add(name);
+  }
+  return names;
+}
+
+/** `execa/node` → `execa`, `@example/run/cli` → `@example/run`. */
+const packageOf = (specifier: string): string =>
+  specifier
+    .split("/")
+    .slice(0, specifier.startsWith("@") ? 2 : 1)
+    .join("/");
+
+/** Helpers that are neither a file nor a package: a typo here would otherwise flag nothing, for good. */
+function unknownHelpers(root: string, listed: readonly string[], helpers: readonly string[]): string[] {
+  const unmatched = helpers.filter((h) => !listed.some((p) => matchesAny([helperGlob(h)], p)));
+  if (unmatched.length === 0) return [];
+  const packages = packageNames(root, listed);
+  return unmatched
+    .filter((h) => !packages.has(packageOf(h)) && !isBuiltin(h))
+    .map(
+      (h) =>
+        `[tests.unit.rules.no-spawn-in-unit-tests] helpers: "${h}" is no file of the project (write its path with the extension), no declared dependency and no built-in module`,
+    );
+}
 
 export interface Assignment {
   /** Each configured class's spec files. */
   specs: ReadonlyMap<TestClass, readonly string[]>;
-  /** Specs in no class or in several, classes with no specs, and helpers that name no file. */
+  /** Specs in no class or in several, classes with no specs, and helpers that name nothing. */
   problems: string[];
 }
 
@@ -104,8 +143,6 @@ export function assignSpecs(root: string, tests: TestsConfig): Assignment {
     if (specs.get(c)?.length === 0)
       problems.push(`[tests.${c}] matches no spec file (${tests[c]?.files.join(", ")}): fix \`files\`, or delete it`);
   const helpers = tests.unit?.rules["no-spawn-in-unit-tests"].helpers ?? [];
-  for (const helper of helpers)
-    if (namesFiles(helper) && !listed.some((p) => matchesAny([helperGlob(helper)], p)))
-      problems.push(`[tests.unit.rules.no-spawn-in-unit-tests] helpers: "${helper}" matches no file`);
+  problems.push(...unknownHelpers(root, listed, helpers));
   return { specs, problems };
 }

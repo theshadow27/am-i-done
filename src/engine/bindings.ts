@@ -52,10 +52,12 @@ export function staticString(node: TSESTree.Node | null | undefined): string | u
   return undefined;
 }
 
-export const importedName = (specifier: TSESTree.ImportClause): string => {
+/** The name a specifier takes from its module: `a` of `import { a as b }` and `export { a as b }`, `*` for a namespace. */
+export const sourceName = (specifier: TSESTree.ImportClause | TSESTree.ExportSpecifier): string => {
   if (specifier.type === "ImportNamespaceSpecifier") return "*";
   if (specifier.type === "ImportDefaultSpecifier") return "default";
-  return specifier.imported.type === "Identifier" ? specifier.imported.name : specifier.imported.value;
+  const name = specifier.type === "ImportSpecifier" ? specifier.imported : specifier.local;
+  return name.type === "Identifier" ? name.name : name.value;
 };
 
 export interface Bindings {
@@ -97,7 +99,7 @@ export function bindings(program: TSESTree.Program): Bindings {
   walk(program, (node, parent) => {
     if (node.type === "ImportDeclaration")
       for (const s of node.specifiers)
-        declare(program, s.local.name, { kind: "import", source: node.source.value, name: importedName(s) });
+        declare(program, s.local.name, { kind: "import", source: node.source.value, name: sourceName(s) });
     else if (node.type === "TSImportEqualsDeclaration") {
       const { moduleReference: from } = node;
       const source = from.type === "TSExternalModuleReference" ? staticString(from.expression) : undefined;

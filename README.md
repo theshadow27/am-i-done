@@ -158,7 +158,8 @@ timeout_seconds = 1200
 
 A run that leaves a class out says so (`left out: integration (…)`). `[stages.modes]` changes when a
 class runs, and `[stages] skip`, with its reason, turns one off; `load` and `recommended` do not
-affect them. A project stage that names `test` in `after` or `before` names the classes instead.
+affect them. `test` is then no longer a stage: change a project stage that names it in
+`after` or `before` to name the classes, or the run stops with "unknown stage".
 
 - **Nothing goes untested unnoticed.** Every spec file must be in exactly one class. A spec in none or
   in two, a class that matches no spec, and a run in which Bun ran fewer files than it was given each
@@ -166,7 +167,8 @@ affect them. A project stage that names `test` in `after` or `before` names the 
   keep from `bun test` (another runner's) are left alone, as before.
 - **`no-spawn-in-unit-tests`** flags a unit spec that takes hold of `Bun.spawn`, `Bun.spawnSync`,
   `Bun.$` or `node:child_process`, or runs `new Worker`, through aliases and namespace imports too.
-  It reads the spec, not what the spec imports: name your own process helpers in `helpers`.
+  It reads the spec, not what the spec imports: name your own process helpers in `helpers`,
+  a file by its path with the extension, a package by its name. An entry that is neither fails.
 - **A rule for one class.** Any rule of yours can set `testClass: "unit"` to see only that class's
   specs. It fails to load if the class is not configured.
 - **The spec cache** applies to `unit` only. Integration and e2e specs run things they do not import.

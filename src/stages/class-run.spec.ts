@@ -128,10 +128,37 @@ describe("coverage", () => {
       const result = await run(stage, dir.path);
       expect(result.success).toBe(false);
       expect(result.error).toContain(
-        `every test passed, so this is bunfig.toml's coverageThreshold, held against the ${id} specs alone`,
+        `no test failed, but src/lib.ts is below bunfig.toml's coverageThreshold, held against the ${id} specs alone`,
       );
       expect(result.warnings).toBeUndefined();
     }
+  });
+
+  it("holds lines and functions to their own floors, and names only the files below", async () => {
+    using dir = project({
+      ...halves,
+      "src/more.ts": "export const three = () => 3;\n",
+      "src/a.spec.ts": spec(
+        "expect(one() + three()).toBe(4);",
+        'import { one } from "./lib";\nimport { three } from "./more";',
+      ),
+      "bunfig.toml": "[test]\ncoverage = true\ncoverageThreshold = { functions = 0.9 }\n",
+    });
+    expect((await run(unit, dir.path)).error).toContain("but src/lib.ts is below");
+  });
+
+  it("only suggests the threshold when the output does not show it", async () => {
+    using dir = project({ ...halves, "bunfig.toml": `${EVERYWHERE}coverageReporter = ["lcov"]\n` });
+    expect((await run(unit, dir.path)).error).toBe(
+      "exit code 1: no test failed; it may be bunfig.toml's coverageThreshold, which is held against the unit specs alone",
+    );
+  });
+
+  it("reports a short file count as that, threshold or not", async () => {
+    using dir = project({ "src/d.spec.ts": PASS, "bunfig.toml": EVERYWHERE });
+    const { error } = await run(unit, dir.path, { args: ["--path-ignore-patterns=src/d.*"] });
+    expect(error).toStartWith("bun test ran 1 of the class's 2 spec files");
+    expect(error).not.toContain("coverageThreshold");
   });
 
   it("does not blame the threshold for a failing test", async () => {
@@ -152,7 +179,7 @@ describe("coverage", () => {
     expect(measured.success).toBe(true);
     expect(measured.output).toContain("% Lines");
     expect(measured.warnings).toEqual([
-      "coverage: a file that only the integration and e2e specs load is not held to the threshold, because that class sets no `coverage = true`",
+      "coverage: a file that only the integration and e2e specs load is not held to the threshold, without `coverage = true` in [tests.integration] and [tests.e2e]",
     ]);
     const other = await run(integration, dir.path);
     expect(other.success).toBe(true);
