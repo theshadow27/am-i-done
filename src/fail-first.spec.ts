@@ -62,11 +62,12 @@ const originals = new Map<string, string>();
 
 function original(files: Files, links: Files): string {
   const root = scope.dir("original-");
+  // No maintenance: a commit starts it in the background, and its lock file would come and go under the copy.
   write(root, {
     ...files,
     ".git/HEAD": "ref: refs/heads/work\n",
     ".git/config":
-      "[core]\n\trepositoryformatversion = 0\n[user]\n\tname = t\n\temail = t@example.com\n[commit]\n\tgpgsign = false\n",
+      "[core]\n\trepositoryformatversion = 0\n[user]\n\tname = t\n\temail = t@example.com\n[commit]\n\tgpgsign = false\n[maintenance]\n\tauto = false\n",
   });
   for (const dir of ["objects", "refs", "hooks"]) mkdirSync(join(root, ".git", dir));
   for (const [path, target] of Object.entries(links)) symlinkSync(target, join(root, path));
