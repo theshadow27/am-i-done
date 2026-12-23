@@ -1,4 +1,4 @@
-// @expect 39
+// @expect 44
 declare const subtotal: number;
 declare const discount: number | undefined;
 declare const flag: boolean | undefined;
@@ -147,3 +147,11 @@ export function accumulate(sum: number, amount: number | undefined): number {
   sum **= amount ?? 0;
   return sum;
 }
+declare const boxes: { tags?: string[]; size?: number }[];
+export const listed = boxes.map((box) => box.tags ?? []);
+export const sizes = boxes.flatMap((box) => box.size ?? 0);
+export const blocked = boxes.flatMap((box) => {
+  return box.tags ?? [];
+});
+export const second = boxes.flatMap(pick, (box) => box.tags ?? []);
+export const loose = flatMap((box) => box.tags ?? []);

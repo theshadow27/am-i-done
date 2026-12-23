@@ -56,3 +56,5 @@ export function blockArrow(): number {
   };
   return read();
 }
+declare const boxes: { tags?: string[] }[];
+export const tags = boxes.flatMap((box) => box.tags ?? []);

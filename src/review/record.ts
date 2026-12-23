@@ -126,7 +126,7 @@ export function parseRecord(body: string): Review | Decision | Malformed | undef
   if (counts.length > 1 || counts.some((count) => !/^\d+$/.test(count)))
     return malformed("**Material:** is not one whole number");
   const material = counts[0] === undefined ? undefined : Number(counts[0]);
-  if (disposition !== "CHANGES_REQUESTED" && (material ?? 0) > 0)
+  if (disposition !== "CHANGES_REQUESTED" && material !== undefined && material > 0)
     return malformed(`${disposition} with material issues`);
   return { kind: "review", disposition, sha, base, material };
 }

@@ -193,10 +193,16 @@ describe("runStages", () => {
   });
 
   it("ends everything when interrupted", async () => {
+    using dir = tmpDir();
     const interrupt = new AbortController();
     const { options } = setup({ interrupt: interrupt.signal });
-    setTimeout(() => interrupt.abort(), 100);
-    const report = await runStages(chain(sh("t", "sleep 30")), options);
+    let ended = false;
+    const running = runStages(chain(sh("t", `: > ${dir.join("started")}; exec sleep 30`)), options).finally(
+      () => (ended = true),
+    );
+    while (!existsSync(dir.join("started")) && !ended) await Bun.sleep(10);
+    interrupt.abort();
+    const report = await running;
     expect(report.outcomes[0]?.reason).toBe("interrupted");
     expect(report.timedOut).toBe(false);
   });

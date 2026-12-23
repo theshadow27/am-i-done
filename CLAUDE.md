@@ -34,8 +34,8 @@ Nothing is left uncovered or excluded to reach it; if a line cannot be covered, 
   (`record.ts`, which `scripts/review-pr.ts` writes with), the verdict (`evaluate.ts`, pure), and reading
   GitHub (`github.ts`). `.github/workflows/review-status.yml` is the template, byte for byte.
 - `templates/`: what `am-i-done init` copies.
-- `scripts/rules/`, `scripts/stages/`: this repository's own, not shipped. A sample it runs on itself is
-  imported from `samples/`, never copied.
+- `scripts/rules/`, `scripts/stages/`: this repository's own, not shipped. A sample stage it runs on itself
+  is imported from `samples/`, never copied. Every sample rule runs here, except those `done.toml` skips.
 - `samples/`: rules and stages to copy; `samples.spec.ts` holds them to their fixtures and loads the
   stages. Samples import only from `am-i-done`. `docs/ideas.md`: the rest.
 

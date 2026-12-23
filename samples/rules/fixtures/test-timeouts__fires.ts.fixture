@@ -1,4 +1,4 @@
-// @expect 5
+// @expect 9
 // @path src/a.spec.ts
 test("a", async () => {
   await new Promise((resolve) => setTimeout(resolve, 500));
@@ -8,4 +8,10 @@ test("a", async () => {
   await new Promise((resolve) =>
     setTimeout(resolve, 20),
   );
+  while (true) await Bun.sleep(10);
+  while (!ready()) Bun.sleep(10);
+  while (!ready()) {
+    if (slow) await Bun.sleep(10);
+  }
+  for (const step of steps) await Bun.sleep(10);
 });

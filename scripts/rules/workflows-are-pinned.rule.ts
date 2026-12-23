@@ -23,6 +23,11 @@ const LOCAL_PATH = /^[.~$/][^/]*\//;
  * It reads lines, not YAML, so it can point at one. Left alone: actions in this repository (`./`),
  * step names, and tools fetched another way (`npx`, `curl`, another language's package manager).
  * Write a flag's value with `=`, or it reads as a package.
+ *
+ * It is here to catch a slip, not someone hiding an install, and it is not worth a shell parser. Missed:
+ * `--global=true`, a command folded over several lines (`run: >`), one after a single `&` or a quoted
+ * `#`, `npm update -g`, and an install that names no package. Reported though pinned: an install
+ * followed by a redirection (`2>&1`), or inside braces (`{ run: ... }`).
  */
 export default {
   id: "workflows-are-pinned",

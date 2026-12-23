@@ -3,7 +3,7 @@ import { parseArgs } from "node:util";
 
 import { loadConfig } from "../config.js";
 import { evaluate, type Evaluation, type Verdict } from "../review/evaluate.js";
-import { type Gh, readPull } from "../review/github.js";
+import { type Gh, GhError, readPull } from "../review/github.js";
 import type { Io } from "./am-i-done.js";
 
 export const USAGE = `Usage: am-i-done review-status <pr> [options]
@@ -112,7 +112,7 @@ const currentRepo = async (gh: Gh) =>
 /** Every form of token gh can echo in an error. */
 const TOKEN = /\b(gh[pousr]_\w{20,}|github_pat_\w{20,})/g;
 
-function ghIn(io: Io): Gh {
+export function ghIn(io: Io): Gh {
   return async (args) => {
     const child = Bun.spawn(["gh", ...args], {
       cwd: io.cwd,
@@ -127,6 +127,6 @@ function ghIn(io: Io): Gh {
     const [out, err, code] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
     if (code === 0) return out;
     const said = err.replace(TOKEN, "<redacted>").trim().split("\n").slice(0, 5).join("\n");
-    throw new Error(`gh ${args.slice(0, 2).join(" ")} exited ${code}: ${said || "no message"}`);
+    throw new GhError(`gh ${args.slice(0, 2).join(" ")} exited ${code}: ${said || "no message"}`);
   };
 }

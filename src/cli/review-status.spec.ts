@@ -11,7 +11,7 @@ import { recordingLogger } from "../testing.js";
 import { tmpDir } from "../tmp.js";
 import type { Io } from "./am-i-done.js";
 import { init } from "./init.js";
-import { reviewStatus } from "./review-status.js";
+import { ghIn, reviewStatus } from "./review-status.js";
 
 const HEAD = "2".repeat(40);
 const ROOT = join(import.meta.dir, "..", "..");
@@ -137,6 +137,7 @@ case "$1" in repo) echo example/current ;; *) echo "HTTP 401 ${token} $*" >&2; e
     // Several calls run at once, and any of them may be the first to fail. Each names the repository it was told.
     expect(p.io.console.text()).toMatch(/--repo example\/current|owner=example -f name=current/);
     expect(p.io.console.text()).not.toContain(token);
+    await expect(ghIn(p.io)(["api"])).rejects.toMatchObject({ httpStatus: 401 });
   });
 
   describe("--actions", () => {
