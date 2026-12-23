@@ -29,6 +29,9 @@ skip = [
 ]
 # slowRuleMs = 5000 # warn when a rule takes longer than this; 0 turns the warning off
 
+[tests] # [tests.unit], [tests.integration] and [tests.e2e] split the suite into stages of their own
+# slow_file_ms = 8000 # warn when a spec file takes longer than this; 0 turns the warning off
+
 [suppression]
 require_issue = true # every waiver cites an issue: // doing-it-wrong-ignore <rule>: <reason> (#<issue>)
 # A file that cannot carry that comment (generated, JSON) is waived here instead:

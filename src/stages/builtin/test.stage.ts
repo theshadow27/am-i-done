@@ -1,5 +1,6 @@
 import { loadConfig } from "../../config.js";
 import { REACT_ACT } from "../../output-guard.js";
+import { slowFileBudget, withSlowFiles } from "../../slow-files.js";
 import type { Stage } from "../../types.js";
 import { bunTest, cachedRun, cacheOff, checkCount } from "../bun-test.js";
 
@@ -19,9 +20,10 @@ export default {
   command: async (options) => {
     const config = await loadConfig(options.root);
     const off = cacheOff(config, options);
-    if (off === undefined)
-      return cachedRun(config, options, async (paths) => checkCount(await bunTest(options, paths), paths));
-    const result = await bunTest(options, []);
+    const run = (paths: readonly string[]) =>
+      withSlowFiles(slowFileBudget(config.tests), options, (timed) => bunTest(timed, paths));
+    if (off === undefined) return cachedRun(config, options, async (paths) => checkCount(await run(paths), paths));
+    const result = await run([]);
     return off === "off" ? result : { ...result, output: `${result.output}\nspec cache ${off}` };
   },
 } satisfies Stage;

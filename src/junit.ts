@@ -92,3 +92,24 @@ export function parseJunit(xml: string): Map<string, FileReport> {
   }
   return files;
 }
+
+const SUITE = /<(\/?)testsuite\b([^>]*?)(\/?)>/g;
+
+/** How long each file took, in ms: loading it, its hooks and its cases, added up over any repeats. */
+export function fileTimes(xml: string): Map<string, number> {
+  const times = new Map<string, number>();
+  let depth = 0;
+  for (const [, closing, text = "", selfClosing] of xml.matchAll(SUITE)) {
+    if (closing) {
+      depth--;
+      continue;
+    }
+    // A file's own suite is the outermost. A `describe` inside it adds up cases that ran side by side.
+    if (depth === 0) {
+      const at = attributes(text);
+      times.set(at["file"] ?? "", Number(at["time"]) * 1000);
+    }
+    if (!selfClosing) depth++;
+  }
+  return times;
+}

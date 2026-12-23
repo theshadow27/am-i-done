@@ -19,7 +19,7 @@ const tests = (toml: string) => parseConfig(toml, "/r").tests;
 
 describe("[tests] in done.toml", () => {
   it("configures no class by default, nor from an empty table", () => {
-    expect(tests("")).toEqual({});
+    expect(tests("")).toEqual({ slow_file_ms: 8000 });
     expect(configuredClasses(tests("[tests]\n"))).toEqual([]);
   });
 
@@ -27,15 +27,17 @@ describe("[tests] in done.toml", () => {
     const parsed = tests('[tests]\nunit.files = ["a"]\nintegration.files = ["b"]\ne2e.files = ["c"]\n');
     const shared = { exclude: [], coverage: false };
     expect(parsed).toEqual({
+      slow_file_ms: 8000,
       unit: {
         ...shared,
         files: ["a"],
         timeout_seconds: 60,
         test_timeout_ms: 5000,
+        slow_file_ms: 8000,
         rules: { "no-spawn-in-unit-tests": { helpers: [] } },
       },
-      integration: { ...shared, files: ["b"], timeout_seconds: 300, test_timeout_ms: 30_000 },
-      e2e: { ...shared, files: ["c"], timeout_seconds: 900, test_timeout_ms: 120_000 },
+      integration: { ...shared, files: ["b"], timeout_seconds: 300, test_timeout_ms: 30_000, slow_file_ms: 40_000 },
+      e2e: { ...shared, files: ["c"], timeout_seconds: 900, test_timeout_ms: 120_000, slow_file_ms: 120_000 },
     });
     expect(configuredClasses(parsed)).toEqual(["unit", "integration", "e2e"]);
   });

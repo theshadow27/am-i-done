@@ -18,9 +18,15 @@ import { listFiles, matchesAny } from "./engine/files.js";
 export const TEST_CLASSES = ["unit", "integration", "e2e"] as const;
 export type TestClass = (typeof TEST_CLASSES)[number];
 
+/** Well over what the slowest spec file of this package takes, and under the 10 s that once went unnoticed in it. */
+const SLOW_FILE_MS = 8_000;
+
 const globs = z.array(z.string().min(1));
 
-const classShape = (timeoutSeconds: number, testTimeoutMs: number) => ({
+/** A spec file that takes longer is named in a warning, never a failure. 0 turns it off. See slow-files.ts. */
+const slowFileMs = (ms: number) => z.number().int().nonnegative().default(ms);
+
+const classShape = (timeoutSeconds: number, testTimeoutMs: number, slowMs: number) => ({
   /** The class's spec files. */
   files: globs.min(1),
   /** Spec files `files` matches that another class owns (`["**\/*.int.spec.ts"]`). */
@@ -31,13 +37,16 @@ const classShape = (timeoutSeconds: number, testTimeoutMs: number) => ({
   test_timeout_ms: z.number().int().positive().default(testTimeoutMs),
   /** Measure coverage here even where bunfig.toml does not turn it on. */
   coverage: z.boolean().default(false),
+  slow_file_ms: slowFileMs(slowMs),
 });
 
 export const testsSchema = z
   .strictObject({
+    /** For the `test` stage. Each class has its own; 0 here turns it off for them too. */
+    slow_file_ms: slowFileMs(SLOW_FILE_MS),
     unit: z
       .strictObject({
-        ...classShape(60, 5_000),
+        ...classShape(60, 5_000, SLOW_FILE_MS),
         rules: z
           .strictObject({
             "no-spawn-in-unit-tests": z
@@ -50,12 +59,14 @@ export const testsSchema = z
           .prefault({}),
       })
       .optional(),
-    integration: z.strictObject(classShape(300, 30_000)).optional(),
-    e2e: z.strictObject(classShape(900, 120_000)).optional(),
+    integration: z.strictObject(classShape(300, 30_000, 40_000)).optional(),
+    e2e: z.strictObject(classShape(900, 120_000, 120_000)).optional(),
   })
   .prefault({});
 
 export type TestsConfig = z.output<typeof testsSchema>;
+/** The configured classes alone, without what `[tests]` says of the whole suite. */
+export type TestClasses = Pick<TestsConfig, TestClass>;
 export type ClassConfig = NonNullable<TestsConfig[TestClass]>;
 
 /** The classes done.toml configures, in the order they run. */

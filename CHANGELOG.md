@@ -5,6 +5,8 @@ behaviour.
 
 ## Unreleased
 
+- A spec file that takes longer than 8 s is named in a warning, on by default. `[tests] slow_file_ms` in done.toml
+  sets the time and 0 turns it off; each test class has its own. Not in CI, nor on an overloaded machine.
 - New agent skill `am-i-done-doctor`: it reviews how a repository decides that work is finished, and
   recommends what is worth adopting. `init --skill` installs it. The bootstrap guide has a new section
   on checking an existing setup by hand.

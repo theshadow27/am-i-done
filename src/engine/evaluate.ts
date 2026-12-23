@@ -1,4 +1,4 @@
-import type { TestClass, TestsConfig } from "../test-classes.js";
+import type { TestClass, TestClasses } from "../test-classes.js";
 import { type Ast, parseLoaded, type Parser } from "./ast.js";
 import { buildGraph, type ImportGraph } from "./graph.js";
 import { jsxIn, maskComments, maskNonCode, maskNonComments } from "./mask.js";
@@ -69,7 +69,7 @@ export interface Workspace {
   readonly root: string;
   readonly files: ReadonlyMap<string, FileMeta>;
   readonly requireIssue: boolean;
-  readonly testClasses: TestsConfig;
+  readonly testClasses: TestClasses;
   ast(file: FileMeta): Ast;
   graph(): ImportGraph;
   suppressions(file: FileMeta): readonly Suppression[];
@@ -84,7 +84,7 @@ export function workspace(
     parser,
     build,
     testClasses = {},
-  }: { requireIssue: boolean; parser?: Parser; build?: () => ImportGraph; testClasses?: TestsConfig },
+  }: { requireIssue: boolean; parser?: Parser; build?: () => ImportGraph; testClasses?: TestClasses },
 ): Workspace {
   const trees = new Map<string, Ast>();
   const suppressed = new Map<string, Suppression[]>();

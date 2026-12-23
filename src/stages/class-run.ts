@@ -1,5 +1,6 @@
 import { bunfigTest } from "../bunfig-test.js";
 import { type Config, loadConfig } from "../config.js";
+import { slowFileBudget, withSlowFiles } from "../slow-files.js";
 import { assignSpecs, type ClassConfig, configuredClasses, type TestClass } from "../test-classes.js";
 import type { StageOptions, StageResult } from "../types.js";
 import { bunTest, cachedRun, cacheOff, checkCount } from "./bun-test.js";
@@ -29,12 +30,18 @@ export async function runClass(id: TestClass, options: StageOptions): Promise<St
     ...reportDir(config, id, options.root),
     ...options.args,
   ];
-  const run = async (paths: readonly string[]) =>
-    checkCount(explainCoverage(id, await bunTest({ ...options, args }, paths), coverage), paths);
+  const run = (paths: readonly string[]) =>
+    withSlowFiles(
+      slowFileBudget(config.tests, id),
+      { ...options, args },
+      async (timed) => checkCount(explainCoverage(id, await bunTest(timed, paths), coverage), paths),
+      id,
+    );
   // Integration and e2e specs run things they do not import, which the cache cannot see change.
   const cached = id === "unit" && !own.coverage && cacheOff(config, options) === undefined;
   const result = cached ? await cachedRun(config, options, run, { name: id, specs: mine }) : await run(mine);
-  return coverage.gap === undefined ? result : { ...result, warnings: [coverage.gap] };
+  if (coverage.gap === undefined) return result;
+  return { ...result, warnings: [...(result.warnings ?? []), coverage.gap] };
 }
 
 interface Coverage {
