@@ -1,0 +1,228 @@
+# The name may change. This file's may not: the checker leaves out its own runs by it, and `refresh` starts it by it.
+name: Review status
+
+# Sets the commit status `review-status` on a pull request's head: whether `am-i-done review-status` says it may
+# merge. Require that status on the default branch. Installed by `am-i-done init --review-gate`.
+#
+# The verdict comes from the default branch's code and done.toml, never the pull request's. No repository code runs
+# with a token that can write: `evaluate` runs the checker read-only, `mark` and `post` run only gh.
+#
+# It fails closed: `mark` sets the head to pending first, so an earlier success does not stand while it is
+# re-evaluated, or when that fails. The exception is a comment or a manual run while GitHub cannot say what the head
+# is: there is then no commit to mark.
+#
+# No workflow event fires when a review thread is resolved or reopened, and a fork's review events cannot set a status:
+# also require conversation resolution on the branch. The next event below re-evaluates, or:
+#   gh workflow run review-status.yml -f pr=<number>
+
+on:
+  # pull_request_target, not pull_request: it runs this file as it is on the default branch, so a PR cannot edit
+  # the gate it is judged by. It is safe here because no step checks out or runs the PR's code.
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, edited] # edited: the base may change
+  # Review and review-comment events run the PR merge ref's copy of this file (there is no _target variant); the
+  # checkout below still takes the default branch's code.
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+  pull_request_review_comment:
+    types: [created, edited, deleted]
+  # Reviews of record are comments. Runs from the default branch.
+  issue_comment:
+    types: [created, edited, deleted]
+  # A CI run starting (a rerun included) makes the head pending; its completion is evaluated.
+  workflow_run:
+    # The workflow whose checks done.toml requires, and any other that reports on pull requests: the verdict waits for
+    # every check, and one that finishes after the last event here leaves it pending. A name you do not have is ignored.
+    workflows: [ci, CodeQL]
+    types: [requested, in_progress, completed] # a rerun starts at in_progress
+  # Every open pull request is behind once this branch moves.
+  push:
+    branches: [main] # the default branch, and any other that pull requests are merged into
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number to re-evaluate (for example after a review thread was resolved)
+        required: true
+        type: number
+
+permissions: {}
+
+# One run per PR: a newer event cancels the older run, so a stale verdict never overwrites a newer one.
+# An event with no pull request of its own gets a group of its own (see refresh). So does a review on a fork's pull
+# request: its token cannot write, so it must not cancel a run that can.
+concurrency:
+  group: >-
+    review-status-${{
+      github.event.pull_request.head.repo.full_name != github.repository && startsWith(github.event_name, 'pull_request_review') && github.run_id
+      || github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.pull_requests[0].number || inputs.pr
+      || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  resolve:
+    if: >-
+      github.event_name != 'push'
+      && (github.event_name != 'issue_comment' || github.event.issue.pull_request)
+      && (github.event_name != 'workflow_run' || github.event.workflow_run.pull_requests[0])
+      && (!startsWith(github.event_name, 'pull_request_review') || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read # the PR's current head
+    outputs:
+      number: ${{ steps.pr.outputs.number }}
+      sha: ${{ steps.pr.outputs.sha }}
+    steps:
+      # Every value from the event goes through env, never into the script text.
+      - name: Resolve the pull request and its current head
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.pull_requests[0].number || inputs.pr }}
+          EVENT_SHA: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$PR" =~ ^[0-9]+$ ]]; then
+            echo "::notice::This event names no pull request of this repository; nothing to evaluate."
+            exit 0
+          fi
+          # Without the head nothing can be marked, and an earlier success would stand: try again before giving up.
+          for wait in 2 10 0; do
+            sha=$(gh api "repos/$GH_REPO/pulls/$PR" --jq .head.sha) && break
+            sha=""
+            sleep "$wait"
+          done
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Could not read the head SHA of PR $PR."
+            [[ "$EVENT_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            # No number: nothing is evaluated, and `post` sets the event's head to error.
+            echo "sha=$EVENT_SHA" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "number=$PR" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+  # Starts a run of this workflow for each pull request the event affects but does not name: all open ones when the
+  # base branch moves, and a fork's own when its CI reports (GitHub leaves pull_requests empty for a fork).
+  refresh:
+    if: github.event_name == 'push' || (github.event_name == 'workflow_run' && !github.event.workflow_run.pull_requests[0])
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read # the open pull requests
+      actions: write # start this workflow, on the default branch
+    steps:
+      - name: Re-evaluate the pull requests this event affects
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          prs=$(gh api --paginate "repos/$GH_REPO/pulls?state=open&per_page=100" \
+            --jq '.[] | select(env.SHA == "" or .head.sha == env.SHA) | .number')
+          # One that cannot be started must not keep the rest on a stale verdict.
+          failed=0
+          for pr in $prs; do gh workflow run review-status.yml -f pr="$pr" || failed=1; done
+          exit "$failed"
+
+  mark:
+    needs: resolve
+    if: needs.resolve.outputs.sha != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write # the review-status commit status on this repository's PR heads
+    steps:
+      - name: Mark the PR head pending while it is evaluated
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ needs.resolve.outputs.sha }}
+          TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Not a full SHA."; exit 1; }
+          # A commit takes 1000 statuses per context, and anyone can comment: do not spend one to say the same again.
+          state=$(gh api "repos/$GH_REPO/commits/$SHA/statuses?per_page=100" --jq \
+            '[.[] | select(.context == "review-status" and .creator.login == "github-actions[bot]")][0].state') || state=""
+          case "$state" in pending|failure|error) echo "already $state"; exit 0 ;; esac
+          gh api --method POST "repos/$GH_REPO/statuses/$SHA" \
+            -f state=pending -f context=review-status -f description="evaluating: see the run" -f target_url="$TARGET_URL" \
+            --jq '"set " + .context + " = " + .state + " on " + .url'
+
+  evaluate:
+    needs: resolve
+    if: needs.resolve.outputs.number != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read # checkout of the default branch, and the checker's base comparison
+      pull-requests: read # the PR, its commits, reviews and review threads
+      issues: read # the PR's comments, where the review records are
+      checks: read # the check runs in the PR's status rollup
+      statuses: read # the commit statuses in the PR's status rollup
+      # The checker asks each check run for the workflow and event it came from, which are Actions resources: it leaves
+      # out its own runs, and keeps a push's result apart from a pull request's. Without this it cannot read the checks.
+      actions: read
+    outputs:
+      sha: ${{ steps.evaluate.outputs.sha }}
+      state: ${{ steps.evaluate.outputs.state }}
+      description: ${{ steps.evaluate.outputs.description }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.repository.default_branch }} # the gate's code is main's, never the PR head's
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with: { bun-version-file: package.json }
+
+      - run: bun install --frozen-lockfile
+
+      - name: Evaluate the pull request
+        id: evaluate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ needs.resolve.outputs.number }}
+        run: bun run am-i-done review-status "$PR" --actions
+
+  post:
+    needs: [resolve, mark, evaluate]
+    # Not on a canceled run: the newer run that canceled it sets the status. A failed evaluation is posted as error.
+    if: ${{ !cancelled() && needs.resolve.outputs.sha != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write # the review-status commit status on this repository's PR heads
+    steps:
+      - name: Set the review-status commit status on the PR head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ needs.evaluate.outputs.sha || needs.resolve.outputs.sha }}
+          STATE: ${{ needs.evaluate.outputs.state }}
+          DESCRIPTION: ${{ needs.evaluate.outputs.description }}
+          TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Not a full SHA."; exit 1; }
+          case "$STATE" in
+            success|pending|failure|error) ;;
+            *) STATE=error; DESCRIPTION="the checker job failed before a verdict: see the run" ;;
+          esac
+          # Near GitHub's limit of 1000 a success could be the last status the commit takes, and so could not be undone.
+          if [ "$STATE" = success ]; then
+            many=$(gh api "repos/$GH_REPO/commits/$SHA/statuses?per_page=1&page=900" --jq length) || many=unknown
+            if [ "$many" != 0 ]; then
+              STATE=error; DESCRIPTION="too many statuses on this commit to trust another: push a new one"
+            fi
+          fi
+          last=$(gh api "repos/$GH_REPO/commits/$SHA/statuses?per_page=100" --jq \
+            '[.[] | select(.context == "review-status" and .creator.login == "github-actions[bot]")][0] | .state + " " + .description') || last=""
+          if [ "$last" = "$STATE $DESCRIPTION" ]; then echo "unchanged: $STATE"; exit 0; fi
+          gh api --method POST "repos/$GH_REPO/statuses/$SHA" \
+            -f state="$STATE" -f context=review-status -f description="$DESCRIPTION" -f target_url="$TARGET_URL" \
+            --jq '"set " + .context + " = " + .state + " on " + .url'

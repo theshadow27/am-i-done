@@ -29,3 +29,14 @@ jobs:
       - name: Compatibility
         if: matrix.bun == '1.4.5'
         run: bun run am-i-done --skip bun-version --skip bun-lint
+  # One name for branch protection and done.toml to require, whatever the matrix holds.
+  all:
+    name: gate
+    needs: gate
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.gate.result }}
