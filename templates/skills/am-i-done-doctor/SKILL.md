@@ -122,7 +122,8 @@ request text. Compare what is written down, wherever it is, with `## 8. Agent-dr
 the practice and not its name. Recommend the missing part that would have caught something in this
 history. A repository that agents rarely touch needs none of it. On GitHub, where pull requests
 into the default branch merge without a passing review of their last commit, `am-i-done init --review-gate`
-adds a status to require there. Check first that the installed README describes it.
+adds a status to require there. It also writes everything else that `am-i-done init` writes, and
+keeps files that exist. Check first that the installed README describes it.
 
 ## Report
 

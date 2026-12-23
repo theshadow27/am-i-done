@@ -341,12 +341,13 @@ only the skill.
   whole pipeline may be on another CI system. `bun run test` runs the `test` script; `bun test` is
   Bun's own test runner and does not.
 - **The environment.** When `CI` or `GITHUB_ACTIONS` is set, `am-i-done` runs the CI stages, and the
-  fixers only check. Where neither is, set `CI=true` for the job: otherwise the fixers rewrite the
-  checkout and then pass. `--ci` does not stop them: it only picks the stages.
+  fixers only check. Empty, `0` and `false` count as not set, for both. Where neither is set, set
+  `CI=true` for the job: otherwise the fixers rewrite the checkout and then pass. `--ci` does not stop
+  them: it only picks the stages.
 - **What is left out.** `bunx --no-install am-i-done --list --ci` prints the stages of CI mode, and the
-  built-ins left out with the reason. A stage with `ci: false` is listed too, and skipped in the run.
-  `--only`, `--from` and `--skip` run part of the gate: something has to run the rest. `am-i-done init`,
-  `--list` and `--help` check nothing.
+  built-ins left out with the reason. A stage with `ci: false` is listed too, and skipped
+  where `CI` or `GITHUB_ACTIONS` is set. `--only`, `--from` and `--skip` run part of the gate: something
+  has to run the rest. `am-i-done init`, `--list` and `--help` check nothing.
 
 **Look for jobs that pass by skipping.** The usual forms:
 
