@@ -2,11 +2,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { extname, join, relative } from "node:path";
 
 import { bunfigTest } from "./bunfig-test.js";
+import { worktreeState } from "./cache.js";
 import { discoverSpecs } from "./discover-specs.js";
 import { listFiles } from "./engine/files.js";
 import { openGraphCache } from "./engine/graph-cache.js";
 import { SCRIPT_EXTENSIONS } from "./engine/rule.js";
-import { dotenvLines, envLines, fileHash, sha } from "./fingerprint.js";
+import { dotenvLines, envLines, fileHash, gitIn, placeInRepository, sha } from "./fingerprint.js";
 
 /**
  * The per-spec cache: a spec whose inputs are unchanged since it last passed is not run again.
@@ -14,7 +15,8 @@ import { dotenvLines, envLines, fileHash, sha } from "./fingerprint.js";
  * A spec's inputs are every project file it imports, transitively (the import graph; data such as
  * `./data.json` included), the same for each project-local test preload, and what every spec
  * shares: Bun's version, the lockfile, `bunfig.toml`, `package.json`, `tsconfig.json`, `done.toml`,
- * every root `.env*` file (Bun loads `.env.test` for tests), and the environment.
+ * every root `.env*` file (Bun loads `.env.test` for tests), the environment, and what lies beside a
+ * project below its repository's top.
  *
  * What it cannot see is a file a spec reads without importing it (a fixture opened with `fs`, a
  * directory it lists): change one and the spec is not rerun. That is why the cache is opt-in
@@ -43,6 +45,17 @@ export function localPreloads(root: string): string[] {
 }
 
 /**
+ * What a project below its repository's top may import that is not in the import graph, which ends at
+ * the project: the packages beside it, a lockfile above it. All of it, HEAD included, so there a
+ * commit runs every spec again.
+ */
+function besideProject(root: string): string {
+  const git = gitIn(root);
+  const prefix = placeInRepository(git)?.prefix;
+  return prefix ? (worktreeState(git, prefix) ?? "unreadable") : "none";
+}
+
+/**
  * Each spec's input hash. A spec git ignores has none: its imports may be ignored too, where a change
  * to them would go unseen, so it is run every time.
  */
@@ -62,6 +75,7 @@ export function specHashes(
   const shared = sha(
     [
       `bun=${Bun.version}`,
+      `beside=${besideProject(root)}`,
       ...SHARED.map((name) => `${name}=${fileHash(join(root, name))}`),
       ...dotenvLines(root),
       ...envLines(env),

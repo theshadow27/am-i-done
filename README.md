@@ -131,10 +131,12 @@ its repository ignores is never skipped, nor is a run in CI. `--no-cache` runs a
 With `[cache] specs = true`, the `test` stage runs only the specs whose inputs changed since they
 last passed. A spec's inputs are every project file it imports, transitively (JSON and other data
 included), plus any project-local test preload, Bun's version, the lockfile, `bunfig.toml`,
-`package.json`, `tsconfig.json`, `done.toml`, every `.env*` file and the environment. A spec
-git ignores is run every time. The cache cannot see a file a spec reads without importing it (a
-fixture opened with `fs`), which is why it is off by default. It never applies in CI, nor when the
-stage has arguments of its own, nor when `bunfig.toml` measures coverage, which needs the whole suite.
+`package.json`, `tsconfig.json`, `done.toml`, every `.env*` file and the environment. Where
+done.toml is below the repository's top, they include everything beside the project too, so any
+commit runs every spec again. A spec git ignores is run every time. The cache cannot see a file a
+spec reads without importing it (a fixture opened with `fs`), which is why it is off by default. It
+never applies in CI, nor when the stage has arguments of its own, nor when `bunfig.toml` measures
+coverage, which needs the whole suite.
 
 ### Test classes (opt-in)
 

@@ -52,6 +52,8 @@ behaviour.
   counted for another in the repository. And in a folder that git ignores, no edit was seen. All of the
   repository now counts, an install above the project too; a project in an ignored folder is not skipped.
   `--no-cache` and CI were not affected.
+- Fixed: with `[cache] specs = true` and done.toml below the repository's top, a change to a file beside the
+  project (another package, the lockfile) did not run the specs that depend on it.
 - Fixed: a local run crashed (`EISDIR`) in a repository with an untracked link to a directory, or an untracked
   repository inside it.
 

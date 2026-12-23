@@ -55,6 +55,18 @@ describe("measuresCoverage", () => {
 });
 
 describe("specHashes", () => {
+  it("counts what lies beside a project below the repository's top", () => {
+    using dir = project({ "packages/app/src/a.spec.ts": 'import "../../lib/b";\n', "packages/lib/b.ts": "1;\n" });
+    Bun.spawnSync(["git", "init", "-q"], { cwd: dir.path });
+    const root = join(dir.path, "packages/app");
+    const hash = () => specHashes(root, env).get("src/a.spec.ts");
+    const before = hash();
+    writeFileSync(join(root, "src/other.ts"), "1;\n");
+    expect(hash()).toBe(before);
+    writeFileSync(join(dir.path, "packages/lib/b.ts"), "2;\n");
+    expect(hash()).not.toBe(before);
+  });
+
   it("changes a spec's hash when anything it imports changes, and every spec's when shared inputs do", () => {
     using dir = project({
       "bunfig.toml": '[test]\npreload = ["./setup.ts"]\n',
