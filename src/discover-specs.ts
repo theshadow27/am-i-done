@@ -1,5 +1,5 @@
 import { type Dirent, readdirSync, realpathSync, statSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { extname, join, relative, resolve } from "node:path";
 
 import { bunfigTest } from "./bunfig-test.js";
 import { matchesAny } from "./engine/files.js";
@@ -14,9 +14,15 @@ import { matchesAny } from "./engine/files.js";
  * (Bun 1.4.5 and 1.5.0 agree).
  */
 
-const SPEC = /[._](?:test|spec)\.(?:[cm]?[jt]s|[jt]sx)$/;
-/** A name `bun test` takes for a spec, wherever it is. */
+const SPEC = /[._](?:test|spec)\.(?:[cm]?[jt]s|[jt]sx)$/i;
+/** A name `bun test` takes for a spec, wherever it is and in any case (`a.Test.ts`). */
 export const isSpecName = (path: string): boolean => SPEC.test(path);
+
+/**
+ * Whether Bun runs the spec when it is named. It finds `a.spec.TS` by itself, but given that path it
+ * runs nothing, and says so only if no other path matched.
+ */
+export const runsWhenNamed = (path: string): boolean => !/[A-Z]/.test(extname(path));
 
 /** `path` with its links resolved, or `undefined` for a link to nothing. */
 function real(path: string): { path: string; directory: boolean } | undefined {
@@ -59,6 +65,6 @@ export function discoverSpecs(root: string): string[] {
   return found.sort();
 }
 
-const enterable = (path: string): boolean => !/(?:^|\/)(?:\.[^/]*|node_modules)$/.test(path);
+const enterable = (path: string): boolean => !/(?:^|\/)(?:\.[^/]*|node_modules)$/i.test(path);
 const wanted = (entry: Dirent): boolean =>
   entry.isDirectory() ? enterable(entry.name) : entry.isFile() && isSpecName(entry.name);

@@ -2,14 +2,14 @@ import { describe, expect, it } from "bun:test";
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { discoverSpecs } from "./discover-specs.js";
+import { discoverSpecs, runsWhenNamed } from "./discover-specs.js";
 import { tmpDir } from "./tmp.js";
 
 /** Says which file it is, links resolved, so what ran can be read from the output. */
 const SPEC = 'import { test } from "bun:test";\ntest("t", () => {});\nconsole.log("RAN " + import.meta.path);\n';
 const EXTENSIONS = "js jsx ts tsx mjs cjs mts cts mjsx cjsx mtsx ctsx json md".split(" ");
 const NAMES =
-  "a.test.ts a_test.ts a_spec.ts _test.ts .spec.ts a-test.ts test.ts a.tests.ts a.Test.ts a.test.d.ts a.spec.x.ts".split(
+  "a.test.ts a_test.ts a_spec.ts _test.ts .spec.ts a-test.ts test.ts a.tests.ts b.Test.ts c_SPEC.ts a.test.d.ts a.spec.x.ts".split(
     " ",
   );
 
@@ -25,6 +25,7 @@ function tree() {
       "src/.deep",
       "node_modules/p",
       "src/node_modules/q",
+      "lib/Node_Modules/q",
       "dist",
       "build",
       "br[x]",
@@ -85,6 +86,18 @@ describe("discoverSpecs", () => {
     expect(found.map((p) => realpathSync(join(root, p))).sort()).toEqual(files);
     // And Bun runs each of them, once, when it is given the list.
     expect(ranByBun(root, found)).toEqual({ files, count: found.length });
+  });
+
+  it("finds a spec with its extension in capitals, which bun test runs only unnamed", () => {
+    using project = tree();
+    const { root } = project;
+    writeFileSync(join(root, "real/loud.spec.TS"), SPEC);
+    writeFileSync(join(root, "bunfig.toml"), '[test]\nroot = "real"\n');
+    const found = discoverSpecs(root);
+    expect(found).toEqual(["real/loud.spec.TS", "real/r.spec.ts"]);
+    expect(ranByBun(root).count).toBe(2);
+    expect(ranByBun(root, found).count).toBe(1);
+    expect(found.map(runsWhenNamed)).toEqual([false, true]);
   });
 
   it("names a file by its own path, and by a link only when nothing else reaches it", () => {

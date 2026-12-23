@@ -4,7 +4,7 @@ import { basename, join } from "node:path";
 
 import { z } from "zod";
 
-import { discoverSpecs } from "./discover-specs.js";
+import { discoverSpecs, runsWhenNamed } from "./discover-specs.js";
 import { listFiles, matchesAny } from "./engine/files.js";
 
 /**
@@ -125,6 +125,8 @@ export function assignSpecs(root: string, tests: TestsConfig): Assignment {
   const problems: string[] = [];
   for (const path of all) {
     const owners = classes.filter((c) => specs.get(c)?.includes(path));
+    if (!runsWhenNamed(path))
+      problems.push(`${path} would not run: Bun ignores a spec named with its extension in capitals, so rename it`);
     if (owners.length === 0)
       problems.push(`${path} is in no test class, so nothing runs it: add it to one class's \`files\``);
     if (owners.length > 1)

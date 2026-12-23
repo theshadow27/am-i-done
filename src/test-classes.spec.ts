@@ -65,6 +65,13 @@ describe("assignSpecs", () => {
     ]);
   });
 
+  it("names a spec Bun would ignore by name", () => {
+    using dir = project(["src/a.spec.ts", "src/loud.spec.TS"]);
+    expect(assignSpecs(dir.path, tests('[tests.unit]\nfiles = ["src/**"]\n')).problems).toEqual([
+      "src/loud.spec.TS would not run: Bun ignores a spec named with its extension in capitals, so rename it",
+    ]);
+  });
+
   it("names a spec in no class, a spec in two, and a class with no specs", () => {
     using dir = project(["src/a.spec.ts", "src/b.int.spec.ts", "lost/c.spec.ts"]);
     const overlap = '[tests.unit]\nfiles = ["src/**"]\n[tests.integration]\nfiles = ["src/*.int.spec.ts"]\n';

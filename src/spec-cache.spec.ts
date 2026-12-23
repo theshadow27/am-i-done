@@ -155,6 +155,11 @@ describe("the test stage", () => {
     expect((await run(dir.path)).output).toContain("ran 1 changed spec(s); 2 unchanged");
   });
 
+  it("sits out a suite with a spec Bun would ignore by name", async () => {
+    using dir = project({ "src/loud.spec.TS": 'import { it } from "bun:test";\nit("loud", () => {});\n' });
+    for (const _ of [1, 2]) expect((await run(dir.path)).output).toContain("across 3 files.");
+  });
+
   it("fails when there are no specs at all", async () => {
     using dir = project({ "src/a.spec.ts": null, "src/b.spec.ts": null });
     expect(await run(dir.path)).toEqual({ success: false, error: "no specs found" });
