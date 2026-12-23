@@ -208,7 +208,8 @@ async function bunTest(
 
 /** Whether Bun's console output has an error outside any test under `file`'s heading. */
 export function didNotLoad(file: string, output: string): boolean {
-  const lines = output.split("\n");
+  // On GitHub Actions a heading also opens a fold in the log.
+  const lines = output.split("\n").map((line) => line.replace(/^::group::/, ""));
   const from = lines.indexOf(`${file}:`) + 1;
   const end = lines.findIndex((line, i) => i >= from && /\.[cm]?[jt]sx?:$/.test(line));
   return from > 0 && lines.slice(from, end === -1 ? undefined : end).includes("# Unhandled error between tests");

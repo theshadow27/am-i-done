@@ -578,6 +578,7 @@ describe("didNotLoad", () => {
   it("takes an error for the file whose heading it is under", () => {
     const error = "# Unhandled error between tests\n---\nerror: no\n---";
     expect(didNotLoad("a.spec.ts", `\na.spec.ts:\nprinted\n\n${error}\n\nsrc/a.spec.ts:\n`)).toBe(true);
+    expect(didNotLoad("a.spec.ts", `\n::group::a.spec.ts:\n\n${error}\n\n::endgroup::\n`)).toBe(true);
     expect(didNotLoad("a.spec.ts", `\na.spec.ts:\n\nsrc/a.spec.ts:\n\n${error}\n`)).toBe(false);
     expect(didNotLoad("a.spec.ts", `\nsrc/a.spec.ts:\n\n${error}\n`)).toBe(false);
   });
