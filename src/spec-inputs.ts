@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import { importsUnread } from "./engine/files.js";
 import type { FileMeta } from "./engine/rule.js";
+import { gitIn, placeInRepository } from "./fingerprint.js";
 
 /**
  * The files a spec loads, for the spec cache, which must know all of them or not vouch for the spec.
@@ -32,15 +33,15 @@ function directoriesUp(directory: string): string[] {
 const isFile = (path: string): boolean => existsSync(path) && statSync(path).isFile();
 
 /**
- * Whether `real`, where `specifier` lands, is part of a package installed at or above `directory`: it
+ * Whether `real`, where `specifier` lands, is part of a package installed in one of `directories`: it
  * takes both the name and the place. A path, or an alias from tsconfig.json, can lead into some other
  * project's node_modules; and a name can lead out of ours, to a sibling in the workspace or a package
  * that was linked, whose files are edited in place.
  */
-function isInstalled(specifier: string, directory: string, real: string): boolean {
+function isInstalled(specifier: string, directories: readonly string[], real: string): boolean {
   const name = /^(?![./]|file:)(?:@[^/]+\/)?[^/]+/.exec(specifier)?.[0];
   if (name === undefined || !real.includes("/node_modules/")) return false;
-  return directoriesUp(directory).some((at) => {
+  return directories.some((at) => {
     const installed = join(at, "node_modules", name);
     return existsSync(installed) && real.startsWith(`${realpathSync(installed)}/`);
   });
@@ -86,6 +87,10 @@ export function withExtended(configs: readonly string[]): string[] {
 /** `files`: the project's scripts. `known`: every file the cache can hash. Both by path relative to `root`. */
 export function specInputs(root: string, files: ReadonlyMap<string, FileMeta>, known: ReadonlySet<string>): SpecInputs {
   const top = realpathSync(root);
+  /** No install further up counts: the lockfile that stands for it is none the cache reads. */
+  const repository = realpathSync(placeInRepository(gitIn(root))?.top ?? root);
+  const installs = (directory: string) =>
+    directoriesUp(directory).filter((at) => `${at}/`.startsWith(`${repository}/`));
   /** The project file at `answer`; `null` for what needs no watching. */
   const landing = (answer: string, specifier: string, directory: string): string | null | undefined => {
     if (!isAbsolute(answer)) return null; // `node:fs`, `bun:test`, `data:…`
@@ -94,7 +99,7 @@ export function specInputs(root: string, files: ReadonlyMap<string, FileMeta>, k
     const real = realpathSync(path);
     const file = relative(top, real);
     if (known.has(file)) return LOADS_OTHERS.test(file) && !files.has(file) ? undefined : file;
-    return isInstalled(specifier, directory, real) ? null : undefined;
+    return isInstalled(specifier, installs(directory), real) ? null : undefined;
   };
 
   const resolved = new Map<string, string[] | undefined>();

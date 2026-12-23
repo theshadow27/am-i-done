@@ -137,11 +137,11 @@ and other data included), the lockfile, `bunfig.toml`, `package.json`, `done.tom
 `tsconfig*.json` with what it extends (those above the project in its repository too), every `.env*`
 file, Bun's version and the environment. A spec is run every time if git ignores it, or if it
 imports anything that is no file of the project, no builtin and no installed package: an ignored
-file, a package beside the project (also by its name in a workspace), a linked package, a path that
-does not resolve. The cache cannot see a file a spec loads in another way (a fixture opened with
-`fs`, a script it runs, a path worked out at run time), which is why it is off by default. It never
-applies in CI, nor when the stage has arguments of its own, nor when `bunfig.toml` measures
-coverage, which needs the whole suite.
+file, a package beside the project (also by its name in a workspace), a linked package, one
+installed above the repository, a path that does not resolve. The cache cannot see a file a spec
+loads in another way (a fixture opened with `fs`, a script it runs, a path worked out at run time),
+which is why it is off by default. It never applies in CI, nor when the stage has arguments of its
+own, nor when `bunfig.toml` measures coverage, which needs the whole suite.
 
 ### Test classes (opt-in)
 

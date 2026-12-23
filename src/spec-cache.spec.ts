@@ -13,9 +13,10 @@ import { recordingLogger } from "./testing.js";
 import { tmpDir } from "./tmp.js";
 import type { StageOptions } from "./types.js";
 
-/** A project; a `null` file is left out. */
-function project(files: Record<string, string | null>) {
-  const dir = tmpDir("specs-");
+/** A project, `below` a directory of its own; a `null` file is left out. */
+function project(files: Record<string, string | null>, below = "") {
+  const tmp = tmpDir("specs-");
+  const dir = { path: join(tmp.path, below), [Symbol.dispose]: () => tmp[Symbol.dispose]() };
   const all = {
     "package.json": '{ "name": "p" }',
     "done.toml": "[cache]\nspecs = true\n",
@@ -59,11 +60,14 @@ describe("specHashes", () => {
   it("sees every edit to what a spec loads, or has no hash for it, and leaves the other specs alone", () => {
     using outside = tmpDir();
     writeFileSync(join(outside.path, "o.ts"), "1;\n");
-    using dir = project({
-      ".gitignore": "gen/\nnode_modules/\n.am-i-done/\n",
-      "tsconfig.json": '{ "compilerOptions": { "paths": { "@/*": ["./lib/*"], "#gen/*": ["./gen/*"] } } }',
-      "packages/w/package.json": '{ "name": "@w/w", "exports": { "import": "./i.ts", "require": "./r.ts" } }',
-    });
+    using dir = project(
+      {
+        ".gitignore": "gen/\nnode_modules/\n.am-i-done/\n",
+        "tsconfig.json": '{ "compilerOptions": { "paths": { "@/*": ["./lib/*"], "#gen/*": ["./gen/*"] } } }',
+        "packages/w/package.json": '{ "name": "@w/w", "exports": { "import": "./i.ts", "require": "./r.ts" } }',
+      },
+      "repository",
+    );
     const at = (path: string) => join(dir.path, path);
     type Outcome = "seen" | "always run" | "installed";
     /** What the spec imports, the file behind it, and what an edit there does to the spec's hash. */
@@ -79,6 +83,8 @@ describe("specHashes", () => {
       ['import "./to-file";', "lib/file.ts", "seen"],
       ['import "dep";', "node_modules/dep/index.ts", "installed"],
       ['import "../node_modules/near/index";', "node_modules/near/index.ts", "always run"],
+      // Above the repository, where no lockfile the cache reads stands for it.
+      ['import "above";', join(dir.path, "../node_modules/above/index.ts"), "always run"],
       // Another project's node_modules, reached by a path, by an alias, and as a borrowed install.
       ['import "./to-vendor/n";', join(outside.path, "node_modules/pkg/n.ts"), "always run"],
       ['import "@/to-vendor/n";', join(outside.path, "node_modules/pkg/n.ts"), "always run"],

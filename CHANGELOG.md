@@ -47,8 +47,9 @@ behaviour.
 - Test classes: `[tests.unit]`, `[tests.integration]` and `[tests.e2e]` in done.toml each become a
   stage of their own in place of `test`, and every spec file must be in exactly one. Off until one is
   configured.
-- New built-in rule `no-spawn-in-unit-tests`, on once `[tests.unit]` is configured. A rule of your own
-  can set `testClass` to see one class's specs only.
+- New built-in rule `no-spawn-in-unit-tests`, on once `[tests.unit]` is configured. A name the spec
+  declares itself, also as a namespace, is not taken for the global. A rule of your own can set `testClass` to
+  see one class's specs only.
 - With classes configured, a stage that names `test` in `after` or `before` waits for, or goes before,
   every one of them. A project's own stage with the id `test` keeps the name.
 - `options.testClasses` tells a stage function which test classes the run includes. `fail-first` judges only
