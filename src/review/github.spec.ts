@@ -44,7 +44,6 @@ const page = (nodes: unknown[], endCursor: string | null = null, hasNextPage = e
 interface Replies {
   view?: unknown;
   checks?: unknown[] | null;
-  suites?: unknown[];
   threads?: unknown[];
   comments?: unknown[];
   reviews?: unknown[];
@@ -63,7 +62,6 @@ function fakeGh(replies: Replies = {}) {
     calls.push([...args]);
     if (args[0] === "pr") return JSON.stringify(replies.view ?? view);
     if (args[1] === "graphql") {
-      if (args[3]?.includes("items:checkSuites(")) return JSON.stringify(page(replies.suites ?? []));
       if (args[3]?.includes("items:contexts(")) {
         const rollup = replies.checks === null ? null : page(replies.checks ?? checks).data.repository.found;
         return JSON.stringify({ data: { repository: { found: { rollup } } } });
@@ -136,21 +134,6 @@ describe("readPull", () => {
     it("keeps the jobs of two workflow files, and an app's", async () => {
       const list = [run("test", "FAILURE", "a.yml"), run("test", "SUCCESS", "b.yml"), run("test", "SUCCESS", null)];
       expect(await conclusions(...list)).toEqual(["FAILURE", "SUCCESS", "SUCCESS"]);
-    });
-
-    it("adds an app's failed runs that a newer one of the name replaced, and no workflow's", async () => {
-      const failed = (workflowRun: { databaseId: number } | null, name: string) => ({
-        workflowRun,
-        checkRuns: { nodes: [{ name, conclusion: "FAILURE" }] },
-      });
-      const suites = [failed(null, "scan"), failed({ databaseId: 1 }, "rerun")];
-      const { gh, calls } = fakeGh({ checks: [run("scan", "SUCCESS", null), run("rerun", "SUCCESS")], suites });
-      expect((await readPull(gh, "example/repo", 7)).checks).toEqual([
-        { name: "scan", conclusion: "SUCCESS" },
-        { name: "rerun", conclusion: "SUCCESS" },
-        { name: "scan", conclusion: "FAILURE" },
-      ]);
-      expect(calls.find((c) => c[3]?.includes("items:checkSuites("))?.[3]).toContain("checkType:ALL");
     });
 
     it("has only the new attempt after a rerun, which counts as running until it completes", async () => {

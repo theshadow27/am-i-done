@@ -54,6 +54,8 @@ describe("parseRecord", () => {
   it.each([
     ["a record below eight lines of text", `${"text\n".repeat(8)}**Disposition:** PASS\n${head}`, "must start"],
     ["a mark inside a line", `My verdict: **Disposition:** CHANGES_REQUESTED`, "must start"],
+    ["a record in a list item", `- **Disposition:** CHANGES_REQUESTED\n- **Head:** ${SHA}`, "must start"],
+    ["a record in a numbered list", `1. **Disposition:** CHANGES_REQUESTED\n2. **Head:** ${SHA}`, "must start"],
     ["an indented record", `    **Disposition:** PASS\n${head}`, "must start"],
     ["a record in a fence never closed", `\`\`\`\n**Disposition:** PASS\n${head}`, "must start"],
     ["a record under a code block", `\`\`\`\nx\n\`\`\`\n**Disposition:** PASS\n${head}`, "must start"],

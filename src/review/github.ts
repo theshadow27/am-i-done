@@ -48,14 +48,6 @@ const view = z.object({
   commits: z.array(z.object({ oid: z.string() })),
 });
 
-/** The failed runs of a check suite, those another run replaced included. */
-const suite = z.object({
-  workflowRun: z.object({ databaseId: z.number() }).nullable(),
-  checkRuns: z.object({ nodes: z.array(z.object({ name: z.string(), conclusion: z.string() })) }),
-});
-const SUITE =
-  "workflowRun{databaseId} checkRuns(first:100,filterBy:{checkType:ALL,conclusions:[FAILURE,TIMED_OUT,CANCELLED,ACTION_REQUIRED,STARTUP_FAILURE]}){nodes{name conclusion}}";
-
 const CHECK =
   "__typename ... on CheckRun{name status conclusion checkSuite{workflowRun{workflow{resourcePath}}}} ... on StatusContext{context state}";
 
@@ -89,13 +81,13 @@ export async function readPull(gh: Gh, repo: string, pr: number): Promise<PullSt
     connection(gh, repo, onPull, "comments", COMMENT, comment),
     connection(gh, repo, onPull, "reviews", "state author{__typename login} commit{oid}", review),
   ]);
-  const onHead = (items: string) => `found:object(oid:"${pull.headRefOid}"){... on Commit{${items}}}`;
-  const [compare, sameHead, checks, suites] = await Promise.all([
+  const onHead = (items: string) =>
+    `found:object(oid:"${pull.headRefOid}"){... on Commit{rollup:statusCheckRollup{${items}}}}`;
+  const [compare, sameHead, checks] = await Promise.all([
     // refs/heads: a tag may have the branch's name.
     gh(["api", `repos/${repo}/compare/${encodeURIComponent(`refs/heads/${pull.baseRefName}`)}...${pull.headRefOid}`]),
     othersWithHead(gh, repo, pr, pull.headRefOid),
-    connection(gh, repo, (items) => onHead(`rollup:statusCheckRollup{${items}}`), "contexts", CHECK, check),
-    connection(gh, repo, onHead, "checkSuites", SUITE, suite),
+    connection(gh, repo, onHead, "contexts", CHECK, check),
   ]);
   const requesters = requestingChanges(reviews);
   const records = comments.filter((c) => parseRecord(c.body) !== undefined || wasRecord(c));
@@ -113,11 +105,8 @@ export async function readPull(gh: Gh, repo: string, pr: number): Promise<PullSt
     })),
     // All of them. When a workflow's job is rerun, GitHub's rollup leaves out the attempt it replaced and keeps
     // other jobs of the same name, so two entries are two jobs and neither says anything about the other. Of an
-    // app's checks it keeps only the newest of each name, rerun or not: their failures are read from the suite.
-    checks: [
-      ...checks.filter((c) => !c.own).map(({ name, conclusion }) => ({ name, conclusion })),
-      ...suites.flatMap((s) => (s.workflowRun === null ? s.checkRuns.nodes : [])),
-    ],
+    // app's checks it keeps the newest of each name, as for a required check: the app has corrected itself.
+    checks: checks.filter((c) => !c.own).map(({ name, conclusion }) => ({ name, conclusion })),
     commits: pull.commits.map((c) => c.oid),
     reviews: reviews.flatMap((r) =>
       r.author?.__typename === "Bot" && r.state !== "DISMISSED"

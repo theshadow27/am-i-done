@@ -439,8 +439,8 @@ its comment, below at most a heading. One further down gives `decide`, unless it
 shows its author's name: post a new one. Deleting one leaves no trace, and the record before it counts again.
 
 Every check on the head counts, two with one name included. Only rerunning a workflow's job replaces its result: a
-failure in an earlier run of the workflow stands until that run is rerun, and one an app reported stands, even if
-the app later reports success under the same name, until a commit is pushed.
+failure in an earlier run of the workflow stands until that run is rerun, or a commit is pushed. Of the results an
+app reports under one name, the newest counts, as it does for GitHub's own required checks.
 
 Exit codes: 0 may merge, 1 not yet, 2 usage or configuration, 3 could not be read, 4 a person decides.
 
