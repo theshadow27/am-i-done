@@ -26,6 +26,8 @@ the package.json scripts, and .gitignore. Never overwrites a file that exists.
   --hooks         Also install git hooks (pre-commit, pre-push) in .githooks/ and point git at them
   --review-gate   Also install the workflow that sets the review-status commit status on pull requests`;
 
+const REVIEW_WORKFLOW = ".github/workflows/review-status.yml";
+
 /** `am-i-done init`. Returns the exit code. */
 export async function init(argv: string[], io: Io): Promise<number> {
   const { values } = parseArgs({
@@ -70,7 +72,17 @@ export async function init(argv: string[], io: Io): Promise<number> {
     report.push(setHooksPath(root));
   }
   if (values["review-gate"]) {
-    place("workflows/review-status.yml", ".github/workflows/review-status.yml");
+    const workflow = join(root, REVIEW_WORKFLOW);
+    const kept = existsSync(workflow);
+    place("workflows/review-status.yml", REVIEW_WORKFLOW);
+    const branch = kept ? undefined : defaultBranch(root);
+    if (branch === undefined)
+      report.push("  to do    put your default branch under push: branches in review-status.yml, if it is not main");
+    else if (branch !== "main")
+      writeFileSync(
+        workflow,
+        readFileSync(workflow, "utf8").replace("branches: [main]", () => `branches: [${JSON.stringify(branch)}]`),
+      );
     report.push(
       "  to do    name the required checks in done.toml: [review] checks = [...]",
       "  to do    put your CI workflow's name under workflow_run in review-status.yml",
@@ -82,6 +94,12 @@ export async function init(argv: string[], io: Io): Promise<number> {
     ["am-i-done init:", ...report, "", "Next: bun run am-i-done --list, then bun run am-i-done"].join("\n"),
   );
   return 0;
+}
+
+/** What the remote's default branch was when this was cloned. Only a clone knows: there is no local setting for it. */
+function defaultBranch(root: string): string | undefined {
+  const head = Bun.spawnSync(["git", "symbolic-ref", "refs/remotes/origin/HEAD"], { cwd: root, stderr: "ignore" });
+  return /^refs\/remotes\/origin\/(.+)$/.exec(head.stdout.toString().trim())?.[1];
 }
 
 /**

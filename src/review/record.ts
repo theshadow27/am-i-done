@@ -3,13 +3,14 @@
  * verdict is. `scripts/review-pr.ts` writes them; anything else that posts the same header lines is
  * read the same way.
  *
- *   **Disposition:** PASS | CHANGES_REQUESTED      or      **Decision:** merge
+ *   **Disposition:** PASS | CHANGES_REQUESTED | NO_VERDICT      or      **Decision:** merge
  *   **Head:** `<full commit SHA>`
  *   **Base:** `<branch it would merge into>`
  *   **Material:** 3                                 (optional: how many blocking issues)
  */
 
-export const DISPOSITIONS = ["PASS", "CHANGES_REQUESTED"] as const;
+/** NO_VERDICT: a reviewer crashed or could not be understood. It allows nothing, and found nothing. */
+export const DISPOSITIONS = ["PASS", "CHANGES_REQUESTED", "NO_VERDICT"] as const;
 export type Disposition = (typeof DISPOSITIONS)[number];
 
 export interface Review {
@@ -86,6 +87,7 @@ export function parseRecord(body: string): Review | Decision | Malformed | undef
   if (counts.length > 1 || counts.some((count) => !/^\d+$/.test(count)))
     return malformed("**Material:** is not one whole number");
   const material = counts[0] === undefined ? undefined : Number(counts[0]);
-  if (disposition === "PASS" && (material ?? 0) > 0) return malformed("PASS with material issues");
+  if (disposition !== "CHANGES_REQUESTED" && (material ?? 0) > 0)
+    return malformed(`${disposition} with material issues`);
   return { kind: "review", disposition, sha, base, material };
 }

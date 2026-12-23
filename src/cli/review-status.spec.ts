@@ -17,38 +17,38 @@ const HEAD = "2".repeat(40);
 const ROOT = join(import.meta.dir, "..", "..");
 
 const run = (name: string, conclusion: string) => ({
-  ...{ __typename: "CheckRun", name, conclusion, status: "COMPLETED", workflowName: "ci" },
-  startedAt: "2026-01-01T00:00:00Z",
+  ...{ __typename: "CheckRun", name, conclusion, status: "COMPLETED", startedAt: "2026-01-01T00:00:00Z" },
+  checkSuite: { app: null, workflowRun: { event: "pull_request", workflow: { name: "ci" } } },
 });
 const view = (over: Record<string, unknown> = {}) => ({
   headRefOid: HEAD,
   baseRefName: "main",
   state: "OPEN",
   isDraft: false,
-  statusCheckRollup: [run("gate", "SUCCESS")],
   commits: [{ oid: HEAD }],
   ...over,
 });
-const page = (...nodes: unknown[]) =>
-  JSON.stringify({
-    data: { repository: { pullRequest: { items: { pageInfo: { hasNextPage: false, endCursor: null }, nodes } } } },
-  });
+const list = (nodes: unknown[]) => ({ items: { pageInfo: { hasNextPage: false, endCursor: null }, nodes } });
+const reply = (found: unknown) => JSON.stringify({ data: { repository: { found } } });
+const page = (...nodes: unknown[]) => reply(list(nodes));
 const PASS = {
   body: reviewHeader("PASS", HEAD, "main", 0).join("\n"),
   createdAt: "2026-01-01T00:00:00Z",
   lastEditedAt: null,
+  userContentEdits: null,
   author: { __typename: "User", login: "owner" },
 };
 
 /** A project with a stand-in `gh` on its PATH that answers from files and prints a hint on stderr. */
-function project(reply: unknown = view(), toml = '[review]\nchecks = ["gate"]\n') {
+function project(pull: unknown = view(), toml = '[review]\nchecks = ["gate"]\n', checks = [run("gate", "SUCCESS")]) {
   const dir = tmpDir();
   const bin = join(dir.path, "bin");
   mkdirSync(bin);
   writeFileSync(join(dir.path, "done.toml"), toml);
-  writeFileSync(join(dir.path, "view.json"), JSON.stringify(reply));
+  writeFileSync(join(dir.path, "view.json"), JSON.stringify(pull));
   writeFileSync(join(dir.path, "empty.json"), page());
   writeFileSync(join(dir.path, "comments.json"), page(PASS));
+  writeFileSync(join(dir.path, "checks.json"), reply({ rollup: list(checks) }));
   const script = `#!/bin/sh
 echo "hint: not part of the reply" >&2
 echo "$*" >> calls.txt
@@ -56,7 +56,7 @@ case "$1 $2" in
   "repo view") echo example/current ;;
   "pr view") if [ -f fail.txt ]; then cat fail.txt >&2; exit 4; fi; cat view.json ;;
   *permission) echo '{"permission":"admin"}' ;;
-  "api graphql") case "$*" in *items:comments*) cat comments.json ;; *) cat empty.json ;; esac ;;
+  "api graphql") case "$*" in *items:comments*) cat comments.json ;; *items:contexts*) cat checks.json ;; *) cat empty.json ;; esac ;;
   "api --paginate") echo 7 ;;
   *) echo '{"behind_by":0}' ;;
 esac
@@ -102,7 +102,9 @@ describe("am-i-done review-status", () => {
     expect(p.calls()).toContain("--repo example/env");
     await reviewStatus(["7", "--repo", "example/flag"], p.io);
     expect(p.calls()).toContain("--repo example/flag");
-    expect(await reviewStatus(["7", "--repo", "nonsense"], p.io)).toBe(3);
+    await expect(reviewStatus(["7", "--repo", "nonsense"], p.io)).rejects.toThrow("owner/name");
+    p.io.env["GH_REPO"] = "nonsense";
+    await expect(reviewStatus(["7"], p.io)).rejects.toThrow("owner/name");
   });
 
   it("refuses bad arguments, and a project that names no checks", async () => {
@@ -110,6 +112,18 @@ describe("am-i-done review-status", () => {
     for (const argv of [[], ["x"], ["1", "2"]])
       await expect(reviewStatus(argv, p.io)).rejects.toThrow("one pull request");
     await expect(reviewStatus(["7"], p.io)).rejects.toThrow("[review] checks is empty");
+  });
+
+  it("takes check and bot names with spaces, parentheses and slashes", async () => {
+    const name = "build / test (1.5.0, ubuntu-latest)";
+    const toml = `[review]\nchecks = [${JSON.stringify(name)}]\n`;
+    using p = project(view(), toml, [run(name, "SUCCESS")]);
+    expect(await reviewStatus(["7"], p.io)).toBe(0);
+    using failed = project(view(), toml, [run(name, "FAILURE")]);
+    expect(await reviewStatus(["7"], failed.io)).toBe(1);
+    using bots = project(view(), `${toml}bots = ["some/bot (beta) x"]\n`, [run(name, "SUCCESS")]);
+    expect(await reviewStatus(["7"], bots.io)).toBe(1);
+    expect(bots.io.console.text()).toContain("some/bot (beta) x has not reviewed");
   });
 
   it("exits 3 when gh fails, with its message and no token", async () => {
@@ -123,8 +137,8 @@ describe("am-i-done review-status", () => {
 
   describe("--actions", () => {
     const outputs = (p: ReturnType<typeof project>) => readFileSync(p.file("output"), "utf8");
-    const inActions = (reply?: unknown) => {
-      const p = project(reply);
+    const inActions = (pull?: unknown, checks?: ReturnType<typeof run>[]) => {
+      const p = project(pull, undefined, checks);
       p.io.env["GITHUB_OUTPUT"] = p.file("output");
       p.io.env["GITHUB_STEP_SUMMARY"] = p.file("summary");
       return p;
@@ -142,20 +156,19 @@ describe("am-i-done review-status", () => {
       expect(readFileSync(p.file("summary"), "utf8")).toContain(`Review status: ${state}`);
     });
 
-    it("sets error when the pull request cannot be read", async () => {
+    it("sets error when the pull request cannot be read, and keeps what gh said out of the log", async () => {
       using p = inActions({});
+      writeFileSync(p.file("fail.txt"), "::error::x\n");
       expect(await reviewStatus(["7", "--actions"], p.io)).toBe(0);
       expect(outputs(p)).toStartWith("state=error\n");
       expect(outputs(p)).not.toContain("sha=");
+      expect(p.io.console.text()).toBe("");
+      expect(readFileSync(p.file("summary"), "utf8")).toMatch(/^ {4}gh pr view exited 4: .*::error::x$/m);
     });
 
     it("keeps a check name from adding an output or running past GitHub's limit", async () => {
       const name = `x\nstate=success\n${"y".repeat(200)}`;
-      using p = inActions(
-        view({
-          statusCheckRollup: [run("gate", "SUCCESS"), run(name, "FAILURE")],
-        }),
-      );
+      using p = inActions(undefined, [run("gate", "SUCCESS"), run(name, "FAILURE")]);
       await reviewStatus(["7", "--actions"], p.io);
       expect(outputs(p).match(/^state=/gm)).toHaveLength(1);
       const [, description = ""] = /^description=(.*)$/m.exec(outputs(p)) ?? [];
@@ -310,5 +323,29 @@ describe("am-i-done init --review-gate", () => {
     await init(["--review-gate"], io);
     expect(existsSync(join(dir.path, ".github/workflows/review-status.yml"))).toBe(true);
     expect(io.console.text()).toContain("[review] checks");
+    expect(io.console.text()).toContain("your default branch");
   });
+
+  const TEMPLATE = read("templates/workflows/review-status.yml");
+  it.each([
+    ["main", TEMPLATE],
+    ["release/$&", TEMPLATE.replace("branches: [main]", () => 'branches: ["release/$&"]')],
+  ])(
+    "fills in the default branch %s when the clone knows it, and leaves a workflow it did not write",
+    async (branch, want) => {
+      using dir = tmpDir();
+      Bun.spawnSync(["git", "init", "-q"], { cwd: dir.path });
+      const head = ["git", "symbolic-ref", "refs/remotes/origin/HEAD", `refs/remotes/origin/${branch}`];
+      expect(Bun.spawnSync(head, { cwd: dir.path }).exitCode).toBe(0);
+      const io = { cwd: dir.path, env: {}, console: recordingLogger(), isTTY: false };
+      const path = join(dir.path, ".github/workflows/review-status.yml");
+      await init(["--review-gate"], io);
+      expect(readFileSync(path, "utf8")).toBe(want);
+      expect(io.console.text()).not.toContain("your default branch");
+      writeFileSync(path, "on:\n  push:\n    branches: [main]\n");
+      await init(["--review-gate"], io);
+      expect(readFileSync(path, "utf8")).toBe("on:\n  push:\n    branches: [main]\n");
+      expect(io.console.text()).toContain("your default branch");
+    },
+  );
 });

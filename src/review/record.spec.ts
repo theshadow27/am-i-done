@@ -59,6 +59,7 @@ describe("parseRecord", () => {
     ["two bases", `**Disposition:** PASS\n${head}\n**Base:** other`, "**Base:**"],
     ["a count that is not a number", `**Disposition:** PASS\n${head}\n**Material:** none`, "whole number"],
     ["a pass with material issues", `**Disposition:** PASS\n${head}\n**Material:** 2`, "PASS with material"],
+    ["a count on a review with no verdict", `**Disposition:** NO_VERDICT\n${head}\n**Material:** 1`, "NO_VERDICT with"],
     ["another decision", `**Decision:** ship it\n${head}\nwhy`, "only decision"],
     ["a decision with no reason", `# Decision\n**Decision:** merge\n${head}\n`, "reason"],
   ])("reports %s", (_name, body, why) => {

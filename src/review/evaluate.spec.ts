@@ -12,7 +12,7 @@ let clock = 0;
 const comment = (body: string, trusted = true) => ({
   body,
   trusted,
-  edited: false,
+  voided: false,
   createdAt: `2026-01-01T00:00:${String(clock++).padStart(2, "0")}Z`,
 });
 const review = (disposition: Disposition, sha: string, material: number) =>
@@ -126,16 +126,37 @@ describe("evaluate", () => {
     expect(evaluate(pull({ comments: [broken, review("PASS", HEAD, 0)] }), policy).verdict).toBe("merge");
   });
 
+  it("asks a person only about change requests on different commits, and only when they count something", () => {
+    const rounds = (...comments: PullState["comments"]) => evaluate(pull({ comments }), policy).verdict;
+    const changes = (sha: string, material: number) => review("CHANGES_REQUESTED", sha, material);
+    expect(rounds(changes(HEAD, 1), changes(HEAD, 1))).toBe("wait");
+    expect(rounds(changes(OLD, 0), changes(HEAD, 0))).toBe("wait");
+    expect(rounds(changes(OLD, 0), changes(HEAD, 1))).toBe("wait");
+    expect(rounds(changes(OLD, 1), changes(HEAD, 1), changes(HEAD, 1))).toBe("decide");
+    expect(rounds(changes(OLD, 1), review("NO_VERDICT", HEAD, 0), changes(HEAD, 1))).toBe("decide");
+  });
+
+  it("does not allow a merge on a review that reached no verdict, nor count it as a change request", () => {
+    const comments = [review("CHANGES_REQUESTED", OLD, 1), review("NO_VERDICT", HEAD, 0)];
+    expect(evaluate(pull({ comments }), policy)).toMatchObject({
+      verdict: "wait",
+      reasons: ["the last review reached no verdict"],
+    });
+    const after = [review("PASS", HEAD, 0), review("NO_VERDICT", HEAD, 0)];
+    expect(evaluate(pull({ comments: after }), policy).verdict).toBe("wait");
+  });
+
   it("does not count an edited record, nor fall back to the one before it", () => {
     const pass = review("PASS", HEAD, 0);
-    const edited = { ...review("PASS", HEAD, 0), edited: true };
+    const edited = { ...review("PASS", HEAD, 0), voided: true };
     expect(evaluate(pull({ comments: [edited] }), policy).verdict).toBe("decide");
     expect(evaluate(pull({ comments: [pass, edited] }), policy).reasons).toEqual([
       expect.stringContaining("edited after it was posted"),
     ]);
     expect(evaluate(pull({ comments: [edited, review("PASS", HEAD, 0)] }), policy).verdict).toBe("merge");
-    const chat = { ...comment("typo fixed"), edited: true };
-    expect(evaluate(pull({ comments: [pass, chat] }), policy).verdict).toBe("merge");
+    const editedAway = { ...comment("never mind"), voided: true };
+    expect(evaluate(pull({ comments: [pass, editedAway] }), policy).verdict).toBe("decide");
+    expect(evaluate(pull({ comments: [pass, comment("thanks")] }), policy).verdict).toBe("merge");
   });
 
   it("keeps a check's name from adding a line or a terminal escape", () => {
@@ -165,6 +186,19 @@ describe("evaluate", () => {
         expect.stringContaining("since changes were requested"),
       ]);
       expect(evaluate(pull({ comments: fixed, reviews: seen(HEAD) }), withBot).verdict).toBe("merge");
+    });
+
+    it("takes its review of the head once changes requested on that commit were overruled or withdrawn", () => {
+      const changes = review("CHANGES_REQUESTED", HEAD, 1);
+      const verdict = (after: PullState["comments"], sha = HEAD) =>
+        evaluate(pull({ comments: [changes, ...after], reviews: seen(sha) }), withBot).verdict;
+      expect(verdict([decision(HEAD)])).toBe("merge");
+      expect(verdict([review("PASS", HEAD, 0)])).toBe("merge");
+      expect(verdict([decision(HEAD)], OLD)).toBe("wait");
+      expect(verdict([decision(OLD)])).toBe("wait");
+      expect(evaluate(pull({ comments: [changes], reviews: seen(HEAD) }), withBot).reasons).toContainEqual(
+        expect.stringContaining("since changes were requested"),
+      );
     });
 
     it("needs its review of the head after a force push dropped the reviewed commit", () => {

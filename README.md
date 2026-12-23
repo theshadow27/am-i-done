@@ -56,7 +56,8 @@ bun run review-pr 12 --post --repo example/repo --reviewers claude,codex
 ```
 
 The report names the reviewed head SHA, each reviewer's verdict, material issues, and non-blocking
-notes, and ends with a machine-readable disposition (`PASS` or `CHANGES_REQUESTED`). Exit 0 means
+notes, and ends with a machine-readable disposition (`PASS`, `CHANGES_REQUESTED`, or
+`NO_VERDICT` when a reviewer crashed and no other found a problem). Exit 0 means
 every reviewer returned `PASS` with no material issues. `--post` comments the report on the PR.
 Reviewers are told to block on material problems only, to treat nits as non-blocking, to audit the
 entire diff and report every material issue in one pass, and to keep comments generic: this is a
@@ -428,18 +429,18 @@ A review is a comment that starts like this. `review-pr --post` in this reposito
 **Material:** 2
 ```
 
-`PASS` is the other disposition; `**Material:**`, the number of blocking issues, is optional. When two
-change requests in a row do not bring that number down, the verdict is `decide`: more rounds are not
-settling it. A maintainer can overrule a review with `**Decision:** merge`, the same `**Head:**` and `**Base:**`
+The other dispositions are `PASS`, and `NO_VERDICT` for a review that failed: it allows nothing and is not a
+change request. `**Material:**`, the number of blocking issues, is optional. When change requests on two
+commits in a row do not bring that number down, the verdict is `decide`: more rounds are not settling it. A maintainer can overrule a review with `**Decision:** merge`, the same `**Head:**` and `**Base:**`
 lines, and a reason. It covers that commit only, and never the checks. The record must be the first thing in
-its comment, below at most a heading. Editing one voids it, since others can edit a comment that still shows its
-author's name: post a new one. Deleting one leaves no trace, and the record before it counts again.
+its comment, below at most a heading. Editing one voids it, even if it no longer looks like a record, since others can edit a comment that still
+shows its author's name: post a new one. Deleting one leaves no trace, and the record before it counts again.
 
 Exit codes: 0 may merge, 1 not yet, 2 usage or configuration, 3 could not be read, 4 a person decides.
 
 `am-i-done init --review-gate` installs a workflow that puts the verdict on each pull request as the
-`review-status` commit status. Set `[review] checks`, put your CI workflow's name under `workflow_run`,
-merge it, then require that status on the default branch, from GitHub Actions only, with branches up to date
+`review-status` commit status. Set `[review] checks`, put your CI workflow's name under `workflow_run`
+and your default branch under `push` (`init` fills it in when the clone knows it), merge it, then require that status on the default branch, from GitHub Actions only, with branches up to date
 and conversations resolved before merging: the status is re-evaluated when the base moves, but not in the same
 instant, and not at all when a thread is reopened. List under `workflow_run` every workflow that reports on pull
 requests: the verdict waits for all checks, and one that finishes last without being listed leaves it pending. Require one CI job that needs

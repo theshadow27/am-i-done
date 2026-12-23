@@ -7,7 +7,8 @@ export interface PullState {
   open: boolean;
   draft: boolean;
   /** `trusted`: written by someone who can write to the repository. Anyone can comment on a public one. */
-  comments: { body: string; trusted: boolean; edited: boolean; createdAt: string }[];
+  /** `voided`: it is or was a record, and was edited after it was posted. */
+  comments: { body: string; trusted: boolean; voided: boolean; createdAt: string }[];
   /** Checks on the head, without the gate's own. `conclusion` is empty while one is running. */
   checks: { name: string; conclusion: string }[];
   /** Oldest first. GitHub may leave out the newest of a very long list. */
@@ -46,7 +47,7 @@ const short = (sha: string) => sha.slice(0, 7);
 
 export function evaluate(pull: PullState, policy: ReviewPolicy): Evaluation {
   const { reviews, last, malformed } = records(pull);
-  const wait = [...conditions(pull, policy), ...botGaps(pull, policy, reviews)];
+  const wait = [...conditions(pull, policy), ...botGaps(pull, policy, reviews, last)];
   const decide = malformed.map((why) => `a review record is malformed: ${why}`);
   if (!pull.open) decide.push("the pull request is not open");
 
@@ -54,6 +55,7 @@ export function evaluate(pull: PullState, policy: ReviewPolicy): Evaluation {
   else if (last.sha !== pull.headSha)
     wait.push(`the last ${last.kind} is of ${short(last.sha)}, the head is ${short(pull.headSha)}`);
   else if (last.base !== pull.base) wait.push(`the last ${last.kind} was against another base branch`);
+  else if (last.kind === "review" && last.disposition === "NO_VERDICT") wait.push("the last review reached no verdict");
   else if (last.kind === "review" && last.disposition === "CHANGES_REQUESTED") {
     const stuck = notConverging(reviews);
     if (stuck === undefined) wait.push("the last review requests changes");
@@ -71,14 +73,15 @@ function records(pull: PullState) {
   const malformed: string[] = [];
   let last: Review | Decision | undefined;
   const trusted = pull.comments.filter((c) => c.trusted).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  for (const { body, edited } of trusted) {
-    const record = parseRecord(body);
-    if (record === undefined) continue;
-    // Others can edit a comment, an app among them, and it still shows its author's name.
-    if (edited) {
+  for (const { body, voided } of trusted) {
+    // Others can edit a comment, an app among them, and it still shows its author's name. It may no longer read as
+    // a record: ignored, a change request edited away would leave the pass before it standing.
+    if (voided) {
       malformed.push("it was edited after it was posted; post a new one");
       continue;
     }
+    const record = parseRecord(body);
+    if (record === undefined) continue;
     if (record.kind === "malformed") {
       malformed.push(record.why);
       continue;
@@ -92,12 +95,15 @@ function records(pull: PullState) {
 
 /**
  * Two change requests in a row, the later with no fewer material issues: fixes are making new
- * problems as fast as they close old ones. A record without a count says nothing either way.
+ * problems as fast as they close old ones. Only across commits: two reviews of one have no fix between
+ * them. A record without a count, or a count of none, says nothing either way.
  */
 function notConverging(reviews: readonly Review[]): string | undefined {
-  const [before, now] = reviews.slice(-2);
-  if (before?.disposition !== "CHANGES_REQUESTED" || before.material === undefined) return undefined;
-  if (now?.material === undefined || now.material < before.material) return undefined;
+  const verdicts = reviews.filter((r) => r.disposition !== "NO_VERDICT");
+  const now = verdicts.at(-1);
+  const before = verdicts.findLast((r) => r.sha !== now?.sha);
+  if (before?.disposition !== "CHANGES_REQUESTED" || !before.material) return undefined;
+  if (!now?.material || now.material < before.material) return undefined;
   return `the count of material issues did not drop (${before.material}, then ${now.material})`;
 }
 
@@ -125,12 +131,19 @@ function conditions(pull: PullState, policy: ReviewPolicy): string[] {
 }
 
 /** A bot reviewer must have seen a commit later than the last one changes were requested on: the fix is new code. */
-function botGaps(pull: PullState, policy: ReviewPolicy, reviews: readonly Review[]): string[] {
+function botGaps(
+  pull: PullState,
+  policy: ReviewPolicy,
+  reviews: readonly Review[],
+  last: Review | Decision | undefined,
+): string[] {
   const fixed = reviews.findLast((r) => r.disposition === "CHANGES_REQUESTED");
+  const settled = last?.sha === pull.headSha && (last.kind === "decision" || last.disposition === "PASS");
   const at = (sha: string) => pull.commits.indexOf(sha);
   const later = (sha: string) => {
     if (fixed === undefined) return at(sha) !== -1 || sha === pull.headSha;
-    if (sha === fixed.sha) return false;
+    // Changes requested on the head, then a pass or a decision on the same commit: there is no fix to wait for.
+    if (sha === fixed.sha) return sha === pull.headSha && settled;
     // The commit is gone after a force push, and then only a review of the head is known to be later.
     return sha === pull.headSha || (at(fixed.sha) !== -1 && at(sha) > at(fixed.sha));
   };

@@ -4,42 +4,48 @@ import { type Gh, readPull, STATUS_CONTEXT, WORKFLOW } from "./github.js";
 import { reviewHeader } from "./record.js";
 
 const HEAD = "2".repeat(40);
-const run = (name: string, conclusion: string, workflowName = "ci") => ({
+const run = (name: string, conclusion: string | null, workflow: string | null = "ci", event = "pull_request") => ({
   __typename: "CheckRun",
   name,
-  status: conclusion === "" ? "IN_PROGRESS" : "COMPLETED",
+  status: conclusion === null ? "IN_PROGRESS" : "COMPLETED",
   conclusion,
-  workflowName,
   startedAt: "2026-01-01T00:00:00Z",
+  checkSuite: {
+    app: { slug: "example" },
+    workflowRun: workflow === null ? null : { event, workflow: { name: workflow } },
+  },
 });
 const user = (login: string) => ({ __typename: "User", login });
 const bot = (login: string) => ({ __typename: "Bot", login });
-const note = (body: string, author: ReturnType<typeof user> | null, lastEditedAt: string | null = null) => ({
+const note = (body: string, author: ReturnType<typeof user> | null, texts?: (string | null)[]) => ({
   body,
   createdAt: "2026-01-01T00:00:00Z",
-  lastEditedAt,
+  lastEditedAt: texts === undefined ? null : "2026-01-02T00:00:00Z",
+  userContentEdits:
+    texts === undefined ? null : { pageInfo: { hasNextPage: false }, nodes: texts.map((diff) => ({ diff })) },
   author,
 });
+const checks = [
+  run("gate", "SUCCESS"),
+  run("evaluate", null, WORKFLOW),
+  { __typename: "StatusContext", context: STATUS_CONTEXT, state: "PENDING" },
+  { __typename: "StatusContext", context: "deploy", state: "PENDING" },
+  { __typename: "StatusContext", context: "scan", state: "SUCCESS" },
+];
 const view = {
   headRefOid: HEAD,
   baseRefName: "release/1",
   state: "OPEN",
   isDraft: false,
-  statusCheckRollup: [
-    run("gate", "SUCCESS"),
-    run("evaluate", "", WORKFLOW),
-    { __typename: "StatusContext", context: STATUS_CONTEXT, state: "PENDING" },
-    { __typename: "StatusContext", context: "deploy", state: "PENDING" },
-    { __typename: "StatusContext", context: "scan", state: "SUCCESS" },
-  ],
   commits: [{ oid: HEAD }],
 };
 const page = (nodes: unknown[], endCursor: string | null = null, hasNextPage = endCursor !== null) => ({
-  data: { repository: { pullRequest: { items: { pageInfo: { hasNextPage, endCursor }, nodes } } } },
+  data: { repository: { found: { items: { pageInfo: { hasNextPage, endCursor }, nodes } } } },
 });
 
 interface Replies {
   view?: unknown;
+  checks?: unknown[] | null;
   threads?: unknown[];
   comments?: unknown[];
   reviews?: unknown[];
@@ -58,6 +64,10 @@ function fakeGh(replies: Replies = {}) {
     calls.push([...args]);
     if (args[0] === "pr") return JSON.stringify(replies.view ?? view);
     if (args[1] === "graphql") {
+      if (args[3]?.includes("items:contexts(")) {
+        const rollup = replies.checks === null ? null : page(replies.checks ?? checks).data.repository.found;
+        return JSON.stringify({ data: { repository: { found: { rollup } } } });
+      }
       if (args[3]?.includes("items:reviewThreads(")) return JSON.stringify(pages.reviewThreads.shift());
       return JSON.stringify((args[3]?.includes("items:comments(") ? pages.comments : pages.reviews).shift());
     }
@@ -74,7 +84,7 @@ describe("readPull", () => {
   it("reads the pull request, leaving out the gate's own status and jobs", async () => {
     const { gh, calls } = fakeGh({
       compare: { behind_by: 4 },
-      comments: [note("hi", user("someone"), "2026-01-02T00:00:00Z")],
+      comments: [note("hi", user("someone"), ["hello", "hi"])],
       reviews: [
         { state: "COMMENTED", author: bot("review-bot"), commit: { oid: HEAD } },
         { state: "COMMENTED", author: bot("review-bot"), commit: null },
@@ -88,7 +98,7 @@ describe("readPull", () => {
       base: "release/1",
       open: true,
       draft: false,
-      comments: [{ body: "hi", trusted: false, edited: true, createdAt: "2026-01-01T00:00:00Z" }],
+      comments: [{ body: "hi", trusted: false, voided: false, createdAt: "2026-01-01T00:00:00Z" }],
       checks: [
         { name: "gate", conclusion: "SUCCESS" },
         { name: "deploy", conclusion: "" },
@@ -108,34 +118,69 @@ describe("readPull", () => {
   });
 
   it("reads a commit with no checks yet", async () => {
-    const { gh } = fakeGh({ view: { ...view, statusCheckRollup: null } });
+    const { gh } = fakeGh({ checks: null });
     expect((await readPull(gh, "example/repo", 7)).checks).toEqual([]);
   });
 
-  it("keeps the newest run of each check, and one still running over any that finished", async () => {
-    const at = (name: string, conclusion: string, startedAt = "0001-01-01T00:00:00Z", workflow = "ci") => ({
-      ...run(name, conclusion, workflow),
+  it("keeps the last started run of each check, and one still running over any that finished", async () => {
+    const at = (name: string, conclusion: string | null, startedAt: string | null) => ({
+      ...run(name, conclusion),
       startedAt,
     });
-    const statusCheckRollup = [
-      at("gate", "FAILURE", "2026-01-01T00:00:00Z"),
-      at("gate", "SUCCESS", "2026-01-02T00:00:00Z"),
-      at("gate", "FAILURE", "2026-01-01T12:00:00Z"),
-      at("gate", "FAILURE", "2026-01-01T00:00:00Z", "other"),
-      at("scan", ""),
-      at("scan", "SUCCESS", "2026-01-02T00:00:00Z"),
-      at("lint", "SUCCESS", "2026-01-02T00:00:00Z"),
-      at("lint", ""),
-      { ...at("docs", "SUCCESS"), status: "QUEUED" },
-    ];
-    const { gh } = fakeGh({ view: { ...view, statusCheckRollup } });
+    const { gh } = fakeGh({
+      checks: [
+        at("gate", "FAILURE", "2026-01-01T00:00:00Z"),
+        at("gate", "SUCCESS", "2026-01-02T00:00:00Z"),
+        at("gate", "FAILURE", "2026-01-01T12:00:00Z"),
+        at("scan", null, null),
+        at("scan", "SUCCESS", "2026-01-02T00:00:00Z"),
+        at("lint", "SUCCESS", "2026-01-02T00:00:00Z"),
+        at("lint", null, null),
+        { ...at("docs", "SUCCESS", null), status: "QUEUED" },
+        at("odd", null, null),
+      ],
+    });
     expect((await readPull(gh, "example/repo", 7)).checks).toEqual([
       { name: "gate", conclusion: "SUCCESS" },
-      { name: "gate", conclusion: "FAILURE" },
       { name: "scan", conclusion: "" },
       { name: "lint", conclusion: "" },
       { name: "docs", conclusion: "" },
+      { name: "odd", conclusion: "" },
     ]);
+  });
+
+  it("does not let a run hide a failure from another workflow, event or app", async () => {
+    const later = { startedAt: "2026-01-02T00:00:00Z" };
+    const { gh } = fakeGh({
+      checks: [
+        run("test", "FAILURE", "ci", "pull_request"),
+        { ...run("test", "SUCCESS", "ci", "push"), ...later },
+        { ...run("test", "SUCCESS", "other"), ...later },
+        { ...run("test", "SUCCESS", null), ...later },
+        { ...run("test", null, "ci"), status: "COMPLETED", checkSuite: { app: null, workflowRun: null } },
+      ],
+    });
+    const conclusions = (await readPull(gh, "example/repo", 7)).checks.map((c) => c.conclusion);
+    expect(conclusions).toEqual(["FAILURE", "SUCCESS", "SUCCESS", "SUCCESS", ""]);
+  });
+
+  it("voids a comment that was edited when any of its texts was a record, or cannot be known", async () => {
+    const record = reviewHeader("CHANGES_REQUESTED", HEAD, "main", 1).join("\n");
+    const long = note("hi", user("owner"), ["hi"]);
+    const comments = [
+      note(record, user("owner")),
+      note(record, user("owner"), ["hi", record]),
+      note("never mind", user("owner"), ["never mind", record]),
+      note("hi", user("owner"), [null]),
+      { ...long, userContentEdits: { pageInfo: { hasNextPage: true }, nodes: [] } },
+      { ...long, userContentEdits: null },
+      long,
+      note("never mind", user("reader"), [record]),
+    ];
+    const { gh } = fakeGh({ comments, permission: (login) => (login === "owner" ? "admin" : "read") });
+    const pull = await readPull(gh, "example/repo", 7);
+    expect(pull.comments.map((c) => c.voided)).toEqual([false, true, true, true, true, true, false, true]);
+    expect(pull.comments.map((c) => c.trusted)).toEqual([true, true, true, true, true, true, true, false]);
   });
 
   const levels: Record<string, string> = { writer: "write", owner: "admin", reader: "read" };

@@ -35,7 +35,7 @@ on:
     types: [requested, in_progress, completed] # a rerun starts at in_progress
   # Every open pull request is behind once this branch moves.
   push:
-    branches: [main]
+    branches: [main] # the default branch, and any other that pull requests are merged into
   workflow_dispatch:
     inputs:
       pr:
@@ -153,9 +153,8 @@ jobs:
       issues: read # the PR's comments, where the review records are
       checks: read # the check runs in the PR's status rollup
       statuses: read # the commit statuses in the PR's status rollup
-      # `gh pr view --json statusCheckRollup` asks each check run for checkSuite.workflowRun.workflow.name (how the
-      # checker leaves out its own runs); a workflow run is an Actions resource. Without this the
-      # whole `gh pr view` fails.
+      # The checker asks each check run for the workflow and event it came from, which are Actions resources: it leaves
+      # out its own runs, and keeps a push's result apart from a pull request's. Without this it cannot read the checks.
       actions: read
     outputs:
       sha: ${{ steps.evaluate.outputs.sha }}

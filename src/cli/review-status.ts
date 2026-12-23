@@ -48,17 +48,21 @@ export async function reviewStatus(argv: string[], io: Io): Promise<number> {
   if (review.checks.length === 0)
     throw new Error('done.toml: [review] checks is empty. Name the CI checks a merge needs, such as checks = ["gate"]');
 
+  const given = values.repo ?? io.env["GH_REPO"];
+  if (given !== undefined && !/^[^/\s]+\/[^/\s]+$/.test(given)) throw new Error("the repository must be owner/name");
   const gh = ghIn(io);
   let result: Evaluation;
   try {
-    const repo = values.repo ?? io.env["GH_REPO"] ?? (await currentRepo(gh));
-    if (!/^[^/\s]+\/[^/\s]+$/.test(repo)) throw new Error("the repository must be owner/name");
+    const repo = given ?? (await currentRepo(gh));
     result = evaluate(await readPull(gh, repo, Number(number)), review);
   } catch (error) {
     const why = error instanceof Error ? error.message : String(error);
+    if (values.actions) {
+      toActions(io.env, "error", "the pull request could not be read: see the run", undefined, [why]);
+      return 0;
+    }
     io.console.error(`could not read pull request ${number}: ${why}`);
-    if (values.actions) toActions(io.env, "error", "the pull request could not be read: see the run", undefined, [why]);
-    return values.actions ? 0 : UNREADABLE;
+    return UNREADABLE;
   }
 
   if (values.actions) {
@@ -74,8 +78,8 @@ export async function reviewStatus(argv: string[], io: Io): Promise<number> {
 }
 
 /**
- * The step's outputs and summary. The reasons can hold a check name, which a pull request may choose:
- * each value is held to one line, so it cannot add an output, and nothing goes to the step's log,
+ * The step's outputs and summary. The reasons can hold a check name, which a pull request may choose,
+ * or what gh said: each value is held to one line, so it cannot add an output, and nothing goes to the step's log,
  * where a line can be a workflow command.
  */
 function toActions(
