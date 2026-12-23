@@ -104,7 +104,7 @@ describe("buildGraph", () => {
     const root = join(dir.path, "repo");
     write(dir.path, { "outside.ts": "export {};" });
     write(root, {
-      "src/a.ts": 'import "./b.js"; import "../../outside"; import "bun:test"; import "./missing";',
+      "src/a.ts": '#!/usr/bin/env bun\nimport "./b.js"; import "../../outside"; import "bun:test"; import "./missing";',
       "src/b.ts": "export {};",
       "test/b.test.ts": 'import "../src/b";',
       "src/broken.ts": "import {",
