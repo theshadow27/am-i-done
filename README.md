@@ -421,9 +421,9 @@ every commit. It runs typecheck, lint, the architecture rules and the tests.
 
 ## Status
 
-0.4: the runner, stage autoloading, the rule engine with syntax trees and the import graph, the local
-skip, the spec cache, the temp-file helper. Planned: a host-wide lease so parallel worktrees do not
-overload a machine, a CI skip for trees that passed before push, and more built-in rules.
+In use, and before 1.0: a minor version can change behaviour. Planned work is in the
+[issues](https://github.com/theshadow27/am-i-done/issues). [docs/ideas.md](docs/ideas.md) holds ideas
+nobody has committed to.
 
 ## License
 
