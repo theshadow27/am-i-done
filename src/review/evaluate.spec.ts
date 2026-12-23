@@ -13,7 +13,7 @@ const comment = (body: string, trusted = true) => ({
   body,
   trusted,
   voided: false,
-  createdAt: `2026-01-01T00:00:${String(clock++).padStart(2, "0")}Z`,
+  createdAt: new Date(Date.UTC(2026, 0, 1) + 1000 * clock++).toISOString(),
 });
 const review = (disposition: Disposition, sha: string, material: number) =>
   comment(reviewHeader(disposition, sha, "main", material).join("\n"));
@@ -68,6 +68,22 @@ describe("evaluate", () => {
     const result = evaluate(pull(over), policy);
     expect(result.verdict).toBe("wait");
     expect(result.reasons).toEqual([expect.stringContaining(why)]);
+  });
+
+  it("waits when one of two checks with the same name failed, in either order, and says so once", () => {
+    const [good, bad] = [
+      { name: "gate", conclusion: "SUCCESS" },
+      { name: "gate", conclusion: "FAILURE" },
+    ];
+    for (const checks of [
+      [good, bad],
+      [bad, good],
+      [bad, good, bad],
+    ])
+      expect(evaluate(pull({ checks }), policy)).toMatchObject({
+        verdict: "wait",
+        reasons: ['check "gate" is FAILURE'],
+      });
   });
 
   it("lets another check be skipped", () => {

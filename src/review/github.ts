@@ -3,9 +3,12 @@ import { z } from "zod";
 import type { PullState } from "./evaluate.js";
 import { parseRecord } from "./record.js";
 
-/** The commit status the gate sets, and the workflow that sets it. Neither is an input to the verdict. */
+/**
+ * The commit status the gate sets, and the file of the workflow that sets it. Neither is an input to the
+ * verdict. The file, not the workflow's name: a project may rename that.
+ */
 export const STATUS_CONTEXT = "review-status";
-export const WORKFLOW = "Review status";
+export const WORKFLOW_FILE = "review-status.yml";
 
 /** Runs `gh` with these arguments and returns its stdout. Throws when it fails. */
 export type Gh = (args: readonly string[]) => Promise<string>;
@@ -17,10 +20,8 @@ const check = z
       name: z.string(),
       status: z.string(),
       conclusion: z.string().nullable(),
-      startedAt: z.string().nullable(),
       checkSuite: z.object({
-        app: z.object({ slug: z.string() }).nullable(),
-        workflowRun: z.object({ event: z.string(), workflow: z.object({ name: z.string() }) }).nullable(),
+        workflowRun: z.object({ workflow: z.object({ resourcePath: z.string() }) }).nullable(),
       }),
     }),
     z.object({ __typename: z.literal("StatusContext"), context: z.string(), state: z.string() }),
@@ -30,17 +31,12 @@ const check = z
       ? {
           name: c.name,
           conclusion: (c.status === "COMPLETED" ? c.conclusion : "") ?? "",
-          own: c.checkSuite.workflowRun?.workflow.name === WORKFLOW,
-          // The event too: a push and a pull request run the same job on the same commit, and test different trees.
-          source: JSON.stringify(c.checkSuite),
-          at: c.startedAt ?? "",
+          own: c.checkSuite.workflowRun?.workflow.resourcePath.endsWith(`/${WORKFLOW_FILE}`) ?? false,
         }
       : {
           name: c.context,
           conclusion: c.state === "PENDING" || c.state === "EXPECTED" ? "" : c.state,
           own: c.context === STATUS_CONTEXT,
-          source: "",
-          at: "",
         },
   );
 
@@ -52,8 +48,16 @@ const view = z.object({
   commits: z.array(z.object({ oid: z.string() })),
 });
 
+/** The failed runs of a check suite, those another run replaced included. */
+const suite = z.object({
+  workflowRun: z.object({ databaseId: z.number() }).nullable(),
+  checkRuns: z.object({ nodes: z.array(z.object({ name: z.string(), conclusion: z.string() })) }),
+});
+const SUITE =
+  "workflowRun{databaseId} checkRuns(first:100,filterBy:{checkType:ALL,conclusions:[FAILURE,TIMED_OUT,CANCELLED,ACTION_REQUIRED,STARTUP_FAILURE]}){nodes{name conclusion}}";
+
 const CHECK =
-  "__typename ... on CheckRun{name status conclusion startedAt checkSuite{app{slug} workflowRun{event workflow{name}}}} ... on StatusContext{context state}";
+  "__typename ... on CheckRun{name status conclusion checkSuite{workflowRun{workflow{resourcePath}}}} ... on StatusContext{context state}";
 
 /** `gh pr view` leaves out whether an author is an app, whose name a person may have too, and edits. */
 const author = z.object({ __typename: z.string(), login: z.string() }).nullable();
@@ -78,17 +82,20 @@ const review = z.object({ state: z.string(), author, commit: z.object({ oid: z.s
 /** Everything the verdict needs. Throws when any of it cannot be read: unread is never a pass. */
 export async function readPull(gh: Gh, repo: string, pr: number): Promise<PullState> {
   const fields = Object.keys(view.shape).join(",");
+  const onPull = (items: string) => `found:pullRequest(number:${pr}){${items}}`;
   const [pull, threads, comments, reviews] = await Promise.all([
     gh(["pr", "view", String(pr), "--repo", repo, "--json", fields]).then((text) => parse("gh pr view", view, text)),
-    connection(gh, repo, `pullRequest(number:${pr})`, "reviewThreads", "isResolved", thread),
-    connection(gh, repo, `pullRequest(number:${pr})`, "comments", COMMENT, comment),
-    connection(gh, repo, `pullRequest(number:${pr})`, "reviews", "state author{__typename login} commit{oid}", review),
+    connection(gh, repo, onPull, "reviewThreads", "isResolved", thread),
+    connection(gh, repo, onPull, "comments", COMMENT, comment),
+    connection(gh, repo, onPull, "reviews", "state author{__typename login} commit{oid}", review),
   ]);
-  const [compare, sameHead, checks] = await Promise.all([
+  const onHead = (items: string) => `found:object(oid:"${pull.headRefOid}"){... on Commit{${items}}}`;
+  const [compare, sameHead, checks, suites] = await Promise.all([
     // refs/heads: a tag may have the branch's name.
     gh(["api", `repos/${repo}/compare/${encodeURIComponent(`refs/heads/${pull.baseRefName}`)}...${pull.headRefOid}`]),
     othersWithHead(gh, repo, pr, pull.headRefOid),
-    connection(gh, repo, `object(oid:"${pull.headRefOid}")`, "contexts", CHECK, check),
+    connection(gh, repo, (items) => onHead(`rollup:statusCheckRollup{${items}}`), "contexts", CHECK, check),
+    connection(gh, repo, onHead, "checkSuites", SUITE, suite),
   ]);
   const requesters = requestingChanges(reviews);
   const records = comments.filter((c) => parseRecord(c.body) !== undefined || wasRecord(c));
@@ -104,10 +111,13 @@ export async function readPull(gh: Gh, repo: string, pr: number): Promise<PullSt
       voided: c.lastEditedAt !== null && (parseRecord(c.body) !== undefined || wasRecord(c)),
       createdAt: c.createdAt,
     })),
-    checks: latest(checks.filter((c) => !c.own)).map(({ name, conclusion }) => ({
-      name,
-      conclusion,
-    })),
+    // All of them. When a workflow's job is rerun, GitHub's rollup leaves out the attempt it replaced and keeps
+    // other jobs of the same name, so two entries are two jobs and neither says anything about the other. Of an
+    // app's checks it keeps only the newest of each name, rerun or not: their failures are read from the suite.
+    checks: [
+      ...checks.filter((c) => !c.own).map(({ name, conclusion }) => ({ name, conclusion })),
+      ...suites.flatMap((s) => (s.workflowRun === null ? s.checkRuns.nodes : [])),
+    ],
     commits: pull.commits.map((c) => c.oid),
     reviews: reviews.flatMap((r) =>
       r.author?.__typename === "Bot" && r.state !== "DISMISSED"
@@ -150,30 +160,6 @@ async function othersWithHead(gh: Gh, repo: string, pr: number, sha: string): Pr
 }
 
 /**
- * The newest run of each check: a commit keeps the failed run that a later one replaced. By
- * start, not finish: an old run may finish last. One still running is newer than any that finished.
- */
-function latest<T extends { name: string; source: string; conclusion: string; at: string }>(checks: T[]): T[] {
-  const newest = new Map<string, T>();
-  for (const c of checks) {
-    const key = JSON.stringify([c.source, c.name]);
-    const seen = newest.get(key);
-    if (seen === undefined || replaces(c, seen)) newest.set(key, c);
-  }
-  return [...newest.values()];
-}
-
-/** Whether `c` stands over `seen`. When their starts do not tell them apart, the worse result does. */
-function replaces(c: { conclusion: string; at: string }, seen: { conclusion: string; at: string }): boolean {
-  if (c.conclusion === "" || seen.conclusion === "") return seen.conclusion !== "";
-  if (c.at === seen.at || c.at === "" || seen.at === "") return badness(c.conclusion) > badness(seen.conclusion);
-  return c.at > seen.at;
-}
-
-const badness = (conclusion: string) =>
-  conclusion === "SUCCESS" ? 0 : conclusion === "SKIPPED" || conclusion === "NEUTRAL" ? 1 : 2;
-
-/**
  * Which of these people can write to the repository. GitHub's `authorAssociation` does not say: an
  * organization's member, or a collaborator, may only be able to read.
  */
@@ -198,7 +184,7 @@ async function canWrite(gh: Gh, repo: string, logins: ReadonlySet<string>): Prom
 async function connection<T extends z.ZodType>(
   gh: Gh,
   repo: string,
-  from: string,
+  from: (items: string) => string,
   field: string,
   selection: string,
   node: T,
@@ -220,8 +206,7 @@ async function connection<T extends z.ZodType>(
     }),
   });
   const items = `items:${field}(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{${selection}}}`;
-  const inner = field === "contexts" ? `... on Commit{rollup:statusCheckRollup{${items}}}` : items;
-  const query = `query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){found:${from}{${inner}}}}`;
+  const query = `query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){${from(items)}}}`;
   const [owner, name] = repo.split("/");
   const all: z.output<T>[] = [];
   let after: string | null = null;

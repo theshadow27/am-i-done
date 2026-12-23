@@ -1,3 +1,4 @@
+# The name may change. This file's may not: the checker leaves out its own runs by it, and `refresh` starts it by it.
 name: Review status
 
 # Sets the commit status `review-status` on a pull request's head: whether `am-i-done review-status` says it may
@@ -7,7 +8,8 @@ name: Review status
 # with a token that can write: `evaluate` runs the checker read-only, `mark` and `post` run only gh.
 #
 # It fails closed: `mark` sets the head to pending first, so an earlier success does not stand while it is
-# re-evaluated, or when that fails.
+# re-evaluated, or when that fails. The exception is a comment or a manual run while GitHub cannot say what the head
+# is: there is then no commit to mark.
 #
 # No workflow event fires when a review thread is resolved or reopened, and a fork's review events cannot set a status:
 # also require conversation resolution on the branch. The next event below re-evaluates, or:
@@ -78,6 +80,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.pull_requests[0].number || inputs.pr }}
+          EVENT_SHA: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
           if ! [[ "$PR" =~ ^[0-9]+$ ]]; then
@@ -92,7 +95,10 @@ jobs:
           done
           if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::Could not read the head SHA of PR $PR."
-            exit 1
+            [[ "$EVENT_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            # No number: nothing is evaluated, and `post` sets the event's head to error.
+            echo "sha=$EVENT_SHA" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           echo "number=$PR" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
@@ -138,6 +144,10 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Not a full SHA."; exit 1; }
+          # A commit takes 1000 statuses per context, and anyone can comment: do not spend one to say the same again.
+          state=$(gh api "repos/$GH_REPO/commits/$SHA/statuses?per_page=100" --jq \
+            '[.[] | select(.context == "review-status" and .creator.login == "github-actions[bot]")][0].state') || state=""
+          case "$state" in pending|failure|error) echo "already $state"; exit 0 ;; esac
           gh api --method POST "repos/$GH_REPO/statuses/$SHA" \
             -f state=pending -f context=review-status -f description="evaluating: see the run" -f target_url="$TARGET_URL" \
             --jq '"set " + .context + " = " + .state + " on " + .url'
@@ -203,6 +213,16 @@ jobs:
             success|pending|failure|error) ;;
             *) STATE=error; DESCRIPTION="the checker job failed before a verdict: see the run" ;;
           esac
+          # Near GitHub's limit of 1000 a success could be the last status the commit takes, and so could not be undone.
+          if [ "$STATE" = success ]; then
+            many=$(gh api "repos/$GH_REPO/commits/$SHA/statuses?per_page=1&page=900" --jq length) || many=unknown
+            if [ "$many" != 0 ]; then
+              STATE=error; DESCRIPTION="too many statuses on this commit to trust another: push a new one"
+            fi
+          fi
+          last=$(gh api "repos/$GH_REPO/commits/$SHA/statuses?per_page=100" --jq \
+            '[.[] | select(.context == "review-status" and .creator.login == "github-actions[bot]")][0] | .state + " " + .description') || last=""
+          if [ "$last" = "$STATE $DESCRIPTION" ]; then echo "unchanged: $STATE"; exit 0; fi
           gh api --method POST "repos/$GH_REPO/statuses/$SHA" \
             -f state="$STATE" -f context=review-status -f description="$DESCRIPTION" -f target_url="$TARGET_URL" \
             --jq '"set " + .context + " = " + .state + " on " + .url'

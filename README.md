@@ -438,6 +438,10 @@ lines, and a reason. It covers that commit only, and never the checks. The recor
 its comment, below at most a heading. One further down gives `decide`, unless it is quoted or in a code block. Editing one voids it, even if it no longer looks like a record, since others can edit a comment that still
 shows its author's name: post a new one. Deleting one leaves no trace, and the record before it counts again.
 
+Every check on the head counts, two with one name included. Only rerunning a workflow's job replaces its result: a
+failure in an earlier run of the workflow stands until that run is rerun, and one an app reported stands, even if
+the app later reports success under the same name, until a commit is pushed.
+
 Exit codes: 0 may merge, 1 not yet, 2 usage or configuration, 3 could not be read, 4 a person decides.
 
 `am-i-done init --review-gate` installs a workflow that puts the verdict on each pull request as the
@@ -448,8 +452,8 @@ instant, and not at all when a thread is reopened. List under `workflow_run` eve
 requests: the verdict waits for all checks, and one that finishes last without being listed leaves it pending. Require one CI job that needs
 all the others, not each by name: the names come from the default branch, so a pull request that renames
 a required check cannot pass. It runs the default branch's code, never the
-pull request's. Resolving a thread, or a review (not a comment) on a fork's pull request, triggers
-nothing: run `gh workflow run review-status.yml -f pr=<n>`. Anyone who can push
+pull request's. Resolving a thread, a review (not a comment) on a fork's pull request, a check
+reported from outside GitHub Actions, or closing another pull request with the same head triggers nothing: run `gh workflow run review-status.yml -f pr=<n>`. Anyone who can push
 a branch can also write a workflow that sets the status, so it guards against mistakes, not against a
 maintainer.
 

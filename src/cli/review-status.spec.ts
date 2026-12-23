@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { loadConfig } from "../config.js";
-import { STATUS_CONTEXT, WORKFLOW } from "../review/github.js";
+import { STATUS_CONTEXT, WORKFLOW_FILE } from "../review/github.js";
 import { reviewHeader } from "../review/record.js";
 import { recordingLogger } from "../testing.js";
 import { tmpDir } from "../tmp.js";
@@ -17,8 +17,8 @@ const HEAD = "2".repeat(40);
 const ROOT = join(import.meta.dir, "..", "..");
 
 const run = (name: string, conclusion: string) => ({
-  ...{ __typename: "CheckRun", name, conclusion, status: "COMPLETED", startedAt: "2026-01-01T00:00:00Z" },
-  checkSuite: { app: null, workflowRun: { event: "pull_request", workflow: { name: "ci" } } },
+  ...{ __typename: "CheckRun", name, conclusion, status: "COMPLETED" },
+  checkSuite: { workflowRun: { workflow: { resourcePath: "/example/repo/actions/workflows/ci.yml" } } },
 });
 const view = (over: Record<string, unknown> = {}) => ({
   headRefOid: HEAD,
@@ -233,8 +233,9 @@ describe("the review-status workflow", () => {
     expect(all?.steps[0]?.run).toBe('test "$RESULT" = success');
   });
 
-  it("has the name and status context the checker leaves out", () => {
-    expect(gate.name).toBe(WORKFLOW);
+  it("has the file name and status context the checker leaves out", () => {
+    expect(existsSync(join(ROOT, ".github/workflows", WORKFLOW_FILE))).toBe(true);
+    expect(gate.jobs["refresh"]?.steps[0]?.run).toContain(`gh workflow run ${WORKFLOW_FILE} `);
     expect(text.match(/context=\S+/g)).toEqual([`context=${STATUS_CONTEXT}`, `context=${STATUS_CONTEXT}`]);
   });
 
@@ -293,10 +294,38 @@ describe("the review-status workflow's scripts", () => {
     const once = `[ -f tried ] && echo ${HEAD} && exit 0; touch tried; exit 1`;
     const second = await script("resolve", once, { PR: "7" });
     expect(second).toMatchObject({ code: 0, output: `number=7\nsha=${HEAD}\n` });
-    const never = await script("resolve", "exit 1", { PR: "7" });
+    const never = await script("resolve", "exit 1", { PR: "7", EVENT_SHA: "" });
     expect(never).toMatchObject({ code: 1, output: "" });
     expect(never.calls.match(/^gh /gm)).toHaveLength(3);
     expect(await script("resolve", "exit 1", { PR: "7; id" })).toEqual({ code: 0, calls: "", output: "" });
+  });
+
+  it("resolve falls back to the event's head, with no number, so that it is marked and set to error", async () => {
+    const marked = await script("resolve", "exit 1", { PR: "7", EVENT_SHA: HEAD });
+    expect(marked).toMatchObject({ code: 0, output: `sha=${HEAD}\n` });
+    expect(gate.jobs["mark"]?.if).toBe("needs.resolve.outputs.sha != ''");
+    expect(gate.jobs["evaluate"]?.if).toBe("needs.resolve.outputs.number != ''");
+  });
+
+  /** A `gh` that says what the last status is, how many there are at the limit, and takes a new one. */
+  const statuses = (last: string, atLimit = "0") =>
+    `case "$*" in *POST*) ;; *page=900*) ${atLimit} ;; *) ${last} ;; esac`.replace(/ (\d) ;;/, " echo $1 ;;");
+  const posted = (calls: string) => /state=(\w+)/.exec(calls)?.[1];
+
+  it("mark replaces a success, or a status it cannot read, and leaves the others", async () => {
+    for (const last of ["echo success", "echo null", "exit 1"])
+      expect(posted((await script("mark", statuses(last), { SHA: HEAD, TARGET_URL: "x" })).calls)).toBe("pending");
+    for (const last of ["echo pending", "echo failure", "echo error"])
+      expect((await script("mark", statuses(last), { SHA: HEAD, TARGET_URL: "x" })).calls).not.toContain("POST");
+  });
+
+  it("post skips a status that says what the last one does, and refuses a success near GitHub's limit", async () => {
+    const env = { SHA: HEAD, STATE: "success", DESCRIPTION: "merge: review", TARGET_URL: "x" };
+    const post = async (last: string, atLimit?: string) => (await script("post", statuses(last, atLimit), env)).calls;
+    expect(await post('echo "success merge: review"')).not.toContain("POST");
+    for (const last of ['echo "pending evaluating"', "exit 1"]) expect(posted(await post(last))).toBe("success");
+    expect(posted(await post('echo "success merge: review"', "1"))).toBe("error");
+    expect(posted(await post('echo "pending evaluating"', "exit 1"))).toBe("error");
   });
 
   it("refresh starts every pull request it can, and fails if one could not be started", async () => {

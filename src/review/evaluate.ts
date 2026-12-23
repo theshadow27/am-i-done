@@ -9,7 +9,10 @@ export interface PullState {
   /** `trusted`: written by someone who can write to the repository. Anyone can comment on a public one. */
   /** `voided`: it is or was a record, and was edited after it was posted. */
   comments: { body: string; trusted: boolean; voided: boolean; createdAt: string }[];
-  /** Checks on the head, without the gate's own. `conclusion` is empty while one is running. */
+  /**
+   * Checks on the head, without the gate's own. `conclusion` is empty while one is running. A name can be
+   * there more than once, and then every one counts.
+   */
   checks: { name: string; conclusion: string }[];
   /** GitHub may leave out the newest of a very long list. */
   commits: string[];
@@ -63,7 +66,7 @@ export function evaluate(pull: PullState, policy: ReviewPolicy): Evaluation {
     else decide.push(`the last review requests changes, and ${stuck}`);
   }
 
-  const reasons = [...decide, ...wait];
+  const reasons = [...new Set([...decide, ...wait])];
   if (reasons.length === 0)
     return { verdict: "merge", reasons: [`${last?.kind} of ${short(pull.headSha)}`], headSha: pull.headSha };
   return { verdict: decide.length > 0 ? "decide" : "wait", reasons, headSha: pull.headSha };

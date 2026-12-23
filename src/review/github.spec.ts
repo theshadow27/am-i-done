@@ -1,18 +1,16 @@
 import { describe, expect, it } from "bun:test";
 
-import { type Gh, readPull, STATUS_CONTEXT, WORKFLOW } from "./github.js";
+import { type Gh, readPull, STATUS_CONTEXT, WORKFLOW_FILE } from "./github.js";
 import { reviewHeader } from "./record.js";
 
 const HEAD = "2".repeat(40);
-const run = (name: string, conclusion: string | null, workflow: string | null = "ci", event = "pull_request") => ({
+const run = (name: string, conclusion: string | null, file: string | null = "ci.yml") => ({
   __typename: "CheckRun",
   name,
   status: conclusion === null ? "IN_PROGRESS" : "COMPLETED",
   conclusion,
-  startedAt: "2026-01-01T00:00:00Z",
   checkSuite: {
-    app: { slug: "example" },
-    workflowRun: workflow === null ? null : { event, workflow: { name: workflow } },
+    workflowRun: file === null ? null : { workflow: { resourcePath: `/example/repo/actions/workflows/${file}` } },
   },
 });
 const user = (login: string) => ({ __typename: "User", login });
@@ -27,7 +25,7 @@ const note = (body: string, author: ReturnType<typeof user> | null, texts?: (str
 });
 const checks = [
   run("gate", "SUCCESS"),
-  run("evaluate", null, WORKFLOW),
+  run("evaluate", null, WORKFLOW_FILE),
   { __typename: "StatusContext", context: STATUS_CONTEXT, state: "PENDING" },
   { __typename: "StatusContext", context: "deploy", state: "PENDING" },
   { __typename: "StatusContext", context: "scan", state: "SUCCESS" },
@@ -46,6 +44,7 @@ const page = (nodes: unknown[], endCursor: string | null = null, hasNextPage = e
 interface Replies {
   view?: unknown;
   checks?: unknown[] | null;
+  suites?: unknown[];
   threads?: unknown[];
   comments?: unknown[];
   reviews?: unknown[];
@@ -64,6 +63,7 @@ function fakeGh(replies: Replies = {}) {
     calls.push([...args]);
     if (args[0] === "pr") return JSON.stringify(replies.view ?? view);
     if (args[1] === "graphql") {
+      if (args[3]?.includes("items:checkSuites(")) return JSON.stringify(page(replies.suites ?? []));
       if (args[3]?.includes("items:contexts(")) {
         const rollup = replies.checks === null ? null : page(replies.checks ?? checks).data.repository.found;
         return JSON.stringify({ data: { repository: { found: { rollup } } } });
@@ -122,58 +122,43 @@ describe("readPull", () => {
     expect((await readPull(gh, "example/repo", 7)).checks).toEqual([]);
   });
 
-  it("keeps the last started run of each check, and one still running over any that finished", async () => {
-    const at = (name: string, conclusion: string | null, startedAt: string | null) => ({
-      ...run(name, conclusion),
-      startedAt,
-    });
-    const { gh } = fakeGh({
-      checks: [
-        at("gate", "FAILURE", "2026-01-01T00:00:00Z"),
-        at("gate", "SUCCESS", "2026-01-02T00:00:00Z"),
-        at("gate", "FAILURE", "2026-01-01T12:00:00Z"),
-        at("scan", null, null),
-        at("scan", "SUCCESS", "2026-01-02T00:00:00Z"),
-        at("lint", "SUCCESS", "2026-01-02T00:00:00Z"),
-        at("lint", null, null),
-        { ...at("docs", "SUCCESS", null), status: "QUEUED" },
-        at("odd", null, null),
-      ],
-    });
-    expect((await readPull(gh, "example/repo", 7)).checks).toEqual([
-      { name: "gate", conclusion: "SUCCESS" },
-      { name: "scan", conclusion: "" },
-      { name: "lint", conclusion: "" },
-      { name: "docs", conclusion: "" },
-      { name: "odd", conclusion: "" },
-    ]);
-  });
+  // What GitHub's rollup held for real commits: two jobs of one workflow that share a name are both in it, and
+  // when a failed job was rerun, only the new attempt is, in the same check suite.
+  describe("with more than one check of a name", () => {
+    const conclusions = async (...list: unknown[]) =>
+      (await readPull(fakeGh({ checks: list }).gh, "example/repo", 7)).checks.map((c) => c.conclusion);
 
-  it("does not let a run hide a failure from another workflow, event or app", async () => {
-    const later = { startedAt: "2026-01-02T00:00:00Z" };
-    const { gh } = fakeGh({
-      checks: [
-        run("test", "FAILURE", "ci", "pull_request"),
-        { ...run("test", "SUCCESS", "ci", "push"), ...later },
-        { ...run("test", "SUCCESS", "other"), ...later },
-        { ...run("test", "SUCCESS", null), ...later },
-        { ...run("test", null, "ci"), status: "COMPLETED", checkSuite: { app: null, workflowRun: null } },
-      ],
+    it("keeps both of two jobs in one workflow, in either order", async () => {
+      expect(await conclusions(run("test", "FAILURE"), run("test", "SUCCESS"))).toEqual(["FAILURE", "SUCCESS"]);
+      expect(await conclusions(run("test", "SUCCESS"), run("test", "FAILURE"))).toEqual(["SUCCESS", "FAILURE"]);
     });
-    const conclusions = (await readPull(gh, "example/repo", 7)).checks.map((c) => c.conclusion);
-    expect(conclusions).toEqual(["FAILURE", "SUCCESS", "SUCCESS", "SUCCESS", ""]);
-  });
 
-  it("takes the worst result when two runs started together, or a start is unknown", async () => {
-    const pair = async (first: string, second: string, startedAt: string | null = "2026-01-01T00:00:00Z") => {
-      const { gh } = fakeGh({ checks: [run("gate", first), { ...run("gate", second), startedAt }] });
-      return (await readPull(gh, "example/repo", 7)).checks.map((c) => c.conclusion);
-    };
-    expect(await pair("SUCCESS", "FAILURE")).toEqual(["FAILURE"]);
-    expect(await pair("FAILURE", "SUCCESS")).toEqual(["FAILURE"]);
-    expect(await pair("SUCCESS", "SKIPPED")).toEqual(["SKIPPED"]);
-    expect(await pair("SKIPPED", "CANCELLED")).toEqual(["CANCELLED"]);
-    expect(await pair("SUCCESS", "FAILURE", null)).toEqual(["FAILURE"]);
+    it("keeps the jobs of two workflow files, and an app's", async () => {
+      const list = [run("test", "FAILURE", "a.yml"), run("test", "SUCCESS", "b.yml"), run("test", "SUCCESS", null)];
+      expect(await conclusions(...list)).toEqual(["FAILURE", "SUCCESS", "SUCCESS"]);
+    });
+
+    it("adds an app's failed runs that a newer one of the name replaced, and no workflow's", async () => {
+      const failed = (workflowRun: { databaseId: number } | null, name: string) => ({
+        workflowRun,
+        checkRuns: { nodes: [{ name, conclusion: "FAILURE" }] },
+      });
+      const suites = [failed(null, "scan"), failed({ databaseId: 1 }, "rerun")];
+      const { gh, calls } = fakeGh({ checks: [run("scan", "SUCCESS", null), run("rerun", "SUCCESS")], suites });
+      expect((await readPull(gh, "example/repo", 7)).checks).toEqual([
+        { name: "scan", conclusion: "SUCCESS" },
+        { name: "rerun", conclusion: "SUCCESS" },
+        { name: "scan", conclusion: "FAILURE" },
+      ]);
+      expect(calls.find((c) => c[3]?.includes("items:checkSuites("))?.[3]).toContain("checkType:ALL");
+    });
+
+    it("has only the new attempt after a rerun, which counts as running until it completes", async () => {
+      expect(await conclusions(run("test", null))).toEqual([""]);
+      expect(await conclusions({ ...run("test", "FAILURE"), status: "QUEUED" })).toEqual([""]);
+      expect(await conclusions({ ...run("test", null), status: "COMPLETED" })).toEqual([""]);
+      expect(await conclusions(run("test", "SUCCESS"))).toEqual(["SUCCESS"]);
+    });
   });
 
   it("reads the checks past the first hundred", async () => {
