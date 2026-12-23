@@ -8,7 +8,7 @@ import { tmpDir } from "../tmp.js";
 import type { Stage } from "../types.js";
 import { amIDone, type CliProcess, type Io, listPlan, runCli, select, stripEnv, without } from "./am-i-done.js";
 import { doingItWrong } from "./doing-it-wrong.js";
-import { init, SCRIPTS, TEMPLATES } from "./init.js";
+import { init, SCRIPTS, SKILL, TEMPLATES } from "./init.js";
 
 const STAGE = (id: string, command: string, extra = "") =>
   `export default { id: "${id}", description: "${id} stage", command: ${JSON.stringify(command)}${extra} };\n`;
@@ -438,6 +438,24 @@ describe("init", () => {
     const inRepo = io(repo.path);
     await init(["--hooks"], inRepo);
     expect(inRepo.console.text()).toContain("set      git config core.hooksPath .githooks");
+  });
+
+  it("installs the doctor skill when asked, and never overwrites it", async () => {
+    using dir = tmpDir();
+    const installed = join(dir.path, ".claude/skills/am-i-done-doctor/SKILL.md");
+    await init([], io(dir.path));
+    expect(existsSync(installed)).toBe(false);
+
+    const run = io(dir.path);
+    expect(await init(["--skill"], run)).toBe(0);
+    expect(run.console.text()).toContain("created  .claude/skills/am-i-done-doctor/SKILL.md");
+    expect(readFileSync(installed, "utf8")).toBe(readFileSync(join(TEMPLATES, SKILL), "utf8"));
+
+    writeFileSync(installed, "edited\n");
+    const again = io(dir.path);
+    await init(["--skill"], again);
+    expect(again.console.text()).toContain("kept     .claude/skills/am-i-done-doctor/SKILL.md");
+    expect(readFileSync(installed, "utf8")).toBe("edited\n");
   });
 
   it("leaves another hook manager's hooksPath alone, and keeps package.json's indentation", async () => {

@@ -33,7 +33,8 @@ Nothing is left uncovered or excluded to reach it; if a line cannot be covered, 
 - `src/review/`: the merge gate behind `am-i-done review-status`: what a review comment looks like
   (`record.ts`, which `scripts/review-pr.ts` writes with), the verdict (`evaluate.ts`, pure), and reading
   GitHub (`github.ts`). `.github/workflows/review-status.yml` is the template, byte for byte.
-- `templates/`: what `am-i-done init` copies.
+- `templates/`: what `am-i-done init` copies. `templates/skills/` is the doctor skill;
+  `src/doctor-skill.spec.ts` holds every path, heading, command and setting it cites to this tree.
 - `scripts/rules/`, `scripts/stages/`: this repository's own, not shipped. A sample it runs on itself is
   imported from `samples/`, never copied.
 - `samples/`: rules and stages to copy; `samples.spec.ts` holds them to their fixtures and loads the
