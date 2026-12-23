@@ -70,6 +70,24 @@ describe("am-i-done", () => {
     }
   });
 
+  it("tells a stage which test classes the run includes, whatever --only narrows it to", async () => {
+    const show =
+      'export default { id: "show", description: "d", command: async (o) => ({ success: true, warnings: [`has ${JSON.stringify(o.testClasses)}`] }) };\n';
+    const base = "[stages]\nrecommended = false\n[cache]\nskip = false\n";
+    const classes = ["unit", "integration", "e2e"].map((c) => `[tests.${c}]\nfiles = ["${c}/**"]\n`).join("");
+    const shows = async (expected: string, toml: string, args: string[]) => {
+      using dir = project({ "done.toml": toml, "scripts/stages/show.stage.ts": show });
+      const run = io(dir.path);
+      expect(await amIDone(args, run)).toBe(0);
+      expect(run.console.text()).toContain(`has ${expected}\n`);
+    };
+    await shows("undefined", base, ["--only", "show"]);
+    await shows('["unit"]', base + classes, ["--only", "show", "--pre-push"]);
+    await shows('["unit","integration","e2e"]', base + classes, ["--only", "show", "--ci"]);
+    const without = ["--skip", "unit", "--skip", "integration", "--skip", "e2e"];
+    await shows("[]", base + classes, ["--ci", ...without]);
+  });
+
   it("refuses a mode no stage declares, two modes at once, and a core count that is not one", async () => {
     using dir = project();
     await expect(amIDone(["--mode", "pre-psuh"], io(dir.path))).rejects.toThrow(
@@ -93,6 +111,25 @@ describe("am-i-done", () => {
     const run = io(dir.path);
     expect(await amIDone(["--list"], run)).toBe(0);
     expect(run.console.lines[0]).toBe("info left out: third (no third.json)");
+  });
+
+  it("names the test classes a run leaves out, and runs one by name", async () => {
+    using dir = project({
+      "done.toml":
+        "[stages]\nrecommended = false\n[rules]\nrecommended = false\n[cache]\nskip = false\n" +
+        '[tests]\nunit.files = ["src/*.spec.ts"]\nintegration.files = ["it/**"]\n',
+      "src/a.spec.ts": 'import { test } from "bun:test";\ntest("unit ran", () => {});\n',
+      "it/b.spec.ts": 'import { test } from "bun:test";\ntest("integration ran", () => {});\n',
+    });
+    const local = io(dir.path);
+    expect(await amIDone(["-v"], local)).toBe(0);
+    expect(local.console.lines[0]).toBe("info left out: integration (runs in mode ci, or with --only integration)");
+    expect(local.console.text()).toContain("unit ran");
+    expect(local.console.text()).not.toContain("integration ran");
+    const asked = io(dir.path);
+    expect(await amIDone(["-v", "--only", "integration"], asked)).toBe(0);
+    expect(asked.console.text()).toContain("integration ran");
+    expect(asked.console.text()).not.toContain("left out");
   });
 
   it("lists the plan without running it", async () => {

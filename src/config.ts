@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 
 import { z } from "zod";
 
+import { testsSchema } from "./test-classes.js";
 import { citesIssue } from "./waivers.js";
 
 export const CONFIG_FILE = "done.toml";
@@ -92,6 +93,8 @@ const schema = z.strictObject({
       slowRuleMs: z.number().int().nonnegative().default(5000),
     })
     .prefault({}),
+  /** Unit, integration and e2e classes. None configured: `test` runs the whole suite. */
+  tests: testsSchema,
   suppression: z
     .strictObject({
       /** Every waiver (a suppression comment, a skip entry, a `warnUntil`) must cite an issue (`#123` or a URL). */

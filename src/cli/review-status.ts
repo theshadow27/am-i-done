@@ -13,7 +13,8 @@ Says whether a pull request may merge: a passing review of the head commit, the 
 
   --repo <owner/name>   The repository (default: GH_REPO, else the current checkout's)
   --json                Print the verdict as JSON
-  --actions             For the workflow: write state, description and sha to GITHUB_OUTPUT
+  --actions <branch>    For the workflow: write the commit status to GITHUB_OUTPUT (state, description, sha).
+                        It speaks for pull requests into this branch only, and leaves drafts to GitHub
   -h, --help            Show this help
 
 Exit codes: 0 may merge, 1 not yet, 2 usage or configuration, 3 could not be read, 4 a person decides`;
@@ -25,7 +26,7 @@ const DESCRIPTION_MAX = 140;
 const GH_TIMEOUT_MS = 60_000;
 
 /** `am-i-done review-status`. Returns the exit code. */
-export async function reviewStatus(argv: string[], io: Io): Promise<number> {
+export async function reviewStatus(argv: string[], io: Io, gh: Gh = ghIn(io)): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv,
     strict: true,
@@ -33,7 +34,7 @@ export async function reviewStatus(argv: string[], io: Io): Promise<number> {
     options: {
       repo: { type: "string" },
       json: { type: "boolean" },
-      actions: { type: "boolean" },
+      actions: { type: "string" },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -44,20 +45,24 @@ export async function reviewStatus(argv: string[], io: Io): Promise<number> {
   const [number, ...rest] = positionals;
   if (number === undefined || rest.length > 0 || !/^[1-9]\d*$/.test(number))
     throw new Error("review-status takes one pull request number");
+  const statusFor = values.actions;
+  if (statusFor === "") throw new Error("--actions needs the branch that requires the status");
   const { review } = await loadConfig(io.cwd);
   if (review.checks.length === 0)
     throw new Error('done.toml: [review] checks is empty. Name the CI checks a merge needs, such as checks = ["gate"]');
 
   const given = values.repo ?? io.env["GH_REPO"];
   if (given !== undefined && !/^[^/\s]+\/[^/\s]+$/.test(given)) throw new Error("the repository must be owner/name");
-  const gh = ghIn(io);
   let result: Evaluation;
   try {
     const repo = given ?? (await currentRepo(gh));
-    result = evaluate(await readPull(gh, repo, Number(number)), review);
+    result = evaluate(await readPull(gh, repo, Number(number)), {
+      ...review,
+      ...(statusFor === undefined ? {} : { statusFor }),
+    });
   } catch (error) {
     const why = error instanceof Error ? error.message : String(error);
-    if (values.actions) {
+    if (statusFor !== undefined) {
       toActions(io.env, "error", "the pull request could not be read: see the run", undefined, [why]);
       return 0;
     }
@@ -65,7 +70,7 @@ export async function reviewStatus(argv: string[], io: Io): Promise<number> {
     return UNREADABLE;
   }
 
-  if (values.actions) {
+  if (statusFor !== undefined) {
     const { verdict, reasons, headSha } = result;
     const more = reasons.length > 1 ? ` (+${reasons.length - 1} more)` : "";
     const state = { merge: "success", wait: "pending", decide: "failure" }[verdict];

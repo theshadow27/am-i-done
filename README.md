@@ -78,7 +78,7 @@ Stages, in an order derived from what each declares. The built-ins load where th
 | `bun-fmt`     | `bun fmt` (writes locally; `--check` in CI and pre-commit)                     | bunfig.toml has `[fmt]`       |
 | `typecheck`   | `bun check --no-script`                                                        | there is a `tsconfig.json`    |
 | `rules`       | the rule engine (below)                                                        | always                        |
-| `test`        | `bun test`                                                                     | not in `pre-commit`           |
+| `test`        | `bun test`, or a stage per class (see Test classes)                            | not in `pre-commit`           |
 | `fail-first`  | tests the change adds, on the base ref, where they must fail (below)           | opted in; `pre-push`, `ci`    |
 
 A built-in whose tool is missing is left out, and every run says so (`left out: typecheck (no
@@ -127,10 +127,71 @@ never applies in CI. `--no-cache` runs anyway; `[cache] skip = false` turns it o
 With `[cache] specs = true`, the `test` stage runs only the specs whose inputs changed since they
 last passed. A spec's inputs are every project file it imports, transitively (JSON and other data
 included), plus any project-local test preload, Bun's version, the lockfile, `bunfig.toml`,
-`package.json`, `tsconfig.json`, `done.toml`, every `.env*` file and the environment. It cannot see
-a file a spec reads without importing it (a fixture opened with `fs`), which is why it is off by
-default. It never applies in CI, nor when the stage has arguments of its own, nor when
-`bunfig.toml` measures coverage, which needs the whole suite.
+`package.json`, `tsconfig.json`, `done.toml`, every `.env*` file and the environment. A spec
+git ignores is run every time. The cache cannot see a file a spec reads without importing it (a
+fixture opened with `fs`), which is why it is off by default. It never applies in CI, nor when the
+stage has arguments of its own, nor when `bunfig.toml` measures coverage, which needs the whole suite.
+
+### Test classes (opt-in)
+
+Unit specs, specs that run real processes, and end-to-end flows differ in speed and in what they may
+touch. Mixed in one suite, the slow ones slow every local run. Name them in done.toml and each class
+becomes a stage of its own, in place of `test`:
+
+```toml
+[tests.unit]
+files = ["src/**"]                 # spec files only: a helper these globs match is ignored
+exclude = ["**/*.int.spec.ts"]     # what another class claims
+[tests.unit.rules.no-spawn-in-unit-tests]
+helpers = ["src/testing/run.ts", "execa"]  # what else starts processes: files, globs, packages
+
+[tests.integration]
+files = ["**/*.int.spec.ts"]
+
+[tests.e2e]
+files = ["e2e/**"]
+timeout_seconds = 1200
+```
+
+| Class         | Runs                                   | `timeout_seconds` (stage) | `test_timeout_ms` (each test) |
+| ------------- | -------------------------------------- | ------------------------- | ----------------------------- |
+| `unit`        | in every mode, pre-commit included     | 60                        | 5000                          |
+| `integration` | in CI, or locally `--only integration` | 300                       | 30000                         |
+| `e2e`         | in CI, or locally `--only e2e`         | 900                       | 120000                        |
+
+A run that leaves a class out says so (`left out: integration (…)`). `[stages.modes]` changes when a
+class runs, and `[stages] skip`, with its reason, turns one off; `load` and `recommended` do not
+affect them. A stage that names `test` in `after` or `before` then means every class, unless the
+project has a `test` stage of its own, which keeps the name.
+
+- **Nothing goes untested unnoticed.** Every spec file must be in exactly one class. A spec in none or
+  in two, a class that matches no spec, and a run in which Bun ran fewer files than it was given each
+  fail, whichever class is running. The spec files are the ones a bare `bun test` runs: one
+  `.gitignore` hides counts, and one in a dot directory, or kept out by bunfig.toml's `[test] root`
+  or `pathIgnorePatterns` (another runner's), does not.
+- **`no-spawn-in-unit-tests`** flags a unit spec that takes hold of `Bun.spawn`, `Bun.spawnSync`,
+  `Bun.$` or `node:child_process`, or runs `new Worker`, through aliases and namespace imports too.
+  It reads the spec, not what the spec imports: name your own process helpers in `helpers`, a file by
+  its path with the extension, a package by its name. An entry that is neither fails. Like every rule
+  it does not see a file git ignores, and it does not follow a parameter
+  (`({ spawn } = Bun) => …`, `import("bun").then((m) => m.spawn())`).
+- **A rule for one class.** Any rule of yours can set `testClass: "unit"` to see only that class's
+  specs. It fails to load if the class is not configured.
+- **The spec cache** applies to `unit` only. Integration and e2e specs run things they do not import.
+
+**Coverage across classes.** Bun holds `coverageThreshold` against each file, in each `bun test`
+process, and nothing adds the processes up. So:
+
+- With `coverage = true` in bunfig.toml every class is measured alone. When every class passes, no
+  file is below the threshold; but a file that two classes cover only between them fails both, and the
+  failure says that it is the threshold, held against one class.
+- To hold only some classes to it, leave `coverage` out of bunfig.toml and set `coverage = true` on
+  those classes in done.toml. A file that only an unmeasured class loads is then held to nothing, and
+  every measured run warns of it.
+- Where Bun writes a report (`coverageReporter = ["lcov"]`) and more than one class is measured, each
+  writes its own: `coverage/unit/lcov.info`. A `coverageDir` in bunfig.toml overrides that, and each
+  class then writes over the one before.
+- A local run that leaves a class out has not measured the files only that class loads.
 
 ### Fail first (opt-in)
 
@@ -162,7 +223,10 @@ reporter lists here and not on the base, by file and full `describe` path:
   did not load, it is an `it.failing`, which passes by failing, or it has no snapshot to compare
   with there.
 
-It runs in `pre-push` and `ci`, after `test`. What stops it from judging fails it in either mode: a
+It runs in `pre-push` and `ci`, after `test`, or after every test class. A test gets its class's
+`test_timeout_ms` there. Only the classes this run includes are judged: where one is left out, by the
+mode or by `--skip`, what its specs need may be missing, and a test that fails there for that reason
+would look proven. The output names each spec it left for that. What stops it from judging fails it in either mode: a
 base that is not there, a base whose dependencies do not install, a changed spec that does not load
 here. A shallow CI clone has no base: set `fetch-depth: 0` on `actions/checkout`. No changed specs is
 a pass that says so. A changed spec that `bun test` would not run here (outside `[test] root`, under
@@ -366,7 +430,8 @@ for another rule is not blocked by it.
 
 `no-as-any`, `no-ts-ignore`, `no-ts-expect-error` (outside tests), `no-empty-catch`,
 `shell-injection`, `no-import-cycles`, `no-focused-tests`, `no-skipped-tests`, `test-uses-bun-test`,
-`no-raw-temp`, `no-return-before-cleanup`.
+`no-raw-temp`, `no-return-before-cleanup`, and, once `[tests.unit]` is configured,
+`no-spawn-in-unit-tests`.
 Turn them all off with `[rules] recommended = false`, or one with
 `skip = [{ id = "no-as-any", reason = "… (#123)" }]`.
 
@@ -443,6 +508,13 @@ categories = { architecture = "…", conventions = "…", testing = "…", confi
 parser = "auto"                    # for ctx.ast(): the project's typescript, else oxc ("typescript", "oxc")
 slowRuleMs = 5000                  # warn when a rule takes longer than this; 0 turns the warning off
 
+# [tests.unit], [tests.integration], [tests.e2e]: none by default; see Test classes above.
+# files = ["src/**"]               # required
+# exclude = []
+# timeout_seconds = 60             # the stage; 0 disables. integration 300, e2e 900
+# test_timeout_ms = 5000           # each test. integration 30000, e2e 120000
+# coverage = false                 # true: bun test --coverage for this class
+
 [suppression]
 require_issue = true               # every waiver (suppression, skip, warnUntil) cites an issue
 # [[suppression.waive]]            # for a file that cannot carry a comment; see Suppression above
@@ -491,7 +563,7 @@ every commit. It runs typecheck, lint, the architecture rules and the tests.
 - every check in `[review] checks` succeeded, and no other check failed or still running
 - no open review threads, not a draft, and not behind the base branch
 - no GitHub review by someone who can write still requesting changes, and no other open pull request with
-  the same head
+  the same head, whichever branch it is into: a status belongs to the commit, so both would show it
 - each bot in `[review] bots`, if any, has reviewed, and has reviewed the head once changes were requested
 
 A review is a comment that starts like this. `review-pr --post` in this repository writes it:
@@ -518,17 +590,35 @@ app reports under one name, the newest counts, as it does for GitHub's own requi
 Exit codes: 0 may merge, 1 not yet, 2 usage or configuration, 3 could not be read, 4 a person decides.
 
 `am-i-done init --review-gate` installs a workflow that puts the verdict on each pull request as the
-`review-status` commit status. Set `[review] checks`, put your CI workflow's name under `workflow_run`
-and your default branch under `push` (`init` fills it in when the clone knows it), merge it, then require that status on the default branch, from GitHub Actions only, with branches up to date
-and conversations resolved before merging: the status is re-evaluated when the base moves, but not in the same
-instant, and not at all when a thread is reopened. List under `workflow_run` every workflow that reports on pull
-requests: the verdict waits for all checks, and one that finishes last without being listed leaves it pending. Require one CI job that needs
-all the others, not each by name: the names come from the default branch, so a pull request that renames
-a required check cannot pass. It runs the default branch's code, never the
-pull request's. Resolving a thread, a review (not a comment) on a fork's pull request, a check
-reported from outside GitHub Actions, or closing another pull request with the same head triggers nothing: run `gh workflow run review-status.yml -f pr=<n>`. Anyone who can push
-a branch can also write a workflow that sets the status, so it guards against mistakes, not against a
-maintainer.
+`review-status` commit status. To turn it on:
+
+1. Set `[review] checks`. Require one CI job that needs all the others, not each by name: the names come from
+   the default branch, so a pull request that renames a required check cannot pass.
+2. Under `workflow_run`, list your CI workflow and any other that reports on pull requests. The verdict waits
+   for all checks, and one that finishes last without being listed leaves it pending.
+3. Put your default branch under `push`. `init` fills it in when the clone knows it.
+4. Merge it, then require that status on the default branch, from GitHub Actions only, with branches up to date
+   and conversations resolved before merging. The status is re-evaluated when the base moves, but not in the
+   same instant, and not at all when a thread is reopened.
+
+It runs the default branch's code, never the pull request's, and works in a public repository, where GitHub
+blocks `pull_request_target` by default. So nothing tells it that a pull request was pointed at another branch or
+became ready. A status stays on its commit, so only a pull request into the default branch can get a
+success: do not require the status on any other. A draft can get one, and GitHub still does not merge a draft.
+
+A pull request from a fork has no status, and is blocked, until its CI runs. For a first-time contributor,
+CI needs your approval to run. These trigger nothing: resolving a thread, a review (not a comment) on a
+fork's pull request, a check reported from outside GitHub Actions, closing another pull request with the same head,
+and reopening one if your CI leaves out `reopened`, one of the default `pull_request` types. After one, run
+`gh workflow run review-status.yml -f pr=<n>`.
+
+After pointing a pull request at the default branch, start a new CI run before anything else: merge the default
+branch into it, push another commit, or, if your CI runs on `reopened`, close and reopen it. That run reaches the
+gate by itself. Rerunning the old one is not enough: a rerun tests the same merge commit again, with the old base,
+and the gate cannot tell those checks from new ones.
+
+Anyone who can push a branch can also write a workflow that sets the status, so it guards against mistakes, not
+against a maintainer.
 
 **CI.**
 

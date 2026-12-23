@@ -1,0 +1,23 @@
+// @expect 2
+// A spy is replaced through its own variable, not through another of the same name.
+import { it, spyOn } from "bun:test";
+
+it("replaces its spy", () => {
+  const spy = spyOn(Bun, "spawn");
+  spy.mockImplementation(() => {});
+});
+
+it("starts a process", () => {
+  const spy = spyOn(Bun, "spawn");
+  spy(["ls"]);
+});
+
+function standIn() {
+  const s = { mockImplementation() {} };
+  s.mockImplementation(() => {});
+}
+
+it("starts one too", () => {
+  const s = spyOn(Bun, "spawn");
+  s(["ls"]);
+});

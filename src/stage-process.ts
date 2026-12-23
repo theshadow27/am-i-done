@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 
 import { consoleLogger } from "./log.js";
-import type { Context, Logger, Stage, StageResult } from "./types.js";
+import type { Context, Logger, Stage, StageOptions, StageResult } from "./types.js";
 
 /**
  * Where a function stage runs: a `bun` process of its own, started by the runner like any command.
@@ -22,6 +22,7 @@ export interface StageCall {
   root: string;
   context: Context;
   mode: string;
+  testClasses?: StageOptions["testClasses"];
   verbose: boolean;
   /** Where to write the {@link StageResult}, as JSON. */
   result: string;
@@ -53,6 +54,7 @@ export async function runStageCall(json: string, logger: Logger = consoleLogger)
     signal: new AbortController().signal,
     context: call.context,
     mode: call.mode,
+    testClasses: call.testClasses,
     verbose: call.verbose,
     failOnOutput: stage?.failOnOutput ?? [],
   };

@@ -143,6 +143,34 @@ describe("the test stage", () => {
     expect(plain.output).not.toContain("spec cache");
   });
 
+  it("runs a spec git ignores every time, as bun test would", async () => {
+    using dir = project({
+      ".gitignore": "ignored/\n.am-i-done/\n",
+      "ignored/i.spec.ts": 'import { expect, it } from "bun:test";\nit("i", () => expect(1).toBe(2));\n',
+    });
+    Bun.spawnSync(["git", "init", "-q"], { cwd: dir.path, env });
+    expect(await run(dir.path)).toMatchObject({ success: false, error: "exit code 1" });
+    planSpecs(dir.path, ".am-i-done", env).recordPass();
+    const { stale, fresh } = planSpecs(dir.path, ".am-i-done", env);
+    expect({ stale, fresh }).toEqual({ stale: ["ignored/i.spec.ts"], fresh: ["src/a.spec.ts", "src/b.spec.ts"] });
+  });
+
+  it("sits out a suite with a spec Bun would ignore by name", async () => {
+    using dir = project({ "src/loud.spec.TS": 'import { it } from "bun:test";\nit("loud", () => {});\n' });
+    const { output } = await run(dir.path);
+    expect(output).toContain("across 3 files.");
+    expect(output).toContain("spec cache off: Bun runs src/loud.spec.TS only in a run of every spec");
+  });
+
+  it("fails, and remembers nothing, when Bun passes over a spec it was given", async () => {
+    using dir = project({ "src/b.spec.ts": "process.exit(0);\n" });
+    for (const _ of [1, 2])
+      expect(await run(dir.path)).toMatchObject({
+        success: false,
+        error: expect.stringMatching(/^bun test ran an unknown number of the 2 spec files it was given/),
+      });
+  });
+
   it("fails when there are no specs at all", async () => {
     using dir = project({ "src/a.spec.ts": null, "src/b.spec.ts": null });
     expect(await run(dir.path)).toEqual({ success: false, error: "no specs found" });

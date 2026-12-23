@@ -4,20 +4,13 @@ import { join } from "node:path";
 
 import { amIDone } from "./cli/am-i-done.js";
 import { parseConfig } from "./config.js";
-import {
-  addedCases,
-  changedSpecs,
-  didNotLoad,
-  failingLines,
-  resultOf,
-  runFailFirst,
-  type Verdict,
-} from "./fail-first.js";
+import { addedCases, changedSpecs, failingLines, resultOf, runFailFirst, type Verdict } from "./fail-first.js";
 import { gitIn } from "./fingerprint.js";
 import { parseJunit } from "./junit.js";
 import { sweepScratchTrees } from "./scratch-tree.js";
 import { stageArgv } from "./stage-process.js";
 import failFirst from "./stages/builtin/fail-first.stage.js";
+import type { TestClass } from "./test-classes.js";
 import { recordingLogger } from "./testing.js";
 import { sweepDeadTmpRoots, tmpDir, tmpScope } from "./tmp.js";
 
@@ -241,6 +234,42 @@ describe("the stage, as the gate runs it", () => {
     expect(await failFirst.enabled(off.path)).toBe("opt-in: [stages.fail-first] enabled = true");
   });
 
+  it("gives a test the time its class does, and leaves alone a class that is not in the run", async () => {
+    const root = repo({
+      "done.toml": `[tests.unit]
+files = ["a.spec.ts"]
+[tests.integration]
+files = ["b.spec.ts"]
+test_timeout_ms = 50
+[tests.e2e]
+files = ["c.spec.ts"]
+`,
+      "work.ts": "export const work = () => Bun.sleep(300);\n",
+    });
+    const spec = `${BUN}import { work } from "./work";\nit("works in time", async () => { await work(); });\n`;
+    write(root, { "work.ts": "export const work = () => {};\n", "a.spec.ts": spec, "b.spec.ts": spec });
+    // Loading it is enough to need what is not here.
+    write(root, { "c.spec.ts": 'throw new Error("no server");\n' });
+    const run = (testClasses: readonly TestClass[]) => runFailFirst({ ...options(root), testClasses }, config());
+    const left = "c.spec.ts changed, but this run leaves out its class (e2e), so it was not checked";
+    const { output, warnings } = await run(["unit", "integration"]);
+    expect(output).toContain("1 passed there: passes without the change\n  a.spec.ts:3 works in time\n");
+    expect(output).toContain("1 failed there, as it should\n  b.spec.ts:3 works in time");
+    expect(output).toEndWith(left);
+    expect(warnings?.at(-1)).toBe(left);
+
+    for (const path of ["a.spec.ts", "b.spec.ts"]) rmSync(join(root, path));
+    const none = (ran: string) => ({
+      success: true,
+      output: expect.stringMatching(
+        new RegExp(`^no specs added .* in the test classes this run includes \\(${ran}\\)\nc\\.spec\\.ts changed`),
+      ),
+      warnings: [left],
+    });
+    expect(await run(["unit"])).toEqual(none("unit"));
+    expect(await run([])).toEqual(none("none"));
+  });
+
   it("says so when no spec changed", async () => {
     expect(await runFailFirst(options(repo({ "a.spec.ts": "" })), config())).toEqual({
       success: true,
@@ -312,6 +341,10 @@ describe("a changed spec that is not Bun's to run", () => {
     const alone = await runFailFirst(options(root), config());
     expect(alone.success).toBe(true);
     for (const path of theirs) expect(alone.output).toContain(`${path} changed, but bun test does not run it here`);
+    write(root, { "src/loud.spec.TS": `${BUN}it("loud", () => {});\n` });
+    expect((await runFailFirst(options(root), config())).output).toContain(
+      "src/loud.spec.TS changed, but Bun runs nothing when given a path with its extension in capitals: rename it",
+    );
     // A path that contains theirs, and is Bun's to run: this one does need the base.
     write(root, { "src/e2e/x.spec.ts": `${BUN}it("ours", () => {});\n` });
     expect((await runFailFirst(options(root), config())).error).toContain("could not be installed");
@@ -611,16 +644,6 @@ describe("resultOf", () => {
     expect(resultOf([verdict("missing")], [], "main", "report").warnings?.[0]).toContain("1 not found there");
     expect(many.warnings).toHaveLength(12);
     expect(many.warnings?.at(-1)).toBe("and 2 more that pass without the change (--verbose)");
-  });
-});
-
-describe("didNotLoad", () => {
-  it("takes an error for the file whose heading it is under", () => {
-    const error = "# Unhandled error between tests\n---\nerror: no\n---";
-    expect(didNotLoad("a.spec.ts", `\na.spec.ts:\nprinted\n\n${error}\n\nsrc/a.spec.ts:\n`)).toBe(true);
-    expect(didNotLoad("a.spec.ts", `\n::group::a.spec.ts:\n\n${error}\n\n::endgroup::\n`)).toBe(true);
-    expect(didNotLoad("a.spec.ts", `\na.spec.ts:\n\nsrc/a.spec.ts:\n\n${error}\n`)).toBe(false);
-    expect(didNotLoad("a.spec.ts", `\nsrc/a.spec.ts:\n\n${error}\n`)).toBe(false);
   });
 });
 

@@ -91,7 +91,7 @@ export async function init(argv: string[], io: Io): Promise<number> {
     report.push(
       "  to do    name the required checks in done.toml: [review] checks = [...]",
       "  to do    put your CI workflow's name under workflow_run in review-status.yml",
-      "  to do    once it is on the default branch, require the review-status status there",
+      "  to do    once it is on the default branch, require the review-status status there, and nowhere else",
     );
   }
   if (values.skill) place(SKILL, `.claude/${SKILL}`);

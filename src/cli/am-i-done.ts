@@ -8,7 +8,8 @@ import { detectContext } from "../context.js";
 import { gitIn } from "../fingerprint.js";
 import { consoleLogger, PLAIN, runOutput, styleFor } from "../log.js";
 import { type PlannedStage, type RunOptions, runStages } from "../runner.js";
-import { planStages } from "../stages/load.js";
+import { BUILTIN_DIR, planStages } from "../stages/load.js";
+import { configuredClasses } from "../test-classes.js";
 import { today } from "../today.js";
 import type { Context, Logger } from "../types.js";
 
@@ -77,7 +78,8 @@ export async function amIDone(argv: string[], io: Io): Promise<number> {
   ];
   if (named.length > 1) throw new Error(`one mode at a time: ${named.join(", ")}`);
   const mode = named[0] ?? (context === "ci" ? "ci" : "default");
-  const { plan, all, absent } = await planStages(config, mode);
+  const requested = values.only ?? values.from;
+  const { plan, all, absent } = await planStages(config, mode, BUILTIN_DIR, requested);
   const modes = new Set([...BUILT_IN_MODES, ...all.flatMap((s) => s.modes ?? [])]);
   if (!modes.has(mode)) throw new Error(`no stage declares mode "${mode}". Modes: ${[...modes].sort().join(", ")}`);
   for (const { id, why } of absent) io.console.info(`left out: ${id} (${why})`);
@@ -95,8 +97,11 @@ export async function amIDone(argv: string[], io: Io): Promise<number> {
     return 0;
   }
   const out = runOutput(context, join(config.root, config.run.out_dir), io.console);
+  const classes = configuredClasses(config.tests);
+  const inRun = (id: string) => plan.some((p) => p.stage.id === id) && !skipped.includes(id);
   const report = await runStages(selected, {
     ...runOptions(config, values, io, context, mode),
+    ...(classes.length > 0 ? { testClasses: classes.filter(inRun) } : {}),
     log: out.log,
     progress: out.progress,
   });

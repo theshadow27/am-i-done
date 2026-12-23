@@ -1,0 +1,10 @@
+// @expect 5
+import { Worker as Thread, isMainThread } from "node:worker_threads";
+import * as threads from "worker_threads";
+
+new Worker("./w.ts");
+new globalThis.Worker("./w.ts");
+new Thread("./w.ts");
+new threads.Worker("./w.ts");
+const W = Worker;
+new W("./w.ts");

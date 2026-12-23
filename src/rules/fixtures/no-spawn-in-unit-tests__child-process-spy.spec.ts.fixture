@@ -1,0 +1,8 @@
+// @expect 1
+// The import is the finding, replaced or not: a mock of the module needs no import of it.
+import * as childProcess from "node:child_process";
+import { mock, spyOn } from "bun:test";
+
+mock.module("node:child_process", () => ({ spawn: mock() }));
+spyOn(childProcess, "spawn").mockImplementation(() => fake);
+spyOn(childProcess, "exec");

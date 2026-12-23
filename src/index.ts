@@ -21,4 +21,5 @@ export type {
   StageOptions,
   StageResult,
 } from "./types.js";
+export type { TestClass, TestsConfig } from "./test-classes.js";
 export type { WarnUntil } from "./waivers.js";
