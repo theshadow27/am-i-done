@@ -2,12 +2,12 @@ import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, statSyn
 import { join } from "node:path";
 
 import { discoverSpecs, reading, unreadable } from "./discover-specs.js";
-import { dotenvLines, envLines, fileHash, type Git, gitIn, sha } from "./fingerprint.js";
+import { dotenvLines, envLines, fileHash, type Git, gitIn, placeInRepository, sha } from "./fingerprint.js";
 
 /**
  * The local skip: a run whose whole state matches a recent pass is not run again.
  *
- * The state is more than the source. A recorded pass is keyed on HEAD and the working tree's
+ * The state is more than the source. A recorded pass is keyed on HEAD and the whole repository's
  * difference from it (tracked and untracked files git does not ignore, submodules too), the specs
  * git does not see (`bun test` runs an ignored one all the same), Bun's version, the OS and time
  * zone, the context and mode, what `bun install` resolved, every root `.env*` file, the caller's
@@ -44,12 +44,17 @@ function onDisk(root: string, path: string): string {
  * ignore, with a hash of what is on disk now, and the same for each changed submodule. Read from
  * `git status`, which writes nothing (a scratch-index `git add` would put every untracked file into
  * the object store on every run).
+ *
+ * It is the whole repository's, wherever in it `git` runs: a project below the top imports from the
+ * packages beside it and shares their lockfile. git names these paths from the top. `beside` leaves
+ * out the files below that path.
  */
-export function worktreeState(git: Git, root: string): string | undefined {
+export function worktreeState(git: Git, beside?: string): string | undefined {
+  const top = placeInRepository(git)?.top;
   const status = git.run(["status", "--porcelain=v2", "-z", "--untracked-files=all", "--no-renames"], {
     GIT_OPTIONAL_LOCKS: "0",
   });
-  if (status === undefined) return undefined;
+  if (top === undefined || status === undefined) return undefined;
   const lines = status
     .split("\0")
     .filter(Boolean)
@@ -57,11 +62,19 @@ export function worktreeState(git: Git, root: string): string | undefined {
       const fields = entry.split(" ");
       const path = fields.slice(FIELDS_BEFORE_PATH[fields[0] as string] ?? 1).join(" ");
       const submodule = fields[0] !== "?" && fields[2]?.startsWith("S") === true;
-      const inner = submodule ? (worktreeState(gitIn(join(root, path)), join(root, path)) ?? "unreadable") : "";
-      return `${fields.slice(0, 2).join(" ")} ${path}=${submodule ? inner : onDisk(root, path)}`;
-    });
+      return { path, submodule, change: fields.slice(0, 2).join(" ") };
+    })
+    .filter(({ path }) => beside === undefined || !path.startsWith(beside))
+    .map(
+      ({ path, submodule, change }) =>
+        `${change} ${path}=${submodule ? submoduleState(join(top, path)) : onDisk(top, path)}`,
+    );
   return sha([`head=${git.run(["rev-parse", "--verify", "-q", "HEAD"]) ?? "none"}`, ...lines.sort()].join("\n"));
 }
+
+/** In a submodule that is not checked out, git would answer for the repository around it. */
+const submoduleState = (path: string): string =>
+  (existsSync(join(path, ".git")) ? worktreeState(gitIn(path)) : undefined) ?? "unreadable";
 
 /**
  * The specs `bun test` runs whose content {@link worktreeState} does not hold, as `path=hash`: one
@@ -92,6 +105,12 @@ export function nodeModulesFingerprint(root: string): string {
   return sha([...names, "--", ...listing(join(nm, ".bun"))].join("\n"));
 }
 
+/** The project's directory and those above it up to the repository's top: a workspace installs into the top one. */
+function withParents({ top, prefix }: { top: string; prefix: string }): string[] {
+  const names = prefix.split("/").filter(Boolean);
+  return [top, ...names.map((_, i) => join(top, ...names.slice(0, i + 1)))];
+}
+
 export interface StateInput {
   context: string;
   mode: string;
@@ -101,9 +120,14 @@ export interface StateInput {
 
 /** The key a pass is recorded under, or `undefined` when the tree cannot be read (so the run goes ahead). */
 export function stateKey(root: string, git: Git, input: StateInput): string | undefined {
-  const tree = worktreeState(git, root);
-  if (tree === undefined) return undefined;
+  const place = placeInRepository(git);
+  const tree = worktreeState(git);
+  if (place === undefined || tree === undefined) return undefined;
+  // A project in a folder the repository around it ignores: git reports no change to any of it.
+  if (place.prefix !== "" && git.run(["check-ignore", "-q", "."]) !== undefined) return undefined;
   const parts = [
+    // Several projects may share a repository, and with it the file the passes are in.
+    `project=${place.prefix}`,
     `tree=${tree}`,
     `specs=${sha(unseenSpecs(git, root).join("\n"))}`,
     `bun=${Bun.version}`,
@@ -111,7 +135,7 @@ export function stateKey(root: string, git: Git, input: StateInput): string | un
     `tz=${Intl.DateTimeFormat().resolvedOptions().timeZone}`,
     `context=${input.context}`,
     `mode=${input.mode}`,
-    `node_modules=${nodeModulesFingerprint(root)}`,
+    `node_modules=${withParents(place).map(nodeModulesFingerprint).join(" ")}`,
     `dotenv=${sha(dotenvLines(root).join("\n"))}`,
     `env=${sha(envLines(input.env).join("\0"))}`,
     `date=${input.today}`,

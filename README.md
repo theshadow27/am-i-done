@@ -118,11 +118,13 @@ fails. A passing run costs a few lines of context.
 ### The local skip
 
 A local rerun of a state that passed in the last hour is skipped. The state is HEAD and every
-changed or untracked file git does not ignore (read from `git status`, so nothing is written to the
-repository), every spec `bun test` runs although git ignores it, Bun's version, the OS and time zone,
-what `bun install` resolved, every `.env*` file, the environment and the date, so any change runs the
-gate again. Other ignored files are not part of it: after changing one a stage reads, use
-`--no-cache`. It never applies in CI. `--no-cache` runs anyway; `[cache] skip = false` turns it off.
+changed or untracked file of the repository that git does not ignore (read from `git status`, so
+nothing is written to it), also where done.toml is in a folder of it; every spec `bun test` runs
+although git ignores it, Bun's version, the OS and time zone, what `bun install` resolved, every
+`.env*` file, the environment and the date, so any change runs the gate again. Other ignored files
+are not part of it: after changing one a stage reads, use `--no-cache`. A project in a folder that
+its repository ignores is never skipped, nor is a run in CI. `--no-cache` runs anyway;
+`[cache] skip = false` turns it off.
 
 ### The spec cache (opt-in)
 

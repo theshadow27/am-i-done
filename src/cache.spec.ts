@@ -34,15 +34,15 @@ describe("worktreeState", () => {
     git.run(["add", "a.ts"]);
     git.run(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "a"]);
     const stored = objects(dir.path);
-    const seen = [worktreeState(git, dir.path)];
+    const seen = [worktreeState(git)];
     writeFileSync(join(dir.path, "b.ts"), "x".repeat(100_000));
-    seen.push(worktreeState(git, dir.path));
+    seen.push(worktreeState(git));
     writeFileSync(join(dir.path, "b.ts"), "y".repeat(100_000));
-    seen.push(worktreeState(git, dir.path));
+    seen.push(worktreeState(git));
     writeFileSync(join(dir.path, "a.ts"), "2");
-    seen.push(worktreeState(git, dir.path));
+    seen.push(worktreeState(git));
     rmSync(join(dir.path, "a.ts"));
-    seen.push(worktreeState(git, dir.path));
+    seen.push(worktreeState(git));
     expect(new Set(seen).size).toBe(5);
     expect(objects(dir.path)).toBe(stored);
     expect(git.run(["diff", "--cached", "--name-only"])).toBe("");
@@ -59,9 +59,14 @@ describe("worktreeState", () => {
     inner.run(["add", "."]);
     inner.run(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "s"]);
     git.run(["add", "sub"]);
-    const before = worktreeState(git, dir.path);
+    const before = worktreeState(git);
     writeFileSync(join(sub, "s.ts"), "2");
-    expect(worktreeState(git, dir.path)).not.toBe(before);
+    const changed = worktreeState(git);
+    expect(changed).not.toBe(before);
+    // Without its own .git, git in there would answer for the repository around it, without end.
+    rmSync(join(sub, ".git"), { recursive: true });
+    git.run(["update-index", "--cacheinfo", `160000,${"1".repeat(40)},sub`]);
+    expect(worktreeState(git)).toBeDefined();
   });
 
   it("reads past an untracked link to a directory or to itself, and a repository inside this one", () => {
@@ -72,15 +77,15 @@ describe("worktreeState", () => {
     writeFileSync(join(dir.path, "nested", "a.ts"), "1");
     symlinkSync("loop", join(dir.path, "loop"));
     symlinkSync("nested", join(dir.path, "link"));
-    const before = worktreeState(git, dir.path);
+    const before = worktreeState(git);
     rmSync(join(dir.path, "link"));
     symlinkSync(".git", join(dir.path, "link"));
-    expect(new Set([undefined, before, worktreeState(git, dir.path)]).size).toBe(3);
+    expect(new Set([undefined, before, worktreeState(git)]).size).toBe(3);
   });
 
   it("is undefined outside a repository", () => {
     using dir = tmpDir();
-    expect(worktreeState(gitIn(dir.path), dir.path)).toBeUndefined();
+    expect(worktreeState(gitIn(dir.path))).toBeUndefined();
   });
 });
 
@@ -142,6 +147,30 @@ describe("stateKey", () => {
     // Bun fails on a spec it may not read, so the state must be readable for that run to happen.
     chmodSync(join(dir.path, "a.local.spec.ts"), 0);
     expect(key()).toBeDefined();
+  });
+
+  it("tells projects of one repository apart, and sees an install above one", () => {
+    const { dir, git } = repo();
+    using _ = dir;
+    const at = (name: string) => {
+      const path = join(dir.path, name);
+      mkdirSync(path, { recursive: true });
+      return () => stateKey(path, gitIn(path), input);
+    };
+    const [a, b] = [at("packages/a"), at("packages/b")];
+    const before = a();
+    expect(new Set([before, b(), stateKey(dir.path, git, input)]).size).toBe(3);
+    mkdirSync(join(dir.path, "node_modules/dep"), { recursive: true });
+    expect(a()).not.toBe(before);
+  });
+
+  it("is undefined for a project the repository around it ignores", () => {
+    const { dir } = repo();
+    using _ = dir;
+    writeFileSync(join(dir.path, ".gitignore"), "scratch/\n");
+    const path = join(dir.path, "scratch/project");
+    mkdirSync(path, { recursive: true });
+    expect(stateKey(path, gitIn(path), input)).toBeUndefined();
   });
 
   it("is undefined when the tree cannot be read", () => {

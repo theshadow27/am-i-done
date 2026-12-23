@@ -10,7 +10,7 @@ import { amIDone, type CliProcess, type Io, listPlan, runCli, select, stripEnv, 
 import { doingItWrong } from "./doing-it-wrong.js";
 import { init, SCRIPTS, TEMPLATES } from "./init.js";
 
-const STAGE = (id: string, command: string, extra = "") =>
+const STAGE = (id: string, command: string | string[], extra = "") =>
   `export default { id: "${id}", description: "${id} stage", command: ${JSON.stringify(command)}${extra} };\n`;
 
 /** A project with no built-ins, two local stages and one local rule. */
@@ -477,6 +477,37 @@ describe("am-i-done's local skip", () => {
     const ci = io(dir.path, { CI: "true" });
     await amIDone([], ci);
     expect(ci.console.text()).not.toContain("exact state passed");
+  });
+
+  it("sees every edit in the repository from a project below its top", async () => {
+    using dir = project();
+    const root = join(dir.path, "packages/app");
+    const put = (path: string, text: string) => {
+      mkdirSync(join(dir.path, path, ".."), { recursive: true });
+      writeFileSync(join(dir.path, path), text);
+    };
+    const git = (...args: string[]) =>
+      Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: dir.path });
+    put("packages/app/done.toml", "[stages]\nrecommended = false\n[rules]\nrecommended = false\n");
+    put("packages/app/scripts/stages/only.stage.ts", STAGE("only", ["sh", "-c", "! grep -rq 'BA[D]' ../.."]));
+    const files = ["packages/app/src/a.ts", "packages/lib/b.ts", "bun.lock", "packages/app/src/two words é.ts"];
+    for (const path of files) put(path, "committed");
+    git("init", "-q");
+    git("add", ".");
+    git("commit", "-qm", "all");
+    const gate = async () => {
+      const run = io(root);
+      const code = await amIDone([], run);
+      return run.console.text().includes("exact state passed") ? "skipped" : code;
+    };
+    for (const path of [...files, "packages/app/src/new ü.ts", "packages/lib/new.ts"]) {
+      // The first edit makes it a changed file; the second changes nothing git status prints.
+      put(path, "good");
+      expect([path, await gate(), await gate()]).toEqual([path, 0, "skipped"]);
+      put(path, "BAD");
+      expect([path, await gate()]).toEqual([path, 1]);
+      put(path, "good again");
+    }
   });
 
   it("does not record a pass whose stages changed the tree", async () => {

@@ -46,6 +46,12 @@ behaviour.
   socket, throws, also through a helper or a dependency.
 - Fixed: after a pass, a change to a spec that git ignores did not count as a change, so the next local run
   said "this exact state passed" without running it.
+- Fixed: where done.toml is below the repository's top (a package in a monorepo), a local run could say "this
+  exact state passed" of code that fails. Three ways led there. After a pass with uncommitted changes, a second
+  edit to a file that was already changed or untracked was not seen. On the same commit, a pass of one project
+  counted for another in the repository. And in a folder that git ignores, no edit was seen. All of the
+  repository now counts, an install above the project too; a project in an ignored folder is not skipped.
+  `--no-cache` and CI were not affected.
 - Fixed: a local run crashed (`EISDIR`) in a repository with an untracked link to a directory, or an untracked
   repository inside it.
 

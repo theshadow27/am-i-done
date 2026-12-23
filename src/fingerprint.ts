@@ -52,3 +52,12 @@ export function gitIn(root: string): Git {
     },
   };
 }
+
+/**
+ * Where a project is in its repository: the repository's top, and the project's path below it with a
+ * slash at the end, empty at the top itself. `undefined` outside a repository.
+ */
+export function placeInRepository(git: Git): { top: string; prefix: string } | undefined {
+  const [top, prefix = ""] = git.run(["rev-parse", "--show-toplevel", "--show-prefix"])?.split("\n") ?? [];
+  return top === undefined ? undefined : { top, prefix };
+}
