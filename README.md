@@ -39,9 +39,10 @@ bun run am-i-done
 package.json scripts, a `.gitignore` entry and (with `--hooks`) git hooks. It never overwrites a file
 that exists.
 
-The `am-i-done` script it adds is `bun install --frozen-lockfile --silent && am-i-done`. A fresh
+The `am-i-done` script it adds is `bun install --frozen-lockfile --no-summary && am-i-done`. A fresh
 checkout or worktree has no `node_modules`, so it has no `am-i-done` binary until it installs. With
-nothing to install, that install returns in milliseconds.
+nothing to install, that install returns in milliseconds. When package.json and `bun.lock` disagree it
+fails there, and names the dependency that changed.
 
 ## Reviewing a pull request
 

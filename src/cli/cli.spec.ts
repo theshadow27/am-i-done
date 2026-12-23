@@ -339,6 +339,14 @@ describe("doing-it-wrong", () => {
 });
 
 describe("init", () => {
+  it("this repository's own gate installs first, as the script init writes does", () => {
+    const { scripts } = JSON.parse(readFileSync(join(import.meta.dir, "../../package.json"), "utf8")) as {
+      scripts: Record<string, string>;
+    };
+    const install = SCRIPTS["am-i-done"].replace(/am-i-done$/, "");
+    expect(scripts["am-i-done"]).toBe(`${install}bun bin/am-i-done.ts`);
+  });
+
   it("prints help", async () => {
     const run = io("/");
     expect(await init(["--help"], run)).toBe(0);

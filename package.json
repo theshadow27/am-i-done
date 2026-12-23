@@ -51,7 +51,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "am-i-done": "bun bin/am-i-done.ts",
+    "am-i-done": "bun install --frozen-lockfile --no-summary && bun bin/am-i-done.ts",
     "doing-it-wrong": "bun bin/doing-it-wrong.ts",
     "typecheck": "bun check --no-script",
     "lint": "bun lint --no-script --fix --max-warnings 0 && bun fmt --no-script",
