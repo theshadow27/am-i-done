@@ -1,0 +1,9 @@
+# @expect 2
+# @path .github/workflows/a.yml
+jobs:
+  a:
+    steps:
+      - { run: npm install -g tool@1.2.3 }
+      - { run: npm install -g tool }
+      - { name: a, uses: actions/checkout@v4 }
+      - { uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 } # v4.4.0

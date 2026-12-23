@@ -19,8 +19,21 @@ describe("workflows-are-pinned", () => {
 
   it("points at the line a violation starts on", async () => {
     const found = await testRule(rule, {
-      ".github/workflows/a.yml": "steps:\n  - uses: a/b@v1\n  - run: |\n      npm i \\\n        -g x\n",
+      ".github/workflows/a.yml": [
+        "steps:",
+        "  # - uses: a/b@v1",
+        "  - uses: a/b@v1",
+        "  - uses: a/b@v1",
+        "  - run: |",
+        "      npm i \\",
+        "        -g x",
+        "  - run: >",
+        "      echo ok &&",
+        "      npm i -g",
+        "      y",
+        '  - run: "npm i\\t-g z"',
+      ].join("\n"),
     });
-    expect(found.map((v) => `${v.line}:${v.column}`)).toEqual(["2:5", "4:1"]);
+    expect(found.map((v) => `${v.line}:${v.column}`)).toEqual(["3:11", "4:11", "6:7", "9:7", "1:1"]);
   });
 });

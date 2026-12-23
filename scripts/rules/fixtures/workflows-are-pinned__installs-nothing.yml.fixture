@@ -1,0 +1,9 @@
+# @expect 0
+# @path .github/workflows/a.yml
+jobs:
+  a:
+    steps:
+      - run: npm ls -g && npm root -g && npm uninstall -g tool
+      - run: cd "$(npm root -g)/npm" && npm install
+      - run: npm run build -- -g
+      - run: git log -g

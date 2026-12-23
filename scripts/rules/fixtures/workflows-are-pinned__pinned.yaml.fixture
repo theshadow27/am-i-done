@@ -17,5 +17,4 @@ jobs:
           npm install -g "$RUNNER_TEMP/npm.tgz"
           npm install -g ${{ runner.temp }}/npm.tgz ./tool.tgz
           bun add --global @example/tool@1.2.3-rc.1 other@4.5.6
-          bun run add -g
           echo the reason it uses npm

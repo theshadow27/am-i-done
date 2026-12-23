@@ -1,0 +1,11 @@
+# @expect 6
+# @path .github/workflows/a.yml
+jobs:
+  a:
+    steps:
+      - run: npm update -g
+      - run: npm up -g npm
+      - run: npm upgrade -g npm@12.2.3
+      - run: npm in -g npm
+      - run: npm isntall -g npm
+      - run: npm install-test -g npm

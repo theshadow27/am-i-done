@@ -1,0 +1,10 @@
+# @expect 2
+# @path .github/workflows/a.yml
+jobs:
+  a:
+    steps:
+      - run: npm install -g tool@1.2.3 --registry https://registry.npmjs.org
+      - run: npm install -g --loglevel=error tool@1.2.3
+      - run: npm install -g tool --registry https://registry.npmjs.org
+      # Not readable as pinned: the rule asks for --loglevel=error.
+      - run: npm install -g tool@1.2.3 --loglevel error

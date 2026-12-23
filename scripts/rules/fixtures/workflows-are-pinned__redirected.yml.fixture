@@ -1,0 +1,9 @@
+# @expect 1
+# @path .github/workflows/a.yml
+jobs:
+  a:
+    steps:
+      - run: npm install -g tool@1.2.3 2>&1
+      - run: npm install -g tool@1.2.3 > log.txt
+      - run: npm install -g tool@1.2.3 &>> log.txt
+      - run: npm install -g tool > log.txt 2>&1

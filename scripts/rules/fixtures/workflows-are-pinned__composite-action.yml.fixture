@@ -1,0 +1,10 @@
+# @expect 2
+# @path .github/actions/setup/action.yml
+name: setup
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v4
+    - uses: actions/cache@11d5960a326750d5838078e36cf38b85af677262 # v4.3.0
+    - shell: bash
+      run: npm install -g tool

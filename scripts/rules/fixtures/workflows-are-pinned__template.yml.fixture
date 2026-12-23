@@ -1,0 +1,8 @@
+# @expect 2
+# @path templates/workflows/ci.yml
+jobs:
+  a:
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - run: bun add -g tool

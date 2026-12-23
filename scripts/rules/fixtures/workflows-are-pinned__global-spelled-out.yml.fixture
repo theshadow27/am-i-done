@@ -1,0 +1,10 @@
+# @expect 4
+# @path .github/workflows/a.yml
+jobs:
+  a:
+    steps:
+      - run: npm install --global=true npm@latest
+      - run: npm install --location=global npm
+      - run: npm install --location global npm
+      - run: npm install -fg npm
+      - run: npm install --global=true npm@12.2.3
