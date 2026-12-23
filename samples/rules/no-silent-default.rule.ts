@@ -29,11 +29,15 @@ const COMPOUND_ARITHMETIC: ReadonlySet<string> = new Set(["+=", "-=", "*=", "/="
 const COMPARISON: ReadonlySet<string> = new Set(["==", "===", "!=", "!==", "<", "<=", ">", ">="]);
 const UNARY_ARITHMETIC: ReadonlySet<string> = new Set(["+", "-", "~"]);
 const CONVERTERS: ReadonlySet<string> = new Set(["Number", "String", "Boolean", "BigInt", "parseInt", "parseFloat"]);
-const WRAPPERS: ReadonlySet<string> = new Set([
+/** `x as T`, `x satisfies T`, `x!` and `<T>x`: gone when the code runs. */
+const ASSERTIONS: ReadonlySet<string> = new Set([
   "TSAsExpression",
   "TSSatisfiesExpression",
   "TSNonNullExpression",
   "TSTypeAssertion",
+]);
+const WRAPPERS: ReadonlySet<string> = new Set([
+  ...ASSERTIONS,
   "TSInstantiationExpression",
   "ChainExpression",
   "AwaitExpression",
@@ -123,8 +127,11 @@ function flowsIntoUse(node: Expr): boolean {
 
 /** `xs.flatMap((x) => x.tags ?? [])`: the empty list says "nothing from this one". */
 function dropsFromFlatMap(node: TSESTree.LogicalExpression): boolean {
-  const callback = node.parent;
-  if (!isEmptyArray(node.right) || callback.type !== "ArrowFunctionExpression") return false;
+  // What is returned is `current`: the default itself, or the outermost type assertion around it.
+  let current: Expr = node;
+  while (current.parent !== undefined && ASSERTIONS.has(current.parent.type)) current = current.parent;
+  const callback = current.parent;
+  if (!isEmptyArray(node.right) || callback?.type !== "ArrowFunctionExpression") return false;
   const call = callback.parent;
   if (call.type !== "CallExpression" || call.arguments[0] !== callback) return false;
   const { callee } = call;
