@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { endAll, endGroups, liveGroups, spawnCaptured } from "./spawn.js";
+import { endAll, endGroups, groupMembers, liveGroups, processTable, spawnCaptured } from "./spawn.js";
 import { tmpDir } from "./tmp.js";
 
 const env = { PATH: process.env["PATH"], DROPPED: undefined };
@@ -119,5 +119,32 @@ await Bun.sleep(30_000);`,
     await gate.exited;
     await until(() => !groupAlive(pid));
     expect(groupAlive(pid)).toBe(false);
+  });
+});
+
+describe("settleMs", () => {
+  it("waits for a group that is on its way out, and names one that is not", async () => {
+    const settled = await spawnCaptured(["sh", "-c", "sleep 0.1 &"], { ...opts, settleMs: 5000 });
+    expect(settled).toMatchObject({ leftovers: false });
+    expect(settled.survivors).toBeUndefined();
+    const left = await spawnCaptured(["sh", "-c", "sleep 32 &"], { ...opts, settleMs: 50 });
+    expect(left.leftovers).toBe(true);
+    expect(left.survivors).toEqual([expect.stringMatching(/^\d+ sleep 32$/)]);
+  });
+});
+
+describe("groupMembers", () => {
+  const long = "x".repeat(200);
+  const table = `  10    10 Ss   bun test\n  11    10 S    sleep 30\n  12    10 Z    (sleep)\n  13   100 S    sleep 30\n  14    10 R    ${long}\n`;
+
+  it("lists the live processes of one group, however each was adopted", () => {
+    expect(groupMembers(10, table)).toEqual(["10 bun test", "11 sleep 30", `14 ${long.slice(0, 119)}…`]);
+    expect(groupMembers(1, table)).toEqual([]);
+  });
+
+  it("says nothing where ps cannot", () => {
+    expect(processTable("no-such-ps")).toBeUndefined();
+    expect(processTable("false")).toBeUndefined();
+    expect(groupMembers(10, undefined)).toBeUndefined();
   });
 });

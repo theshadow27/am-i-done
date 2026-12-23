@@ -173,6 +173,27 @@ affect them. `test` is then no longer a stage: change a project stage that names
   specs. It fails to load if the class is not configured.
 - **The spec cache** applies to `unit` only. Integration and e2e specs run things they do not import.
 
+**What integration and e2e specs are held to.** They make real directories and start real processes,
+so they are the ones that leave them behind. Their stages fail on:
+
+- **A temp directory that outlives its scope.** The stage loads `am-i-done/tmp/preload` with
+  `AM_I_DONE_TMP_STRICT=1`; your bunfig.toml need not.
+- **A temp file made by hand.** `no-raw-temp` runs over these specs whatever `[rules]` skips, excludes
+  or turns off, because the strict preload sees only what goes through the helper. A suppression that
+  gives its reason still counts.
+- **A process still running a second after `bun test` exits.** The failure names it, and it is ended.
+  The stage looks only at the process group its own `bun test` leads. An orphan handed to pid 1 stays
+  in that group, and nothing from outside can be in it. A process that leaves the group on purpose
+  (`detached: true`, `setsid`) is not seen. In a unit class a leftover is a warning.
+
+**The unit I/O fence.** `no-spawn-in-unit-tests` reads the spec; `io_fence = true` under
+`[tests.unit]` also catches what a spec does through its helpers, a dynamic import or a dependency.
+Starting a process or a worker, `fetch`, `WebSocket`, and opening or listening on a socket (Bun's own
+API and `node:net`, `tls`, `http`, `https`, `http2`, `dgram`) throw, and the message says what to do.
+A spec can still replace any of them with a mock. The file system is not fenced. Bun does not let
+`Bun.fetch`, `fetch.preconnect` or `new Bun.$.Shell()` be replaced, and its database and S3 clients
+open sockets out of reach, so those get through.
+
 **Coverage across classes.** Bun holds `coverageThreshold` against each file, in each `bun test`
 process, and nothing adds the processes up. So:
 
@@ -182,6 +203,8 @@ process, and nothing adds the processes up. So:
 - To hold only some classes to it, leave `coverage` out of bunfig.toml and set `coverage = true` on
   those classes in done.toml. A file that only an unmeasured class loads is then held to nothing, and
   every measured run warns of it.
+- A preload from a copy of this package linked from outside `node_modules` counts as a file to cover.
+  An installed one does not.
 - A local run that leaves a class out has not measured the files only that class loads.
 
 ## Stages
@@ -431,6 +454,7 @@ slowRuleMs = 5000                  # warn when a rule takes longer than this; 0 
 # timeout_seconds = 60             # the stage; 0 disables. integration 300, e2e 900
 # test_timeout_ms = 5000           # each test. integration 30000, e2e 120000
 # coverage = false                 # true: bun test --coverage for this class
+# io_fence = false                 # unit only. true: processes and sockets throw
 
 [suppression]
 require_issue = true               # every waiver (suppression, skip, warnUntil) cites an issue

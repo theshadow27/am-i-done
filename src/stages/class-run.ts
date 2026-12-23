@@ -1,8 +1,13 @@
+import { join } from "node:path";
+
 import { type Config, loadConfig } from "../config.js";
 import { bunfigTest } from "../spec-cache.js";
 import { assignSpecs, type ClassConfig, configuredClasses, type TestClass } from "../test-classes.js";
 import type { StageOptions, StageResult } from "../types.js";
-import { bunTest, cachedRun, cacheOff } from "./bun-test.js";
+import { bunTestAndLeftovers, cachedRun, cacheOff, SETTLE_MS } from "./bun-test.js";
+import { rawTemps, STRICT_TEMP, withLeftovers } from "./class-hygiene.js";
+
+const IO_FENCE = join(import.meta.dir, "..", "io-fence-preload.ts");
 
 /**
  * One test class's stage: check that every spec file of the project has exactly one class (whichever
@@ -23,13 +28,26 @@ export async function runClass(id: TestClass, options: StageOptions): Promise<St
       error: `[tests.${id}] sets coverage = true, but \`coverage = false\` in bunfig.toml overrides it: delete that line`,
     };
   const coverage = coverageOf(config, id, options.root);
-  const args = [`--timeout=${own.test_timeout_ms}`, ...(own.coverage ? ["--coverage"] : []), ...options.args];
-  const run = async (paths: readonly string[]) =>
-    checkCount(explainCoverage(id, await bunTest({ ...options, args }, paths), coverage), paths);
+  const strict = id === "unit" ? undefined : STRICT_TEMP;
+  const raw = strict && (await rawTemps(config, mine));
+  if (raw !== undefined) return raw;
+  const args = [
+    `--timeout=${own.test_timeout_ms}`,
+    ...(own.coverage ? ["--coverage"] : []),
+    ...(strict?.args ?? []),
+    ...(id === "unit" && config.tests.unit?.io_fence ? [`--preload=${IO_FENCE}`] : []),
+    ...options.args,
+  ];
+  const classOptions = { ...options, args, env: { ...options.env, ...strict?.env } };
+  const run = async (paths: readonly string[]) => {
+    const { result, survivors } = await bunTestAndLeftovers(classOptions, paths, SETTLE_MS);
+    return withLeftovers(id, checkCount(explainCoverage(id, result, coverage), paths), survivors);
+  };
   // Integration and e2e specs run things they do not import, which the cache cannot see change.
   const cached = id === "unit" && !own.coverage && cacheOff(config, options) === undefined;
   const result = cached ? await cachedRun(config, options, run, { name: id, specs: mine }) : await run(mine);
-  return coverage.gap === undefined ? result : { ...result, warnings: [coverage.gap] };
+  if (coverage.gap === undefined) return result;
+  return { ...result, warnings: [...(result.warnings ?? []), coverage.gap] };
 }
 
 /**
