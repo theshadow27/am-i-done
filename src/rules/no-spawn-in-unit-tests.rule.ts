@@ -1,0 +1,176 @@
+import { type TSESTree, walk } from "../engine/ast.js";
+import { type Binding, type Bindings, bindings, importedName, staticKey, staticString } from "../engine/bindings.js";
+import { matchesAny } from "../engine/files.js";
+import { resolveRelative } from "../engine/graph.js";
+import { type Rule, type RuleContext, snippetAt } from "../engine/rule.js";
+import { helperGlob } from "../test-classes.js";
+
+/**
+ * What an expression is, as far as starting processes goes: the global object, the `bun` module (or
+ * global), `node:worker_threads`, something that starts a process, or the `Worker` constructor.
+ */
+type Meaning = "global" | "bun" | "threads" | "spawn" | "worker";
+
+const GLOBALS: Record<string, Meaning> = {
+  Bun: "bun",
+  Worker: "worker",
+  globalThis: "global",
+  global: "global",
+  self: "global",
+  window: "global",
+};
+const MEMBERS: Partial<Record<Meaning, Record<string, Meaning>>> = {
+  global: { Bun: "bun", Worker: "worker" },
+  bun: { spawn: "spawn", spawnSync: "spawn", $: "spawn", default: "bun" },
+  threads: { Worker: "worker", default: "threads" },
+};
+const MODULES: Record<string, Meaning> = { bun: "bun", worker_threads: "threads", "node:worker_threads": "threads" };
+const CHILD_PROCESS = /^(?:node:)?child_process$/;
+/** An alias of an alias of ...: also what ends `const a = a`. */
+const MAX_ALIASES = 10;
+
+const own = <T>(table: Record<string, T> | undefined, key: string): T | undefined =>
+  table !== undefined && Object.hasOwn(table, key) ? table[key] : undefined;
+const member = (of: Meaning | undefined, key: string | undefined): Meaning | undefined =>
+  of === undefined || key === undefined ? undefined : own(MEMBERS[of], key);
+
+/** The module `node` loads, for `import()`, `require()` and `import.meta.require()`. */
+function loaded(node: TSESTree.Node): string | undefined {
+  if (node.type === "ImportExpression") return staticString(node.source);
+  if (node.type !== "CallExpression") return undefined;
+  const { callee } = node;
+  const name = callee.type === "MemberExpression" ? staticKey(callee.property, callee.computed) : undefined;
+  const isRequire = name === "require" || (callee.type === "Identifier" && callee.name === "require");
+  return isRequire ? staticString(node.arguments[0]) : undefined;
+}
+
+/** Follows expressions back to the global or module they come from. */
+function meanings(names: Bindings) {
+  const ofBinding = (binding: Binding, depth: number): Meaning | undefined => {
+    if (binding.kind === "other") return undefined;
+    if (binding.kind === "value") {
+      const from = of(binding.init, depth + 1);
+      return binding.key === undefined ? from : member(from, binding.key);
+    }
+    const module = own(MODULES, binding.source);
+    return binding.name === "*" ? module : member(module, binding.name);
+  };
+  const of = (node: TSESTree.Node, depth = 0): Meaning | undefined => {
+    if (depth > MAX_ALIASES) return undefined;
+    switch (node.type) {
+      case "Identifier": {
+        const binding = names.lookup(node.name, node);
+        return binding === undefined ? own(GLOBALS, node.name) : ofBinding(binding, depth);
+      }
+      case "MemberExpression":
+        return member(of(node.object, depth), staticKey(node.property, node.computed));
+      case "AwaitExpression":
+        return of(node.argument, depth);
+      case "ChainExpression":
+      case "TSAsExpression":
+      case "TSNonNullExpression":
+      case "TSSatisfiesExpression":
+      case "TSTypeAssertion":
+        return of(node.expression, depth);
+      default:
+        return own(MODULES, loaded(node) ?? "");
+    }
+  };
+  return of;
+}
+
+/** Whether a module specifier in this file is `node:child_process` or a configured helper. */
+function startsProcesses(ctx: RuleContext): (specifier: string) => boolean {
+  const helpers = (ctx.testClasses.unit?.rules["no-spawn-in-unit-tests"].helpers ?? []).map(helperGlob);
+  const { relativePath } = ctx.file;
+  const known = new Set(ctx.files.keys());
+  /** The project file an import lands on. The graph follows what a path cannot: a tsconfig alias, a workspace name. */
+  const target = (specifier: string) =>
+    specifier.startsWith(".")
+      ? resolveRelative(relativePath, specifier, known)
+      : ctx
+          .graph()
+          .edges.get(relativePath)
+          ?.find((to) => ctx.graph().via(relativePath, to) === specifier);
+  return (specifier) => {
+    if (CHILD_PROCESS.test(specifier)) return true;
+    if (helpers.length === 0) return false;
+    if (helpers.some((h) => specifier === h || specifier.startsWith(`${h}/`))) return true;
+    const file = target(specifier);
+    return file !== undefined && matchesAny(helpers, file);
+  };
+}
+
+const isType = (s: TSESTree.ImportClause): boolean => s.type === "ImportSpecifier" && s.importKind === "type";
+
+/** The module a declaration brings in at run time, if it does. */
+function declared(node: TSESTree.Node): string | undefined {
+  switch (node.type) {
+    case "ImportDeclaration": {
+      const types = node.specifiers.filter(isType).length;
+      return node.importKind === "type" || (types > 0 && types === node.specifiers.length)
+        ? undefined
+        : node.source.value;
+    }
+    case "ExportNamedDeclaration":
+    case "ExportAllDeclaration":
+      return node.exportKind === "type" ? undefined : staticString(node.source);
+    case "TSExternalModuleReference":
+      return staticString(node.expression);
+    default:
+      return loaded(node);
+  }
+}
+
+/** `Bun.spawn = fake` and `expect(Bun.spawn)`: a spec that replaces spawn starts nothing. */
+function replacesOrAsserts(node: TSESTree.Node): boolean {
+  const { parent } = node;
+  if (parent?.type === "AssignmentExpression") return parent.left === node;
+  return parent?.type === "CallExpression" && parent.callee.type === "Identifier" && parent.callee.name === "expect";
+}
+
+/**
+ * A unit spec checks one module's contract. One that starts processes is slow, is starved by
+ * whatever else the machine runs, and leaves processes behind when it fails, and it slows the gate
+ * for everyone, since unit specs run in every mode.
+ *
+ * It flags the place a spec gets hold of the ability (the import, `Bun.spawn`, a destructuring), so
+ * one spec gives one finding per source and not one per call; `new Worker` is flagged where it runs.
+ * What a spec starts through a module of its own is seen only when `helpers` names that module.
+ */
+export default {
+  id: "no-spawn-in-unit-tests",
+  type: "check",
+  category: "testing",
+  testClass: "unit",
+  ast: true,
+  expected: 0,
+  scold: "A unit spec starts no processes and no workers.",
+  guidance: [
+    "Move the spec to the class for it: rename or move the file so [tests.integration] or [tests.e2e] in done.toml claims it.",
+    "Or test the pure function behind the helper: what builds the argv, or what reads the output, needs no process.",
+    'A spec that only needs to see spawn called replaces it: `spyOn(Bun, "spawn")`.',
+  ],
+  check(ctx) {
+    const { program } = ctx.ast();
+    const meaning = meanings(bindings(program));
+    const banned = startsProcesses(ctx);
+    const flag = (node: TSESTree.Node) =>
+      ctx.violated(node.loc.start.line, node.loc.start.column + 1, snippetAt(ctx.file.content, node.range[0]));
+    walk(program, (node) => {
+      const module = declared(node);
+      if (module !== undefined && banned(module)) flag(node);
+      if (node.type === "ImportDeclaration" && node.importKind !== "type") {
+        for (const s of node.specifiers.filter((s) => !isType(s)))
+          if (member(own(MODULES, node.source.value), importedName(s)) === "spawn") flag(s);
+      } else if (node.type === "MemberExpression") {
+        if (meaning(node) === "spawn" && !replacesOrAsserts(node)) flag(node);
+      } else if (node.type === "VariableDeclarator" && node.id.type === "ObjectPattern" && node.init !== null) {
+        const from = meaning(node.init);
+        for (const p of node.id.properties)
+          if (p.type === "Property" && member(from, staticKey(p.key, p.computed)) === "spawn") flag(p);
+      } else if (node.type === "NewExpression" && meaning(node.callee) === "worker") flag(node);
+    });
+    return ctx.checked();
+  },
+} satisfies Rule;

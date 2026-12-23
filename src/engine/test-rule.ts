@@ -1,4 +1,5 @@
 import { DEFAULT_INCLUDE } from "../config.js";
+import type { TestsConfig } from "../test-classes.js";
 import { loadParser, type Parser } from "./ast.js";
 import { evaluate, wantsTests, workspace } from "./evaluate.js";
 import { fileMeta, matchesAny } from "./files.js";
@@ -11,6 +12,8 @@ export interface TestRuleOptions {
   include?: readonly string[];
   /** Default true, as `[suppression] require_issue`. */
   requireIssue?: boolean;
+  /** done.toml's `[tests]`. Absent, a rule with a `testClass` sees every file as one of its class. */
+  testClasses?: TestsConfig;
 }
 
 export interface Found {
@@ -36,10 +39,15 @@ export async function testRule(
   const parser = options.parser ?? "oxc";
   await loadParser(parser);
   const metas = new Map(Object.entries(files).map(([path, content]) => [path, fileMeta("/project", path, content)]));
-  const ws = workspace("/project", metas, { requireIssue: options.requireIssue ?? true, parser });
+  const { testClasses } = options;
+  const ws = workspace("/project", metas, {
+    requireIssue: options.requireIssue ?? true,
+    parser,
+    ...(testClasses === undefined ? {} : { testClasses }),
+  });
   const globs = rule.files ?? options.include ?? DEFAULT_INCLUDE;
   return [...metas.values()]
-    .filter((file) => matchesAny(globs, file.relativePath) && wantsTests(rule, file))
+    .filter((file) => matchesAny(globs, file.relativePath) && wantsTests(rule, file, testClasses))
     .flatMap((file) => {
       const { violations, error } = evaluate(rule, file, ws);
       if (error !== undefined) throw new Error(`rule "${rule.id}" failed on ${file.relativePath}: ${error}`);

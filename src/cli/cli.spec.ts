@@ -95,6 +95,25 @@ describe("am-i-done", () => {
     expect(run.console.lines[0]).toBe("info left out: third (no third.json)");
   });
 
+  it("names the test classes a run leaves out, and runs one by name", async () => {
+    using dir = project({
+      "done.toml":
+        "[stages]\nrecommended = false\n[rules]\nrecommended = false\n[cache]\nskip = false\n" +
+        '[tests]\nunit.files = ["src/*.spec.ts"]\nintegration.files = ["it/**"]\n',
+      "src/a.spec.ts": 'import { test } from "bun:test";\ntest("unit ran", () => {});\n',
+      "it/b.spec.ts": 'import { test } from "bun:test";\ntest("integration ran", () => {});\n',
+    });
+    const local = io(dir.path);
+    expect(await amIDone(["-v"], local)).toBe(0);
+    expect(local.console.lines[0]).toBe("info left out: integration (runs in mode ci, or with --only integration)");
+    expect(local.console.text()).toContain("unit ran");
+    expect(local.console.text()).not.toContain("integration ran");
+    const asked = io(dir.path);
+    expect(await amIDone(["-v", "--only", "integration"], asked)).toBe(0);
+    expect(asked.console.text()).toContain("integration ran");
+    expect(asked.console.text()).not.toContain("left out");
+  });
+
   it("lists the plan without running it", async () => {
     using dir = project();
     const run = io(dir.path);

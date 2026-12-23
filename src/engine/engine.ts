@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import { type Config, DEFAULT_INCLUDE } from "../config.js";
 import { ID, loadModules } from "../modules.js";
+import { TEST_CLASSES } from "../test-classes.js";
 import { today } from "../today.js";
 import { warnUntilProblems, warnUntilSchema } from "../waivers.js";
 import { chooseParser, loadParser, type Parser } from "./ast.js";
@@ -28,6 +29,7 @@ const base = {
   documentation: z.string().min(1).optional(),
   files: z.array(z.string().min(1)).min(1).optional(),
   tests: z.enum(["include", "exclude", "only"]).optional(),
+  testClass: z.enum(TEST_CLASSES).optional(),
   expected: z.number().int().nonnegative().optional(),
   anchors: z.array(fn).min(1).optional(),
   warnUntil: warnUntilSchema.optional(),
@@ -65,7 +67,13 @@ export async function loadRules(config: Config, builtinDir: string = BUILTIN_RUL
   const known = new Set([...loaded.map((m) => m.value.id), ...failed.map((f) => basename(f.file, ".rule.ts"))]);
   const waiver = { today: today(), requireIssue: config.suppression.require_issue };
   const skipped = new Set(skip.map((s) => s.id));
+  // Before anything asks whether a run needs a parser: with no such class, its rule is not there.
+  const classless = loaded.filter((m) => m.value.testClass !== undefined && !config.tests[m.value.testClass]);
+  const isBuiltin = (path: string) => path.startsWith(`${builtinDir}/`);
   const problems = [
+    ...classless
+      .filter((m) => !isBuiltin(m.path) && !skipped.has(m.value.id))
+      .map((m) => `${m.file}: testClass "${m.value.testClass}", but done.toml has no [tests.${m.value.testClass}]`),
     ...[...skipped].filter((id) => !known.has(id)).map((id) => `[rules] skip names unknown rule "${id}"`),
     ...loaded.flatMap((m) => warnUntilProblems(m.file, m.value.warnUntil, waiver)),
     ...loaded
@@ -73,8 +81,8 @@ export async function loadRules(config: Config, builtinDir: string = BUILTIN_RUL
       .map((m) => `${m.file}: category "${m.value.category}" is not one of ${Object.keys(categories).join(", ")}`),
   ];
   if (problems.length > 0) throw new Error(problems.join("\n"));
-  const rules = loaded.map((m) => m.value).filter((r) => !skipped.has(r.id));
-  const builtin = new Set(loaded.filter((m) => m.path.startsWith(`${builtinDir}/`)).map((m) => m.value.id));
+  const rules = loaded.filter((m) => !skipped.has(m.value.id) && !classless.includes(m)).map((m) => m.value);
+  const builtin = new Set(loaded.filter((m) => isBuiltin(m.path)).map((m) => m.value.id));
   return { rules: rules.sort((a, b) => a.id.localeCompare(b.id)), dirs: roots, known, builtin, failed };
 }
 
@@ -141,6 +149,7 @@ export async function runEngine(config: Config, set: RuleSet, options: EngineOpt
     requireIssue,
     ...(parser === undefined ? {} : { parser }),
     build: () => cache.graph(files),
+    testClasses: config.tests,
   });
   const scanned = scan(rules, ws, config, options.today, options.now ?? (() => performance.now()));
   cache.save(files);
@@ -264,7 +273,7 @@ function runRule(rule: Rule, ws: Workspace, patterns: readonly string[], now: ()
   let checked = 0;
   let visited = 0;
   for (const file of ws.files.values()) {
-    if (!matchesAny(patterns, file.relativePath) || !wantsTests(rule, file)) continue;
+    if (!matchesAny(patterns, file.relativePath) || !wantsTests(rule, file, ws.testClasses)) continue;
     visited++;
     const at = now();
     const result = evaluate(rule, file, ws);

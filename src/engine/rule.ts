@@ -1,3 +1,4 @@
+import type { TestClass, TestsConfig } from "../test-classes.js";
 import type { WarnUntil } from "../waivers.js";
 /**
  * The rule DSL.
@@ -53,6 +54,8 @@ export interface RuleContext {
   ast(path?: string): Ast;
   /** The project's import graph, built once per run. */
   graph(): ImportGraph;
+  /** done.toml's `[tests]`: the test classes, by name. Empty when the project configures none. */
+  readonly testClasses: TestsConfig;
 }
 
 interface RuleBase {
@@ -69,6 +72,11 @@ interface RuleBase {
   files?: string[];
   /** `exclude`: never test files. `only`: only test files. Default: both. */
   tests?: "include" | "exclude" | "only";
+  /**
+   * Only the spec files of this test class (`[tests.<class>]` in done.toml). A project rule fails to
+   * load when the class is not configured; a built-in one is then left out.
+   */
+  testClass?: TestClass;
   /** Fewest files the full scan must `checked()`. Default 1; 0 for a rule with nothing to inspect yet. */
   expected?: number;
   /** Each must find its marker somewhere in the tree, or the rule has drifted from what it guards. */

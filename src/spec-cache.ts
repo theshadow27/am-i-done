@@ -21,17 +21,21 @@ import { dotenvLines, envLines, fileHash, sha } from "./fingerprint.js";
  */
 
 export const SPEC_CACHE_FILE = "spec-cache.json";
-const SPEC = /(?:\.|_)(?:test|spec)\.[cm]?[jt]sx?$/;
+/** The file names `bun test` picks up. */
+export const SPEC = /(?:\.|_)(?:test|spec)\.[cm]?[jt]sx?$/;
 const SHARED = ["bun.lock", "bunfig.toml", "package.json", "tsconfig.json", "done.toml"];
 
 const read = (path: string) => (existsSync(path) ? readFileSync(path, "utf8") : "");
 
-interface BunfigTest {
+export interface BunfigTest {
   preload?: unknown;
   coverage?: unknown;
   coverageThreshold?: unknown;
+  root?: unknown;
+  pathIgnorePatterns?: unknown;
 }
-const bunfigTest = (root: string): BunfigTest =>
+/** `bunfig.toml`'s `[test]` table, `{}` without one. */
+export const bunfigTest = (root: string): BunfigTest =>
   (Bun.TOML.parse(read(join(root, "bunfig.toml"))) as { test?: BunfigTest }).test ?? {};
 
 /** `bunfig.toml` turns coverage on, so only a run of every spec gives a true figure. */
@@ -98,10 +102,23 @@ export interface SpecPlan {
   recordPass(): void;
 }
 
-export function planSpecs(root: string, outDir: string, env: Record<string, string | undefined>): SpecPlan {
-  const path = join(root, outDir, SPEC_CACHE_FILE);
+/** One test class's share of the suite: its specs, remembered in a file of their own. */
+export interface SpecShare {
+  name: string;
+  specs: readonly string[];
+}
+
+export function planSpecs(
+  root: string,
+  outDir: string,
+  env: Record<string, string | undefined>,
+  share?: SpecShare,
+): SpecPlan {
+  const path = join(root, outDir, share === undefined ? SPEC_CACHE_FILE : `spec-cache-${share.name}.json`);
   const passed = existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as Record<string, string>) : {};
-  const hashes = specHashes(root, env, outDir);
+  const all = specHashes(root, env, outDir);
+  const mine = new Set(share?.specs ?? all.keys());
+  const hashes = new Map([...all].filter(([spec]) => mine.has(spec)));
   const specs = [...hashes.keys()];
   const fresh = specs.filter((s) => passed[s] === hashes.get(s));
   return {

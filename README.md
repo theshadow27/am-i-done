@@ -76,7 +76,7 @@ Stages, in an order derived from what each declares. The built-ins load where th
 | `bun-fmt`     | `bun fmt` (writes locally; `--check` in CI and pre-commit)                     | bunfig.toml has `[fmt]`       |
 | `typecheck`   | `bun check --no-script`                                                        | there is a `tsconfig.json`    |
 | `rules`       | the rule engine (below)                                                        | always                        |
-| `test`        | `bun test`                                                                     | not in `pre-commit`           |
+| `test`        | `bun test`, or a stage per class (see Test classes)                            | not in `pre-commit`           |
 
 A built-in whose tool is missing is left out, and every run says so (`left out: typecheck (no
 tsconfig.json)`); one named in `[stages] load` must have its tool. `bun lint` is Bun 1.5; a job
@@ -128,6 +128,59 @@ included), plus any project-local test preload, Bun's version, the lockfile, `bu
 a file a spec reads without importing it (a fixture opened with `fs`), which is why it is off by
 default. It never applies in CI, nor when the stage has arguments of its own, nor when
 `bunfig.toml` measures coverage, which needs the whole suite.
+
+### Test classes (opt-in)
+
+Unit specs, specs that run real processes, and end-to-end flows differ in speed and in what they may
+touch. Mixed in one suite, the slow ones slow every local run. Name them in done.toml and each class
+becomes a stage of its own, in place of `test`:
+
+```toml
+[tests.unit]
+files = ["src/**"]                 # spec files only: a helper these globs match is ignored
+exclude = ["**/*.int.spec.ts"]     # what another class claims
+[tests.unit.rules.no-spawn-in-unit-tests]
+helpers = ["src/testing/run.ts", "execa"]  # what else starts processes: files, globs, packages
+
+[tests.integration]
+files = ["**/*.int.spec.ts"]
+
+[tests.e2e]
+files = ["e2e/**"]
+timeout_seconds = 1200
+```
+
+| Class         | Runs                                   | `timeout_seconds` (stage) | `test_timeout_ms` (each test) |
+| ------------- | -------------------------------------- | ------------------------- | ----------------------------- |
+| `unit`        | in every mode, pre-commit included     | 60                        | 5000                          |
+| `integration` | in CI, or locally `--only integration` | 300                       | 30000                         |
+| `e2e`         | in CI, or locally `--only e2e`         | 900                       | 120000                        |
+
+A run that leaves a class out says so (`left out: integration (…)`). `[stages.modes]` changes when a
+class runs, and `[stages] skip`, with its reason, turns one off; `load` and `recommended` do not
+affect them. A project stage that names `test` in `after` or `before` names the classes instead.
+
+- **Nothing goes untested unnoticed.** Every spec file must be in exactly one class. A spec in none or
+  in two, a class that matches no spec, and a run in which Bun ran fewer files than it was given each
+  fail, whichever class is running. Specs that bunfig.toml's `[test] root` or `pathIgnorePatterns`
+  keep from `bun test` (another runner's) are left alone, as before.
+- **`no-spawn-in-unit-tests`** flags a unit spec that takes hold of `Bun.spawn`, `Bun.spawnSync`,
+  `Bun.$` or `node:child_process`, or runs `new Worker`, through aliases and namespace imports too.
+  It reads the spec, not what the spec imports: name your own process helpers in `helpers`.
+- **A rule for one class.** Any rule of yours can set `testClass: "unit"` to see only that class's
+  specs. It fails to load if the class is not configured.
+- **The spec cache** applies to `unit` only. Integration and e2e specs run things they do not import.
+
+**Coverage across classes.** Bun holds `coverageThreshold` against each file, in each `bun test`
+process, and nothing adds the processes up. So:
+
+- With `coverage = true` in bunfig.toml every class is measured alone. When every class passes, no
+  file is below the threshold; but a file that two classes cover only between them fails both, and the
+  failure says that it is the threshold, held against one class.
+- To hold only some classes to it, leave `coverage` out of bunfig.toml and set `coverage = true` on
+  those classes in done.toml. A file that only an unmeasured class loads is then held to nothing, and
+  every measured run warns of it.
+- A local run that leaves a class out has not measured the files only that class loads.
 
 ## Stages
 
@@ -297,7 +350,8 @@ for another rule is not blocked by it.
 
 `no-as-any`, `no-ts-ignore`, `no-ts-expect-error` (outside tests), `no-empty-catch`,
 `shell-injection`, `no-import-cycles`, `no-focused-tests`, `no-skipped-tests`, `test-uses-bun-test`,
-`no-raw-temp`, `no-return-before-cleanup`.
+`no-raw-temp`, `no-return-before-cleanup`, and, once `[tests.unit]` is configured,
+`no-spawn-in-unit-tests`.
 Turn them all off with `[rules] recommended = false`, or one with
 `skip = [{ id = "no-as-any", reason = "… (#123)" }]`.
 
@@ -368,6 +422,13 @@ exclude = []                       # in addition to .gitignore; node_modules is 
 categories = { architecture = "…", conventions = "…", testing = "…", config = "…" }
 parser = "auto"                    # for ctx.ast(): the project's typescript, else oxc ("typescript", "oxc")
 slowRuleMs = 5000                  # warn when a rule takes longer than this; 0 turns the warning off
+
+# [tests.unit], [tests.integration], [tests.e2e]: none by default; see Test classes above.
+# files = ["src/**"]               # required
+# exclude = []
+# timeout_seconds = 60             # the stage; 0 disables. integration 300, e2e 900
+# test_timeout_ms = 5000           # each test. integration 30000, e2e 120000
+# coverage = false                 # true: bun test --coverage for this class
 
 [suppression]
 require_issue = true               # every waiver (suppression, skip, warnUntil) cites an issue

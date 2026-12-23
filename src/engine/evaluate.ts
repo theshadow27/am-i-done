@@ -1,3 +1,4 @@
+import { type ClassConfig, inClass, type TestsConfig } from "../test-classes.js";
 import { type Ast, parseLoaded, type Parser } from "./ast.js";
 import { buildGraph, type ImportGraph } from "./graph.js";
 import { jsxIn, maskComments, maskNonCode, maskNonComments } from "./mask.js";
@@ -17,8 +18,15 @@ import {
 } from "./rule.js";
 import { covers, type Suppression, suppressions } from "./suppress.js";
 
-/** Whether `rule` looks at `file` at all, by its `tests` setting. Path globs are the caller's concern. */
-export function wantsTests(rule: Rule, file: FileMeta): boolean {
+/**
+ * Whether `rule` looks at `file` at all, by its `tests` and `testClass` settings. Path globs are the
+ * caller's concern. Without `classes` (a fixture, which no project's globs describe) every file counts
+ * as one of the rule's class.
+ */
+export function wantsTests(rule: Rule, file: FileMeta, classes?: TestsConfig): boolean {
+  if (rule.testClass !== undefined && classes !== undefined) {
+    if (!inClass(classes[rule.testClass] as ClassConfig, file.relativePath)) return false;
+  }
   const tests = rule.tests ?? "include";
   return tests === "include" || (tests === "only") === file.isTest;
 }
@@ -61,6 +69,7 @@ export interface Workspace {
   readonly root: string;
   readonly files: ReadonlyMap<string, FileMeta>;
   readonly requireIssue: boolean;
+  readonly testClasses: TestsConfig;
   ast(file: FileMeta): Ast;
   graph(): ImportGraph;
   suppressions(file: FileMeta): readonly Suppression[];
@@ -70,7 +79,12 @@ export interface Workspace {
 export function workspace(
   root: string,
   files: ReadonlyMap<string, FileMeta>,
-  { requireIssue, parser, build }: { requireIssue: boolean; parser?: Parser; build?: () => ImportGraph },
+  {
+    requireIssue,
+    parser,
+    build,
+    testClasses = {},
+  }: { requireIssue: boolean; parser?: Parser; build?: () => ImportGraph; testClasses?: TestsConfig },
 ): Workspace {
   const trees = new Map<string, Ast>();
   const suppressed = new Map<string, Suppression[]>();
@@ -79,6 +93,7 @@ export function workspace(
     root,
     files,
     requireIssue,
+    testClasses,
     ast(file) {
       if (parser === undefined)
         throw new Error("no parser was loaded: a rule that calls ctx.ast() must set `ast: true`");
@@ -132,6 +147,7 @@ export function evaluate(rule: Rule, file: FileMeta, ws: Workspace): Evaluation 
       return ws.ast(other);
     },
     graph: () => ws.graph(),
+    testClasses: ws.testClasses,
   };
   let checked: boolean;
   try {

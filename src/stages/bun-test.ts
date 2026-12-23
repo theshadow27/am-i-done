@@ -1,0 +1,40 @@
+import type { Config } from "../config.js";
+import { scanOutput } from "../output-guard.js";
+import { spawnCaptured } from "../spawn.js";
+import { measuresCoverage, planSpecs, type SpecShare } from "../spec-cache.js";
+import type { StageOptions, StageResult } from "../types.js";
+
+/** `bun test` over `paths` (none: whatever Bun finds). */
+export async function bunTest(options: StageOptions, paths: readonly string[]): Promise<StageResult> {
+  const argv = ["bun", "test", ...options.args, ...paths.map((p) => `./${p}`)];
+  const r = await spawnCaptured(argv, { cwd: options.root, env: options.env, signal: options.signal });
+  if (r.code === 0) return { success: true, output: r.output };
+  return { success: false, output: r.output, error: r.error ?? `exit code ${r.code ?? r.signal}` };
+}
+
+/** Why the spec cache sits this run out, if it does. */
+export function cacheOff(config: Config, options: StageOptions): string | undefined {
+  if (!config.cache.specs) return "off";
+  if (options.context === "ci") return "never used in CI";
+  if (options.args.length > 0) return "off for a run with arguments of its own";
+  if (measuresCoverage(options.root)) return "off: bunfig.toml measures coverage, which needs every spec";
+  return undefined;
+}
+
+/** `run` over the specs whose inputs changed since they last passed: the whole suite's, or one class's. */
+export async function cachedRun(
+  config: Config,
+  options: StageOptions,
+  run: (paths: readonly string[]) => Promise<StageResult>,
+  share?: SpecShare,
+): Promise<StageResult> {
+  const plan = planSpecs(options.root, config.run.out_dir, options.env, share);
+  if (plan.stale.length + plan.fresh.length === 0) return { success: false, error: "no specs found" };
+  if (plan.stale.length === 0)
+    return { success: true, output: `all ${plan.fresh.length} spec(s) unchanged since they passed` };
+  const result = await run(plan.stale);
+  // The runner's output rules have not run yet; a pass they would fail must not be remembered.
+  if (result.success && scanOutput(result.output ?? "", options.failOnOutput).length === 0) plan.recordPass();
+  const note = `ran ${plan.stale.length} changed spec(s); ${plan.fresh.length} unchanged since they passed`;
+  return { ...result, output: `${result.output}\n${note}` };
+}

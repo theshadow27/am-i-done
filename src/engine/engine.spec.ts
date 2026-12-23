@@ -32,9 +32,10 @@ describe("the built-in rules", () => {
     "each have fixtures, and every fixture holds under %s",
     async (parser) => {
       using dir = tmpDir();
-      const config = parseConfig("", dir.path);
+      // Every class, so the rules that exist only for one are held to their fixtures too.
+      const config = parseConfig('[tests.unit]\nfiles = ["**/*.spec.ts"]\n', dir.path);
       const set = await loadRules(config, BUILTIN_RULES);
-      expect(set.rules.length).toBeGreaterThan(5);
+      expect(set.rules.map((r) => r.id)).toContain("no-spawn-in-unit-tests");
       await loadParser(parser);
       const options = { requireIssue: true, include: config.rules.include, parser };
       expect(checkFixtures(set.rules, loadFixtures(set.dirs), set.known, options)).toEqual([]);
@@ -43,6 +44,35 @@ describe("the built-in rules", () => {
 });
 
 describe("loadRules", () => {
+  it("leaves a class's built-in rule out until the class is configured", async () => {
+    const files = { "src/a.spec.ts": 'Bun.spawn(["ls"]);\n' };
+    const unit = '[tests.unit]\nfiles = ["src/**"]\n';
+    for (const [toml, listed] of [
+      ["", false],
+      ['[tests.e2e]\nfiles = ["src/**"]\n', false],
+      [unit, true],
+    ] as const) {
+      const { root, config } = project(files, toml);
+      using _ = root;
+      const set = await loadRules(config);
+      expect(set.rules.some((r) => r.id === "no-spawn-in-unit-tests")).toBe(listed);
+      const { violations } = await runEngine(config, set, { today: TODAY });
+      expect(violations.map((v) => v.rule.id)).toEqual(listed ? ["no-spawn-in-unit-tests"] : []);
+    }
+  });
+
+  it("refuses a project rule for a class done.toml does not have", async () => {
+    const files = { "scripts/rules/a.rule.ts": RULE("a", ', testClass: "e2e"') };
+    const missing = project(files);
+    using _ = missing.root;
+    await expect(loadRules(missing.config)).rejects.toThrow(
+      'scripts/rules/a.rule.ts: testClass "e2e", but done.toml has no [tests.e2e]',
+    );
+    const present = project(files, '[rules]\nrecommended = false\n[tests.e2e]\nfiles = ["e2e/**"]\n');
+    using __ = present.root;
+    expect((await loadRules(present.config)).rules.map((r) => r.id)).toEqual(["a"]);
+  });
+
   it("loads the project's rules, minus skipped ones, sorted by id", async () => {
     const { root, config } = project(
       {

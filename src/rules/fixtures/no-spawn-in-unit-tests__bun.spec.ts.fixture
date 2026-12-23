@@ -1,0 +1,27 @@
+// @expect 16
+import * as everything from "bun";
+import Default from "bun";
+
+Bun.spawn(["ls"]);
+Bun.spawnSync(["ls"]);
+await Bun.$`ls`;
+Bun["spawn"](["ls"]);
+globalThis.Bun.spawn(["ls"]);
+Bun?.spawn(["ls"]);
+everything.spawn(["ls"]);
+Default.spawnSync(["ls"]);
+(await import("bun")).spawn(["ls"]);
+(Bun as { spawn: unknown }).spawn;
+
+const { spawn, $: shell, write } = Bun;
+const b = Bun;
+const again = b;
+again.spawn(["ls"]);
+{
+  var hoisted = Bun!;
+}
+hoisted.spawn(["ls"]);
+const { Bun: taken = undefined } = globalThis;
+taken.spawn(["ls"]);
+const optional = globalThis?.Bun;
+optional.spawn(["ls"]);

@@ -1,0 +1,49 @@
+import type { ChildProcess } from "node:child_process";
+import { type ExecOptions } from "node:child_process";
+import { file, type spawn as SpawnType } from "bun";
+import { expect, mock, spyOn, test } from "bun:test";
+import { argvFor } from "./argv";
+export type { Serializable } from "node:child_process";
+export { argvFor };
+
+type Options = Parameters<typeof Bun.spawn>;
+// Bun.spawn(["ls"]) in a comment, and "Bun.spawn" in a string, start nothing.
+const text = "Bun.spawn(['ls'])";
+
+test("replaces spawn", () => {
+  spyOn(Bun, "spawn");
+  Bun.spawn = mock();
+  expect(Bun.spawn).not.toHaveBeenCalled();
+});
+
+test("other things by the same names", () => {
+  const spawn = (n: number) => n;
+  const pool = { spawn, $: 1 };
+  pool.spawn(1);
+  const a = a;
+  a.spawn;
+  const [first, ...rest] = [pool];
+  first.spawn(1);
+  ((Bun: typeof pool, { x: { deep } = {}, ...others }) => Bun.spawn(deep))(pool, {});
+  for (const Bun of rest) Bun.spawn(1);
+  try {
+  } catch (Bun) {
+    Bun.spawn(1);
+  }
+  {
+    class Worker {}
+    new Worker();
+    function Bun() {}
+    Bun.spawn;
+  }
+  new Map();
+  new Blob([file("a").name, Bun[text], require(text), require.resolve("x")]);
+  let Bun2 = Bun.version;
+});
+
+class Service {
+  constructor(private readonly Bun: { spawn(): void }) {
+    Bun.spawn();
+  }
+}
+import Alias = Service.Bun;
