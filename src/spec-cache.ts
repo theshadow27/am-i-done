@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { extname, join } from "node:path";
+import { basename, extname, join } from "node:path";
 
 import { bunfigTest } from "./bunfig-test.js";
 import { withParents } from "./cache.js";
@@ -8,15 +8,15 @@ import { listFiles } from "./engine/files.js";
 import { openGraphCache } from "./engine/graph-cache.js";
 import { SCRIPT_EXTENSIONS } from "./engine/rule.js";
 import { dotenvLines, envLines, fileHash, gitIn, placeInRepository, sha } from "./fingerprint.js";
-import { specInputs } from "./spec-inputs.js";
+import { specInputs, withExtended } from "./spec-inputs.js";
 
 /**
  * The per-spec cache: a spec whose inputs are unchanged since it last passed is not run again.
  *
  * A spec's inputs are every project file it imports, transitively (data such as `./data.json`
  * included), the same for each test preload, and what every spec shares: Bun's version, the
- * lockfile, `bunfig.toml`, `package.json`, `tsconfig*.json` and `done.toml`, here and above the
- * project in its repository, every root `.env*` file (Bun loads `.env.test` for tests), and the
+ * lockfile, `bunfig.toml`, `package.json`, `done.toml` and `tsconfig*.json` (with
+ * what it extends), here and above the project in its repository, every root `.env*` file (Bun loads `.env.test` for tests), and the
  * environment. A spec that imports anything else but a builtin or an installed package has inputs
  * the cache does not see change, so it is run every time.
  *
@@ -43,13 +43,22 @@ export function preloads(root: string): string[] {
   return [preload].flat().filter((p): p is string => typeof p === "string");
 }
 
-/** What applies to every spec, by content: these files of the project, and of the directories above it that its repository holds. */
-function sharedFiles(root: string): string[] {
+/**
+ * What applies to every spec, by content: these files of the project, and of the directories above it
+ * that its repository holds; each tsconfig of the project, since Bun goes by the nearest; and what a
+ * tsconfig extends.
+ */
+function sharedFiles(root: string, listed: readonly string[]): string[] {
   const place = placeInRepository(gitIn(root));
-  return (place === undefined ? [root] : withParents(place)).flatMap((directory) => {
-    const tsconfigs = readdirSync(directory).filter((name) => /^tsconfig.*\.json$/.test(name));
-    return [...SHARED, ...tsconfigs.sort()].map((name) => `${name}=${fileHash(join(directory, name))}`);
-  });
+  const directories = place === undefined ? [root] : withParents(place);
+  const tsconfigs = [
+    ...directories.flatMap((directory) => readdirSync(directory).map((name) => join(directory, name))),
+    ...listed.map((path) => join(root, path)),
+  ].filter((path) => /^tsconfig.*\.json$/.test(basename(path)));
+  return [
+    ...directories.flatMap((directory) => SHARED.map((name) => join(directory, name))),
+    ...withExtended(tsconfigs),
+  ].map((path) => `${path}=${fileHash(path)}`);
 }
 
 /**
@@ -68,7 +77,9 @@ export function specHashes(
   const files = new Map(scripts.map((p) => [p, cache.file(p, read(join(root, p)))]));
   const inputs = specInputs(root, files, known);
   const preloaded = inputs.resolve(preloads(root), root);
-  const shared = [`bun=${Bun.version}`, ...sharedFiles(root), ...dotenvLines(root), ...envLines(env)].join("\n");
+  const shared = [`bun=${Bun.version}`, ...sharedFiles(root, listed), ...dotenvLines(root), ...envLines(env)].join(
+    "\n",
+  );
   const contents = new Map<string, string>();
   const hashOf = (path: string): string => {
     const hash = contents.get(path) ?? fileHash(join(root, path));

@@ -21,6 +21,11 @@ const PROBES: Array<[probe: string, refused: string]> = [
   ['bareExec("true")', "child_process.execSync"],
   ['(await import("node:child_process")).execFileSync("true")', "child_process.execFileSync"],
   ['require("child_process").fork("x")', "child_process.fork"],
+  // The promise forms keep the original function, which starts its process through Bun.
+  ['promisify(cp.exec)("true")', "Bun.spawn"],
+  ['promisify(cp.execFile)("true")', "Bun.spawn"],
+  // Without a path: should the fence fail, no editor opens.
+  ["Bun.openInEditor()", "Bun.openInEditor"],
   ['fetch("http://127.0.0.1:1")', "fetch"],
   ['new WebSocket("ws://127.0.0.1:1")', "WebSocket"],
   ['new Worker("data:text/javascript,")', "Worker"],
@@ -53,6 +58,7 @@ import http2 from "node:http2";
 import https from "node:https";
 import net, { connect } from "node:net";
 import tls from "node:tls";
+import { promisify } from "node:util";
 import { Worker as Thread } from "node:worker_threads";
 export const probes: Array<() => unknown> = [
 ${PROBES.map(([probe]) => `  async () => ${probe},`).join("\n")}

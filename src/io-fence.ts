@@ -27,7 +27,7 @@ const CHILD_PROCESS = ["spawn", "spawnSync", "exec", "execSync", "execFile", "ex
 
 /** The lowest layer JavaScript can reach: `tls`, `http2` and every client go through `net`. */
 export const TARGETS: readonly Target[] = [
-  [Bun, "Bun.", ["spawn", "spawnSync", "$", "connect", "listen", "serve", "udpSocket"]],
+  [Bun, "Bun.", ["spawn", "spawnSync", "$", "connect", "listen", "serve", "udpSocket", "openInEditor"]],
   [globalThis, "", ["fetch", "WebSocket", "Worker"]],
   [childProcess, "child_process.", CHILD_PROCESS],
   [net.Socket.prototype, "net.Socket.", ["connect"]],

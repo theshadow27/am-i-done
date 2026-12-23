@@ -1,6 +1,6 @@
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import { importsUnread } from "./engine/files.js";
 import type { FileMeta } from "./engine/rule.js";
@@ -23,19 +23,27 @@ export interface SpecInputs {
 /** Files that load others. One that is not among the scanned scripts has imports nobody has read. */
 const LOADS_OTHERS = /\.(?:html?|[cm]?[jt]sx?)$/i;
 
-const isFile = (path: string): boolean => statSync(path, { throwIfNoEntry: false })?.isFile() === true;
+/** `directory` and every one above it. */
+function directoriesUp(directory: string): string[] {
+  const above = dirname(directory);
+  return above === directory ? [directory] : [directory, ...directoriesUp(above)];
+}
+
+const isFile = (path: string): boolean => existsSync(path) && statSync(path).isFile();
 
 /**
- * Whether `specifier` names a package installed at or above `directory`. Where an import lands does not
- * say so: a path, or an alias from tsconfig.json, can lead into some other project's node_modules.
+ * Whether `real`, where `specifier` lands, is part of a package installed at or above `directory`: it
+ * takes both the name and the place. A path, or an alias from tsconfig.json, can lead into some other
+ * project's node_modules; and a name can lead out of ours, to a sibling in the workspace or a package
+ * that was linked, whose files are edited in place.
  */
-function isInstalled(specifier: string, directory: string): boolean {
+function isInstalled(specifier: string, directory: string, real: string): boolean {
   const name = /^(?![./]|file:)(?:@[^/]+\/)?[^/]+/.exec(specifier)?.[0];
-  if (name === undefined) return false;
-  for (let at = directory; ; at = dirname(at)) {
-    if (existsSync(join(at, "node_modules", name))) return true;
-    if (at === dirname(at)) return false;
-  }
+  if (name === undefined || !real.includes("/node_modules/")) return false;
+  return directoriesUp(directory).some((at) => {
+    const installed = join(at, "node_modules", name);
+    return existsSync(installed) && real.startsWith(`${realpathSync(installed)}/`);
+  });
 }
 
 /** Every answer Bun has: a package may name one file for `import` and another for `require`. */
@@ -53,6 +61,28 @@ function answers(specifier: string, directory: string): string[] {
   });
 }
 
+/** `configs` and every tsconfig they extend, whatever its name, also one from a package. */
+export function withExtended(configs: readonly string[]): string[] {
+  const all = new Set(configs.filter(isFile).map((path) => realpathSync(path)));
+  for (const path of all) {
+    let parsed: unknown;
+    try {
+      parsed = Bun.JSONC.parse(readFileSync(path, "utf8"));
+    } catch {
+      continue; // Its content counts; Bun cannot read more from it either.
+    }
+    const bases = [(parsed as { extends?: unknown } | null)?.extends].flat();
+    for (const base of bases.filter((b) => typeof b === "string")) {
+      const from = /^[./]/.test(base)
+        ? [dirname(path)]
+        : directoriesUp(dirname(path)).map((d) => join(d, "node_modules"));
+      const candidates = from.flatMap((d) => ["", ".json", "/tsconfig.json"].map((end) => resolve(d, base) + end));
+      for (const found of candidates.filter(isFile)) all.add(realpathSync(found));
+    }
+  }
+  return [...all].sort();
+}
+
 /** `files`: the project's scripts. `known`: every file the cache can hash. Both by path relative to `root`. */
 export function specInputs(root: string, files: ReadonlyMap<string, FileMeta>, known: ReadonlySet<string>): SpecInputs {
   const top = realpathSync(root);
@@ -61,9 +91,10 @@ export function specInputs(root: string, files: ReadonlyMap<string, FileMeta>, k
     if (!isAbsolute(answer)) return null; // `node:fs`, `bun:test`, `data:…`
     const path = isFile(answer) ? answer : answer.replace(/\?.*$/s, "");
     if (!isFile(path)) return undefined;
-    const file = relative(top, realpathSync(path));
+    const real = realpathSync(path);
+    const file = relative(top, real);
     if (known.has(file)) return LOADS_OTHERS.test(file) && !files.has(file) ? undefined : file;
-    return isInstalled(specifier, directory) ? null : undefined;
+    return isInstalled(specifier, directory, real) ? null : undefined;
   };
 
   const resolved = new Map<string, string[] | undefined>();
@@ -76,7 +107,7 @@ export function specInputs(root: string, files: ReadonlyMap<string, FileMeta>, k
     resolved.set(key, found);
     return found;
   };
-  const resolve = (specifiers: readonly string[], directory: string): string[] | undefined => {
+  const resolveAll = (specifiers: readonly string[], directory: string): string[] | undefined => {
     const found = specifiers.map((s) => resolveOne(s, directory));
     return found.includes(undefined) ? undefined : (found as string[][]).flat();
   };
@@ -87,11 +118,11 @@ export function specInputs(root: string, files: ReadonlyMap<string, FileMeta>, k
     const file = files.get(path);
     if (file === undefined) return [];
     if (!imported.has(path))
-      imported.set(path, importsUnread(file) ? undefined : resolve(file.imports, dirname(realpathSync(file.path))));
+      imported.set(path, importsUnread(file) ? undefined : resolveAll(file.imports, dirname(realpathSync(file.path))));
     return imported.get(path);
   };
   return {
-    resolve,
+    resolve: resolveAll,
     closure(starts) {
       const seen = new Set(starts);
       // A Set is walked in the order it grows, so this reaches what is added on the way.

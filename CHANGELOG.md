@@ -82,7 +82,9 @@ behaviour.
 - Fixed: with `[cache] specs = true`, in every version that has it, an import of a file the cache does not
   watch was passed over, so a change there did not run the spec: a file git ignores, one behind a link, in a
   submodule, or beside a project below its repository's top. Such a spec now runs every time, or, where a link
-  leads to a file of the project, when that file changes. A lockfile above the project counts too.
+  leads to a file of the project, when that file changes. That holds for a workspace or linked package imported
+  by name too. A lockfile above the project counts, and so do a tsconfig in a folder of it and what a tsconfig
+  extends.
 - Fixed: a local run could also say "this exact state passed" after an edit in a repository inside this one that
   is no submodule, in a submodule whose changes git is told to ignore, or behind a link. A repository with a link
   to a directory outside it, or to an ignored one, is not skipped any more.

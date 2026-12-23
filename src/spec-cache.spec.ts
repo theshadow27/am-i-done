@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 
 import { sha } from "./fingerprint.js";
@@ -85,6 +85,7 @@ describe("specHashes", () => {
       ['import "../borrowing/b";', join(outside.path, "node_modules/lent/index.ts"), "installed"],
       ['import "@w/w";', "packages/w/i.ts", "seen"],
       ['require("@w/w");', "packages/w/r.ts", "seen"],
+      ['import "ignored-link/g";', "gen/g.ts", "always run"],
       ['import "@/aliased";', "lib/aliased.ts", "seen"],
       ['import "#gen/g";', "gen/g.ts", "always run"],
       [`import ${JSON.stringify(at("lib/absolute.ts"))};`, "lib/absolute.ts", "seen"],
@@ -113,6 +114,7 @@ describe("specHashes", () => {
     mkdirSync(at("node_modules/@w"));
     for (const [target, link] of [
       ["../../packages/w", "node_modules/@w/w"],
+      ["../gen", "node_modules/ignored-link"],
       ["../lib", "src/to-lib"],
       ["../lib/file.ts", "src/to-file.ts"],
       ["../gen", "src/to-gen"],
@@ -186,7 +188,13 @@ describe("specHashes", () => {
       "packages/app/src/a.spec.ts": 'import "./own";\n',
       "packages/app/src/own.ts": "1;\n",
       "packages/app/src/beside.spec.ts": 'import "../../../lib/b";\n',
+      "packages/app/src/sibling.spec.ts": 'import "@example/lib";\n',
+      "packages/lib/package.json": '{ "name": "@example/lib", "main": "index.ts" }',
+      "packages/lib/index.ts": "1;\n",
+      ".gitignore": "node_modules/\n",
     });
+    mkdirSync(join(dir.path, "node_modules/@example"), { recursive: true });
+    symlinkSync("../../packages/lib", join(dir.path, "node_modules/@example/lib"));
     const git = (...args: string[]) =>
       Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: dir.path, env });
     git("init", "-q");
@@ -202,6 +210,29 @@ describe("specHashes", () => {
       return hashes().get("src/a.spec.ts");
     });
     expect(new Set([before.get("src/a.spec.ts"), ...seen]).size).toBe(3);
+  });
+
+  it("shares every tsconfig of the project and what one extends, through any chain and from a package", () => {
+    const inputs = {
+      "tsconfig.json": '{ "extends": ["./config/base", "@example/config/strict.json"], } // as TypeScript reads it',
+      "config/base.json": '{ "extends": "./deep.json" }',
+      "config/deep.json": '{ "extends": "../tsconfig.json" }',
+      "node_modules/@example/config/strict.json": "{}",
+      "src/tsconfig.json": "not JSON",
+    };
+    using dir = project({ ...inputs, "config/other.json": "{}" });
+    const hash = () => specHashes(dir.path, env).get("src/a.spec.ts");
+    const edit = (path: string) => writeFileSync(join(dir.path, path), `${readFileSync(join(dir.path, path))} `);
+    let before = hash();
+    expect(before).toBeDefined();
+    edit("config/other.json");
+    expect(hash()).toBe(before);
+    for (const path of Object.keys(inputs)) {
+      edit(path);
+      const after = hash();
+      expect([path, after]).not.toEqual([path, before]);
+      before = after;
+    }
   });
 
   it("changes a spec's hash when anything it imports changes, and every spec's when shared inputs do", () => {

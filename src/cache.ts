@@ -62,10 +62,9 @@ function onDisk(root: string, path: string): string {
  * the object store on every run).
  *
  * It is the whole repository's, wherever in it `git` runs: a project below the top imports from the
- * packages beside it and shares their lockfile. git names these paths from the top. `beside` leaves
- * out the files below that path.
+ * packages beside it and shares their lockfile. git names these paths from the top.
  */
-export function worktreeState(git: Git, beside?: string): string | undefined {
+export function worktreeState(git: Git): string | undefined {
   const top = placeInRepository(git)?.top;
   const status = git.run(
     ["status", "--porcelain=v2", "-z", "--untracked-files=all", "--ignore-submodules=none", "--no-renames"],
@@ -83,7 +82,6 @@ export function worktreeState(git: Git, beside?: string): string | undefined {
       const submodule = fields[0] !== "?" && fields[2]?.startsWith("S") === true;
       return { path, submodule, change: fields.slice(0, 2).join(" ") };
     })
-    .filter(({ path }) => beside === undefined || !path.startsWith(beside))
     .map(({ path, submodule, change }) => {
       const full = join(top, path);
       // git lists a repository inside this one that is no submodule as one path too.
