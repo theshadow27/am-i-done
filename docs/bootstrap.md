@@ -321,7 +321,50 @@ AGENTS.md, or a skill they load) so every agent does the same thing. The baselin
 The orchestrator is whoever merges: a person, or an agent given that role. The implementer does
 not merge their own unreviewed work.
 
-## 9. Afterwards
+## 9. Checking an existing setup
+
+A gate that nobody runs, or that passes by skipping, looks the same from the outside as one that
+works. Check it by hand now and then, and after any change to CI. None of this needs a tool.
+`am-i-done init --skill` installs an agent skill that does it, and recommends what is worth adopting
+(see the README).
+
+**Follow the gate from CI.** Start at the CI configuration and follow each command until it reaches
+`am-i-done`, or a tool that does something else.
+
+- **The trigger.** It has to run on a change before that change merges: on pull requests, or on pushes
+  to every branch. A tag, a schedule or a manual run is too late. Whether the job is _required_ is in
+  the repository's branch protection, not in the tree.
+- **The command.** The gate may be behind a package.json script (and its `pre` and `post` scripts), a
+  shell script with no extension, a task runner such as Make, Turborepo or Nx, a reusable workflow, a
+  composite action, or a variable. A step may run in another directory, with another package.json. The
+  whole pipeline may be on another CI system. `bun run test` runs the `test` script; `bun test` is
+  Bun's own test runner and does not.
+- **The mode.** `am-i-done` picks CI mode when `CI` or `GITHUB_ACTIONS` is set. Where neither is, pass
+  `--ci`: otherwise the fixers rewrite the checkout and then pass.
+- **What is left out.** `bunx --no-install am-i-done --list --ci` prints the stages CI gets, and the
+  built-ins left out with the reason. `--only`, `--from` and `--skip` run part of the gate: something
+  has to run the rest. `am-i-done init`, `--list` and `--help` check nothing.
+
+**Look for jobs that pass by skipping.** The usual forms:
+
+- a script that runs `exit 0` when a variable is empty;
+- `|| true`, or `continue-on-error: true`, on a step that is meant to block;
+- an `if:` that is never true, such as one on a secret that pull requests from forks do not get. On
+  GitHub a job skipped by its `if:` counts as passed, even when it is required;
+- a path filter that leaves out files the check depends on;
+- a test command that matches no files, or whose filter has gone stale.
+
+Read what the step is for before changing it. An optional upload may fail, and a script may leave
+early when there is nothing to do. Then read the log of a recent run: it says what ran.
+
+**Check the hooks.** Read the hook, not only its name. `git config core.hooksPath` is set per clone, so
+look for what sets it for everyone, such as a `prepare` script. A hook manager keeps its commands in
+its own files.
+
+**Check the version.** What runs is what bun.lock resolves, not the range in package.json. A
+`catalog:` entry takes its version from the root package.json, and `overrides` win over both.
+
+## 10. Afterwards
 
 - Put the definition of done in CLAUDE.md (or AGENTS.md); the README has a paragraph to paste.
 - Put the agent workflow (section 8) in the same place, so every agent that runs the gate also

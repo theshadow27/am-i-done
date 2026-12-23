@@ -36,8 +36,8 @@ bun run am-i-done
 ```
 
 `init` writes `done.toml`, an example rule with its fixtures, a `scripts/stages/` folder, two
-package.json scripts, a `.gitignore` entry and (with `--hooks`) git hooks. It never overwrites a file
-that exists.
+package.json scripts, a `.gitignore` entry and (with `--hooks`) git hooks. `--skill` adds
+[an agent skill](#the-doctor-skill). It never overwrites a file that exists.
 
 The `am-i-done` script it adds is `bun install --frozen-lockfile --no-summary && am-i-done`. A fresh
 checkout or worktree has no `node_modules`, so it has no `am-i-done` binary until it installs. With
@@ -308,7 +308,7 @@ without testing anything, workspace import boundaries, leaked home paths, a cove
 modules, specs that registered no tests, and more. [docs/ideas.md](docs/ideas.md) lists more that
 are not written yet. [docs/bootstrap.md](docs/bootstrap.md) is the guide to setting a project up:
 which rules and stages to pick, how to move a gate of your own onto the package, Zod schemas in a
-`types` package, and the agent workflow around the gate.
+`types` package, checking by hand that CI runs the gate, and the agent workflow around it.
 
 ## Temp files: `am-i-done/tmp`
 
@@ -418,6 +418,21 @@ every commit. It runs typecheck, lint, the architecture rules and the tests.
 - run: bun install --frozen-lockfile
 - run: bun run am-i-done # --ci is implied when CI is set
 ```
+
+## The doctor skill
+
+`am-i-done-doctor` is an agent skill. An agent that follows it reads the repository's gate, CI, hooks,
+tests and agent instructions, and recommends the few practices worth adopting there, each with its
+evidence. It never runs as part of `am-i-done`, and it changes nothing until you ask.
+
+`bunx am-i-done init --skill` does what `init` does, and also writes the skill to
+`.claude/skills/am-i-done-doctor/SKILL.md`, where Claude Code finds it. For the skill alone, or for a
+newer copy after an upgrade, copy the file from
+`node_modules/am-i-done/templates/skills/am-i-done-doctor/` yourself.
+
+It is plain markdown, so other agents use the same file. Copy the `am-i-done-doctor` directory to where
+your agent looks for skills, or tell it: "Follow
+node_modules/am-i-done/templates/skills/am-i-done-doctor/SKILL.md and report."
 
 ## Status
 

@@ -18,19 +18,23 @@ export const SCRIPTS = {
   "doing-it-wrong": "doing-it-wrong",
 };
 
-export const USAGE = `Usage: am-i-done init [--hooks]
+/** The agent skill: where the package keeps it, and where `--skill` puts it. */
+export const SKILL = "skills/am-i-done-doctor/SKILL.md";
+
+export const USAGE = `Usage: am-i-done init [--hooks] [--skill]
 
 Sets up the current directory: done.toml, an example rule and its fixtures, the stages folder,
 the package.json scripts, and .gitignore. Never overwrites a file that exists.
 
-  --hooks    Also install git hooks (pre-commit, pre-push) in .githooks/ and point git at them`;
+  --hooks    Also install git hooks (pre-commit, pre-push) in .githooks/ and point git at them
+  --skill    Also install the am-i-done-doctor agent skill in .claude/skills/`;
 
 /** `am-i-done init`. Returns the exit code. */
 export async function init(argv: string[], io: Io): Promise<number> {
   const { values } = parseArgs({
     args: argv,
     strict: true,
-    options: { hooks: { type: "boolean" }, help: { type: "boolean", short: "h" } },
+    options: { hooks: { type: "boolean" }, skill: { type: "boolean" }, help: { type: "boolean", short: "h" } },
   });
   if (values.help) {
     io.console.info(USAGE);
@@ -64,6 +68,7 @@ export async function init(argv: string[], io: Io): Promise<number> {
     place("hooks/pre-push", ".githooks/pre-push", 0o755);
     report.push(setHooksPath(root));
   }
+  if (values.skill) place(SKILL, `.claude/${SKILL}`);
 
   io.console.info(
     ["am-i-done init:", ...report, "", "Next: bun run am-i-done --list, then bun run am-i-done"].join("\n"),
