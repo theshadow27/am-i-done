@@ -162,6 +162,15 @@ describe("the test stage", () => {
     expect(output).toContain("spec cache off: Bun runs src/loud.spec.TS only in a run of every spec");
   });
 
+  it("fails, and remembers nothing, when Bun passes over a spec it was given", async () => {
+    using dir = project({ "src/b.spec.ts": "process.exit(0);\n" });
+    for (const _ of [1, 2])
+      expect(await run(dir.path)).toMatchObject({
+        success: false,
+        error: expect.stringMatching(/^bun test ran an unknown number of the 2 spec files it was given/),
+      });
+  });
+
   it("fails when there are no specs at all", async () => {
     using dir = project({ "src/a.spec.ts": null, "src/b.spec.ts": null });
     expect(await run(dir.path)).toEqual({ success: false, error: "no specs found" });

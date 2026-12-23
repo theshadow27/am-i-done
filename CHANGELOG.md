@@ -30,6 +30,8 @@ behaviour.
 - A stage that names `test` in `after` or `before` waits for, or goes before, every configured class.
 - `options.testClasses` tells a stage function which test classes the run includes. `fail-first` judges only
   their specs, and names each changed spec it left alone.
+- `fail-first` takes for a spec what Bun does: `a.Test.ts` is one, `a.spec.mtsx` is not.
+- With `[cache] specs = true`, `test` fails if Bun ran fewer spec files than it was given.
 - Fixed: with `[cache] specs = true`, the `test` stage never ran a spec that git ignores, though
   `bun test` does, so one that failed was not reported. Such a spec now runs every time.
 

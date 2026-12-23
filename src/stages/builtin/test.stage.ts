@@ -1,7 +1,7 @@
 import { loadConfig } from "../../config.js";
 import { REACT_ACT } from "../../output-guard.js";
 import type { Stage } from "../../types.js";
-import { bunTest, cachedRun, cacheOff } from "../bun-test.js";
+import { bunTest, cachedRun, cacheOff, checkCount } from "../bun-test.js";
 
 /**
  * `bun test`. With `[cache] specs = true`, outside CI, with no arguments of its own and no coverage
@@ -19,7 +19,8 @@ export default {
   command: async (options) => {
     const config = await loadConfig(options.root);
     const off = cacheOff(config, options);
-    if (off === undefined) return cachedRun(config, options, (paths) => bunTest(options, paths));
+    if (off === undefined)
+      return cachedRun(config, options, async (paths) => checkCount(await bunTest(options, paths), paths));
     const result = await bunTest(options, []);
     return off === "off" ? result : { ...result, output: `${result.output}\nspec cache ${off}` };
   },

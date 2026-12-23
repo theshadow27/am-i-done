@@ -1,4 +1,4 @@
-import { type Dirent, readdirSync, realpathSync, statSync } from "node:fs";
+import { type Dirent, readdirSync, realpathSync, type Stats, statSync } from "node:fs";
 import { extname, join, relative, resolve } from "node:path";
 
 import { bunfigTest } from "./bunfig-test.js";
@@ -24,15 +24,38 @@ export const isSpecName = (path: string): boolean => SPEC.test(path);
  */
 export const runsWhenNamed = (path: string): boolean => !/[A-Z]/.test(extname(path));
 
-/** `path` with its links resolved, or `undefined` for a link to nothing. */
-function real(path: string): { path: string; directory: boolean } | undefined {
-  const stat = statSync(path, { throwIfNoEntry: false });
-  return stat && { path: realpathSync(path), directory: stat.isDirectory() };
+/** What `read` returns, or `instead` for the error codes it names. Any other error is thrown. */
+function reading<T>(read: () => T, instead: Partial<Record<"EACCES" | "ELOOP", T>>): T {
+  try {
+    return read();
+  } catch (error) {
+    const known = Object.entries(instead).find(([code]) => code === (error as { code?: unknown }).code);
+    if (known === undefined) throw error;
+    return known[1];
+  }
 }
+
+/** What `path` leads to: `undefined` for a link to nothing or to itself, `locked` where permissions hide it. */
+const look = (path: string): Stats | "locked" | undefined =>
+  reading<Stats | "locked" | undefined>(() => statSync(path, { throwIfNoEntry: false }), {
+    ELOOP: undefined,
+    EACCES: "locked",
+  });
+
+/**
+ * `path` with its links resolved, or as it is where it may not be read: Bun 1.4 opens a file to
+ * resolve it. `bun test` too reports such a spec by each path that leads to it.
+ */
+const resolved = (path: string): string => reading(() => realpathSync(path), { EACCES: path });
+
+/** A directory's entries, none if it may not be read: Bun passes over one too, and does not say so. */
+const entries = (directory: string): Dirent[] =>
+  reading(() => readdirSync(directory, { withFileTypes: true }), { EACCES: [] });
 
 /**
  * Paths relative to `root`, sorted. Links are followed, as Bun follows them, but each file is listed
- * once: under its own path if the walk reaches that, else under the first link to it.
+ * once: under its own path if the walk reaches that, else under the first link to it. A spec that is
+ * there and may not be read is listed, because Bun fails on it.
  */
 export function discoverSpecs(root: string): string[] {
   const { root: scanned, pathIgnorePatterns } = bunfigTest(root);
@@ -44,14 +67,16 @@ export function discoverSpecs(root: string): string[] {
   const enter = (path: string) => {
     // A pattern that matches a directory keeps Bun out of it.
     if (matchesAny(ignored, relative(root, path))) return;
-    const target = real(path);
-    if (target === undefined || seen.has(target.path)) return;
-    seen.add(target.path);
-    if (target.directory) walk(path);
-    else found.push(relative(root, path));
+    const stat = look(path);
+    if (stat === undefined) return;
+    const target = resolved(path);
+    if (seen.has(target)) return;
+    seen.add(target);
+    if (stat !== "locked" && stat.isDirectory()) walk(path);
+    else if (stat !== "locked" || isSpecName(path)) found.push(relative(root, path));
   };
   const walk = (directory: string) => {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    for (const entry of entries(directory)) {
       const path = join(directory, entry.name);
       if (entry.isSymbolicLink()) links.push(path);
       else if (wanted(entry)) enter(path);
@@ -59,7 +84,8 @@ export function discoverSpecs(root: string): string[] {
   };
   enter(typeof scanned === "string" ? resolve(root, scanned) : resolve(root));
   for (let link = links.shift(); link !== undefined; link = links.shift()) {
-    const directory = statSync(link, { throwIfNoEntry: false })?.isDirectory() === true;
+    const stat = look(link);
+    const directory = typeof stat === "object" && stat.isDirectory();
     if (directory ? enterable(link) : isSpecName(link)) enter(link);
   }
   return found.sort();

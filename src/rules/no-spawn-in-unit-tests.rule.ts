@@ -138,16 +138,32 @@ function declared(node: TSESTree.Node): string | undefined {
     case "ExportAllDeclaration":
       return node.exportKind === "type" ? undefined : node.source.value;
     case "TSExternalModuleReference":
-      return staticString(node.expression);
+      return (node.parent as TSESTree.TSImportEqualsDeclaration).importKind === "type"
+        ? undefined
+        : staticString(node.expression);
     default:
       return loaded(node);
   }
 }
 
-/** `Bun.spawn = fake` and `expect(Bun.spawn)`: a spec that replaces spawn starts nothing. */
-function replacesOrAsserts(node: TSESTree.Node): boolean {
-  const { parent } = node;
-  if (parent?.type === "AssignmentExpression") return parent.left === node;
+const WRAPPERS = new Set([
+  "ChainExpression",
+  "TSAsExpression",
+  "TSNonNullExpression",
+  "TSSatisfiesExpression",
+  "TSTypeAssertion",
+]);
+/** Members of `Bun.$` that only build text. */
+const TEXT = new Set(["escape", "braces"]);
+
+/** `Bun.spawn = fake`, `expect(Bun.spawn)` and `Bun.$.escape(text)`: none of them starts anything. */
+function startsNothing(node: TSESTree.Node): boolean {
+  let whole = node;
+  while (whole.parent !== undefined && WRAPPERS.has(whole.parent.type)) whole = whole.parent;
+  const { parent } = whole;
+  if (parent?.type === "AssignmentExpression") return parent.left === whole;
+  if (parent?.type === "MemberExpression")
+    return parent.object === whole && TEXT.has(staticKey(parent.property, parent.computed) ?? "");
   return parent?.type === "CallExpression" && parent.callee.type === "Identifier" && parent.callee.name === "expect";
 }
 
@@ -165,7 +181,7 @@ function chained(node: TSESTree.Node): { replaced: boolean; whole: TSESTree.Node
 }
 
 /** Whether the spy `call` makes is given a behaviour: in its own chain, or later through the variable it is kept in. */
-function isReplaced(call: TSESTree.CallExpression, program: TSESTree.Program): boolean {
+function isReplaced(call: TSESTree.CallExpression, program: TSESTree.Program, names: Bindings): boolean {
   const { replaced, whole } = chained(call);
   const { parent } = whole;
   let kept: TSESTree.Node | undefined;
@@ -173,9 +189,11 @@ function isReplaced(call: TSESTree.CallExpression, program: TSESTree.Program): b
   if (parent?.type === "AssignmentExpression") kept = parent.left;
   if (replaced || kept?.type !== "Identifier") return replaced;
   const { name } = kept;
+  const spy = names.lookup(name, kept);
   let later = false;
   walk(program, (node) => {
-    later ||= node.type === "Identifier" && node.name === name && chained(node).replaced;
+    later ||=
+      node.type === "Identifier" && node.name === name && names.lookup(name, node) === spy && chained(node).replaced;
   });
   return later;
 }
@@ -211,7 +229,8 @@ export default {
   ],
   check(ctx) {
     const { program } = ctx.ast();
-    const meaning = meanings(bindings(program));
+    const names = bindings(program);
+    const meaning = meanings(names);
     const banned = startsProcesses(ctx);
     const flag = (node: TSESTree.Node) =>
       ctx.violated(node.loc.start.line, node.loc.start.column + 1, snippetAt(ctx.file.content, node.range[0]));
@@ -234,14 +253,18 @@ export default {
       } else if (node.type === "ImportDeclaration" || node.type === "ExportNamedDeclaration") {
         for (const s of node.specifiers) if (!isType(s) && member(from, sourceName(s)) === "spawn") flag(s);
       } else if (node.type === "MemberExpression") {
-        if (meaning(node) === "spawn" && !replacesOrAsserts(node)) flag(node);
+        if (meaning(node) === "spawn" && !startsNothing(node)) flag(node);
       } else if (node.type === "VariableDeclarator" && node.init !== null) {
         flagTaken(node.id, meaning(node.init));
       } else if (node.type === "AssignmentExpression") {
         flagTaken(node.left, meaning(node.right));
       } else if (node.type === "CallExpression") {
         const spied = spiedOn(node);
-        if (spied !== undefined && member(meaning(spied.object), spied.key) === "spawn" && !isReplaced(node, program))
+        if (
+          spied !== undefined &&
+          member(meaning(spied.object), spied.key) === "spawn" &&
+          !isReplaced(node, program, names)
+        )
           flag(node);
       } else if (node.type === "NewExpression" && meaning(node.callee) === "worker") flag(node);
     });

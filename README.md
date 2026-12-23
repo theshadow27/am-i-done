@@ -173,8 +173,8 @@ project has a `test` stage of its own, which keeps the name.
   `Bun.$` or `node:child_process`, or runs `new Worker`, through aliases and namespace imports too.
   It reads the spec, not what the spec imports: name your own process helpers in `helpers`, a file by
   its path with the extension, a package by its name. An entry that is neither fails. Like every rule
-  it does not see a file git ignores, and it does not follow a destructured parameter
-  (`({ spawn } = Bun) => …`).
+  it does not see a file git ignores, and it does not follow a parameter
+  (`({ spawn } = Bun) => …`, `import("bun").then((m) => m.spawn())`).
 - **A rule for one class.** Any rule of yours can set `testClass: "unit"` to see only that class's
   specs. It fails to load if the class is not configured.
 - **The spec cache** applies to `unit` only. Integration and e2e specs run things they do not import.
@@ -188,6 +188,9 @@ process, and nothing adds the processes up. So:
 - To hold only some classes to it, leave `coverage` out of bunfig.toml and set `coverage = true` on
   those classes in done.toml. A file that only an unmeasured class loads is then held to nothing, and
   every measured run warns of it.
+- Where Bun writes a report (`coverageReporter = ["lcov"]`) and more than one class is measured, each
+  writes its own: `coverage/unit/lcov.info`. A `coverageDir` in bunfig.toml overrides that, and each
+  class then writes over the one before.
 - A local run that leaves a class out has not measured the files only that class loads.
 
 ### Fail first (opt-in)
