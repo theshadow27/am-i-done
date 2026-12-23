@@ -110,17 +110,19 @@ mode = "report"
 - **Do not recommend it** for a suite that takes seconds, for one with a single kind of test, or where
   separate jobs already split it. If you cannot learn how long the suite takes, say so.
 - **Check first** that the installed README has `### Test classes (opt-in)`. Every spec must belong to
-  exactly one class, a stage that names `test` must change, and a coverage threshold is held against
-  each class alone. Say which of these apply here.
+  exactly one class. Unit specs then run before each commit too, and the other classes only in CI or by
+  name. A `[stages]` setting or a command such as `am-i-done --skip test` that names `test` is refused.
+  A `test` stage of the project's own stays, and runs beside the classes. A coverage threshold is held
+  against each class alone. Say which of these apply here.
 
 ### Agent workflow
 
 Only where agents make many of the changes: look at commit trailers, agent instruction files and pull
 request text. Compare what is written down, wherever it is, with `## 8. Agent-driven workflow`. Look for
 the practice and not its name. Recommend the missing part that would have caught something in this
-history. A repository that agents rarely touch needs none of it. On GitHub, where pull requests merge
-without a passing review of their last commit, `am-i-done init --review-gate` can enforce one. Check first
-that the installed README describes it.
+history. A repository that agents rarely touch needs none of it. On GitHub, where pull requests
+into the default branch merge without a passing review of their last commit, `am-i-done init --review-gate`
+adds a status to require there. Check first that the installed README describes it.
 
 ## Report
 

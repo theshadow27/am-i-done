@@ -26,12 +26,6 @@ const blocks = [...body.matchAll(/^```(\w*)\n([\s\S]*?)^```$/gm)].map((m) => ({ 
 const prose = body.replace(/^```[\s\S]*?^```$/gm, "");
 const spans = [...new Set([...prose.matchAll(/`([^`]+)`/g)].map((m) => (m[1] ?? "").replace(/\s+/g, " ")))];
 
-/** Settings and headings of a feature that is not on main yet. Delete this when it is: the specs then say so. */
-const PENDING = {
-  tables: ["tests.unit", "tests.integration", "tests.e2e"],
-  headings: ["### Test classes (opt-in)"],
-};
-
 /** Spans that name something outside this package: other tools' commands, files and settings. */
 const OTHER = [
   "--no-install",
@@ -99,7 +93,7 @@ describe("the doctor skill", () => {
 
   it("cites headings the guide or the README has", () => {
     const lines = new Set(`${read("docs/bootstrap.md")}\n${read("README.md")}`.split("\n"));
-    expect(ofKind("heading").filter((h) => !lines.has(h))).toEqual(PENDING.headings);
+    expect(ofKind("heading").filter((h) => !lines.has(h))).toEqual([]);
   });
 
   it("cites commands and flags the CLI accepts", async () => {
@@ -128,7 +122,7 @@ describe("the doctor skill", () => {
     const settings = ofKind("setting").map((s) => SETTING.exec(s) ?? []);
     const refused = settings.filter(([, name = "", key]) => rejected(`${table(name)}${key ? `${key} = 0\n` : ""}`));
     const inBlocks = blocks.filter(({ code }) => rejected(code)).map(({ code }) => /^\[(.+)\]$/m.exec(code)?.[1]);
-    expect([...inBlocks, ...refused.map(([, name]) => name)]).toEqual(PENDING.tables);
+    expect([...inBlocks, ...refused.map(([, name]) => name)]).toEqual([]);
     expect(rejected("[run]\nno_such_key = 0\n")).toBe(true);
     expect(blocks.map(({ lang }) => lang)).toEqual(["toml"]);
   });
