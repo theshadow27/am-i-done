@@ -176,7 +176,8 @@ project has a `test` stage of its own, which keeps the name.
   It reads the spec, not what the spec imports: name your own process helpers in `helpers`, a file by
   its path with the extension, a package by its name. An entry that is neither fails. Like every rule
   it does not see a file git ignores, and it does not follow a parameter
-  (`({ spawn } = Bun) => …`, `import("bun").then((m) => m.spawn())`).
+  (`({ spawn } = Bun) => …`, `import("bun").then((m) => m.spawn())`). A spy counts as replaced wherever
+  its `mockImplementation` is written, also where nothing calls it, or only after the spawn.
 - **A rule for one class.** Any rule of yours can set `testClass: "unit"` to see only that class's
   specs. It fails to load if the class is not configured.
 - **The spec cache** applies to `unit` only. Integration and e2e specs run things they do not import.

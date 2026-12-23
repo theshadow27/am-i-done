@@ -13,7 +13,7 @@ export type Binding =
   | { kind: "import"; source: string; name: string }
   /** Initialised from `init`; `keys`: the properties a destructuring goes through to take it, outermost first. */
   | { kind: "value"; init: TSESTree.Expression; keys: readonly string[] }
-  /** A parameter, function, class or anything else that says nothing about its value. */
+  /** A parameter, function, class, enum, namespace or anything else that says nothing about its value. */
   | { kind: "other" };
 
 /** One for each declaration, so that two names are the same variable when their bindings are the same object. */
@@ -116,6 +116,13 @@ export function bindings(program: TSESTree.Program): Bindings {
     else if (node.type === "ClassDeclaration" || node.type === "FunctionDeclaration") {
       if (node.id !== null) declare(enclosing(parent as TSESTree.Node, SCOPES), node.id.name, other());
     }
+    // A `declare` says that the name exists elsewhere, and `declare global` is no name at all.
+    else if ((node.type === "TSEnumDeclaration" || node.type === "TSModuleDeclaration") && !node.declare) {
+      declarePattern(enclosing(parent as TSESTree.Node, SCOPES), node.id);
+    }
+    // The name of an expression is known inside it only.
+    else if ((node.type === "ClassExpression" || node.type === "FunctionExpression") && node.id !== null)
+      declare(node, node.id.name, other());
     if ("params" in node && FUNCTIONS.has(node.type))
       for (const param of node.params as TSESTree.Node[]) declarePattern(node, param);
   });

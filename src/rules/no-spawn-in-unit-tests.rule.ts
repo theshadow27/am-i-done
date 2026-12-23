@@ -153,13 +153,19 @@ const WRAPPERS = new Set([
   "TSSatisfiesExpression",
   "TSTypeAssertion",
 ]);
+/** `node` with what only TypeScript or `?.` puts around it: `(node as any)`, `node!`. */
+function wrapped(node: TSESTree.Node): TSESTree.Node {
+  let whole = node;
+  while (whole.parent !== undefined && WRAPPERS.has(whole.parent.type)) whole = whole.parent;
+  return whole;
+}
+
 /** Members of `Bun.$` that only build text. */
 const TEXT = new Set(["escape", "braces"]);
 
 /** `Bun.spawn = fake`, `expect(Bun.spawn)` and `Bun.$.escape(text)`: none of them starts anything. */
 function startsNothing(node: TSESTree.Node): boolean {
-  let whole = node;
-  while (whole.parent !== undefined && WRAPPERS.has(whole.parent.type)) whole = whole.parent;
+  const whole = wrapped(node);
   const { parent } = whole;
   if (parent?.type === "AssignmentExpression") return parent.left === whole;
   if (parent?.type === "MemberExpression")
@@ -171,11 +177,11 @@ const REPLACES = /^mock(?:Implementation|ReturnValue|ResolvedValue|RejectedValue
 
 /** The calls chained on `node`: whether one gives the spy a behaviour, and the whole chain. */
 function chained(node: TSESTree.Node): { replaced: boolean; whole: TSESTree.Node } {
-  let whole = node;
+  let whole = wrapped(node);
   let replaced = false;
   while (whole.parent?.type === "MemberExpression" && whole.parent.parent.type === "CallExpression") {
     replaced ||= REPLACES.test(staticKey(whole.parent.property, whole.parent.computed) ?? "");
-    whole = whole.parent.parent;
+    whole = wrapped(whole.parent.parent);
   }
   return { replaced, whole };
 }
