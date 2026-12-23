@@ -11,9 +11,10 @@ export const TEMPLATES = join(import.meta.dir, "..", "..", "templates");
  * The package.json scripts. `bun install` comes first so a fresh checkout (or a fresh worktree),
  * which has no node_modules and so no `am-i-done` binary, can still run the gate; when nothing
  * changed it returns in a few milliseconds.
+ * `--no-summary`, not `--silent`: `--silent` also hides why a stale lockfile failed.
  */
 export const SCRIPTS = {
-  "am-i-done": "bun install --frozen-lockfile --silent && am-i-done",
+  "am-i-done": "bun install --frozen-lockfile --no-summary && am-i-done",
   "doing-it-wrong": "doing-it-wrong",
 };
 
