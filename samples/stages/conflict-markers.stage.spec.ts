@@ -18,7 +18,8 @@ const SPACED = `${"> ".repeat(7)}feature`;
 const env = () => {
   const out: Record<string, string | undefined> = {};
   for (const [key, value] of Object.entries(process.env)) if (!key.startsWith("GIT_")) out[key] = value;
-  return out;
+  // Not the developer's own settings: a hooks path or signed commits there would change what git does here.
+  return { ...out, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 };
 
 function git(cwd: string, ...args: string[]): boolean {
@@ -105,6 +106,13 @@ describe("conflict-markers", () => {
     ]);
   });
 
+  it("finds a marker after every kind of list marker, as bun fmt leaves it", async () => {
+    const before = ["- ", "* ", "+ ", "1. ", "12) ", "- [ ] ", "> - ", "- 1. "];
+    const lines = before.flatMap((text) => [OURS, BASE, THEIRS, SPACED].map((marker) => `${text}${marker}`));
+    using dir = repo({ "list.md": `${lines.join("\n")}\n` });
+    expect(await places(run(dir.path))).toEqual(lines.map((_, i) => `list.md:${i + 1}`));
+  });
+
   it("leaves alone text that only looks like a marker", async () => {
     using dir = repo({
       "heading.md": `Title\n${MIDDLE}\n\n> Quoted\n> ${MIDDLE}\n`,
@@ -172,6 +180,14 @@ describe("conflict-markers", () => {
         'allowed "fixtures/**": say why it may hold conflict markers\n' +
         'allowed "b.md": no conflict marker there, so remove the entry',
     });
+  });
+
+  it("takes only * and ** in its list for wildcards", async () => {
+    const names = ["docs/[id].md", "docs/i.md", "docs/d.md", "{a,b}.md", "a.md", "!c.md", "a?.md", "ab.md"];
+    using dir = repo(Object.fromEntries(names.map((name) => [name, `${OURS}\n`])));
+    const allowed = Object.fromEntries(["docs/[id].md", "{a,b}.md", "!c.md", "a?.md"].map((name) => [name, "why"]));
+    expect(await places(run(dir.path, {}, allowed))).toEqual(["a.md:1", "ab.md:1", "docs/d.md:1", "docs/i.md:1"]);
+    expect(await run(dir.path, {}, { "docs/*.md": "why", "**/*.md": "why" })).toEqual({ success: true });
   });
 
   it("fails when git cannot run", async () => {

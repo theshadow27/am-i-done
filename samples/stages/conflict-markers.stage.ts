@@ -6,23 +6,28 @@ import type { Stage, StageOptions, StageResult } from "am-i-done";
  * tool parses, nothing does: the text is valid, and every other stage passes.
  *
  * A pattern anchored to the start of the line is not enough, because a formatter that runs before
- * anyone looks moves the markers. It indents them under a list item, puts them behind a quote's `>`
- * or in a table cell, joins them to the line before, and spaces a closing marker in Markdown out to
- * `> > > > > > > branch`, which is a quote seven levels deep. This stage finds those too, and runs
- * before the built-in formatter and linters.
+ * anyone looks moves the markers. This stage runs before the built-in formatter and linters, and
+ * finds what one that ran earlier leaves. In every tracked text file under the project:
  *
- * Every tracked text file under the project is checked, whatever its type. In `pre-commit` mode the
- * text is what the commit will hold, not what is on disk. A line of `=======` is never reported: it
- * underlines a Markdown heading, and git writes it only between markers that are reported. So a
- * conflict of which only that line is left passes. A marker straight after a quote mark or backtick is
- * someone writing about markers, and passes. Markers of another length (`conflict-marker-size` in
- * .gitattributes) are not seen.
+ * - `<<<<<<< ` and `>>>>>>> ` anywhere in a line, so also indented, in a table cell or joined to the
+ *   line before; but not straight after a quote mark or backtick, where someone writes about markers.
+ * - `||||||| `, the line diff3 and zdiff3 put above the common ancestor, where only indentation, `>`,
+ *   list markers (`-`, `1.`, `[ ]`) come before it, and the line does not end in `|`: that is a table
+ *   row of empty cells.
+ * - In Markdown, `> > > > > > > `, which is what a formatter makes of a closing marker, after the same.
+ *   A real quote seven or more levels deep is reported too, and so is each line it holds.
+ *
+ * In `pre-commit` mode the text is what the commit will hold, not what is on disk. A line of `=======`
+ * is never reported: it underlines a Markdown heading, and git writes it only between markers that are.
+ * So a conflict of which only that line is left passes. Markers of another length
+ * (`conflict-marker-size` in .gitattributes) are not seen. Files git takes for binary are searched as
+ * well, because a lockfile is often marked as one.
  *
  * A file that must hold markers (a fixture, a tutorial) is named in ALLOWED with the reason. An
  * entry that lets nothing through fails the stage, so the list cannot outlive its files.
  */
 
-/** Path or glob, from the project's root, to why it may hold conflict markers. */
+/** Path from the project's root, in which only `*` and `**` are wildcards, to why it may hold conflict markers. */
 const ALLOWED: Record<string, string> = {};
 
 // Built, not written out, so that this file does not hold what it looks for.
@@ -30,9 +35,10 @@ const LITERALS = ["<".repeat(7), "|".repeat(7), ">".repeat(7), "> ".repeat(7)].m
 
 const OURS = /(?<![<"'`])<{7} /;
 const THEIRS = /(?<![>"'`])>{7} /;
-/** The line diff3 and zdiff3 put above the common ancestor. One that also ends in `|` is a table row of empty cells. */
-const BASE = /^[\s>*+-]*\|{7} (?!.*\|\s*$)/;
-const SPACED_THEIRS = /^\s*(?:> ){7}/;
+/** Indentation, quotes and list markers, to the start of the line. */
+const BEFORE = String.raw`^(?:[\s>]|[-*+] |\d+[.)] |\[[ xX]\] )*`;
+const BASE = new RegExp(`${BEFORE}\\|{7} (?!.*\\|\\s*$)`);
+const SPACED_THEIRS = new RegExp(`${BEFORE}(?:> ){7}`);
 const MARKDOWN = /\.(?:md|mdx|markdown)$/i;
 
 const isMarker = (file: string, text: string): boolean =>
@@ -89,9 +95,9 @@ export const conflictMarkersStage = (allowed: Record<string, string>) =>
       const found = await markers(options);
       if (found === undefined) return { success: false, error: "git grep failed, so no file was checked" };
       const allow = Object.entries(allowed).map(([path, reason]) => {
-        const glob = new Bun.Glob(path);
-        // By name first: in a glob, the brackets of `[id].md` are a set of letters.
-        return { path, reason, covers: ({ file }: Hit) => file === path || glob.match(file) };
+        // In a glob, the brackets of `[id].md` would be a set of letters, and let `i.md` through.
+        const glob = new Bun.Glob(path.replace(/[?[\]{}!\\]/g, "\\$&"));
+        return { path, reason, covers: ({ file }: Hit) => glob.match(file) };
       });
       const wrong = [
         ...found
