@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { amIDone } from "./cli/am-i-done.js";
 import { parseConfig } from "./config.js";
-import { addedCases, changedSpecs, resultOf, runFailFirst, type Verdict } from "./fail-first.js";
+import { addedCases, changedSpecs, expectsFailure, resultOf, runFailFirst, type Verdict } from "./fail-first.js";
 import { gitIn } from "./fingerprint.js";
 import { sweepScratchTrees } from "./scratch-tree.js";
 import { stageArgv } from "./stage-process.js";
@@ -74,6 +74,7 @@ describe("a change with every kind of added test", () => {
         'import { zero } from "dep";\nexport const sum = (a: number, b: number) => (b === zero ? a : 0);\n',
       "pkg/src/sum.spec.ts": `${SUM_SPEC}});\n`,
       "pkg/src/old-name.spec.ts": `${BUN}it("moved with its file", () => {});\n// ${"padding ".repeat(20)}\n`,
+      "pkg/src/moved.spec.ts": `${BUN}it("moved as it was", () => {});\n`,
       "pkg/src/broken.spec.ts": `${BUN}import "./not-written-yet";\nit("was broken", () => {});\n`,
       "pkg/src/type.spec.ts": "export type A = 1;\n",
       "pkg/src/empty.spec.ts": "export {};\n",
@@ -86,7 +87,9 @@ describe("a change with every kind of added test", () => {
     git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
 
     git(root, "mv", "pkg/src/old-name.spec.ts", "pkg/src/new-name.spec.ts");
+    git(root, "mv", "pkg/src/moved.spec.ts", "pkg/src/elsewhere.spec.ts");
     write(root, {
+      "pkg/src/new-name.spec.ts": `${BUN}it("moved with its file", () => {});\n// ${"padding ".repeat(20)}edited\n`,
       "outside.spec.ts": `${BUN}it("is another project's", () => {});\n`,
       "pkg/src/sum.ts": "export const sum = (a: number, b: number) => a + b;\n",
       "pkg/src/sum.spec.ts": `${SUM_SPEC}
@@ -101,6 +104,13 @@ describe("a change with every kind of added test", () => {
     beforeAll(() => { if (sum(1, 1) !== 2) throw new Error("no"); });
     it("behind a hook", () => {});
   });
+  it.failing("known bug", () => expect(sum(2, 2)).toBe(5));
+  it.failing(
+    "known bug, formatted",
+    () => expect(sum(2, 2)).toBe(5),
+  );
+  const known = it.failing;
+  known("no longer a bug", () => {});
 });
 `,
       "pkg/src/__snapshots__/sum.spec.ts.snap":
@@ -139,7 +149,7 @@ describe("a change with every kind of added test", () => {
       const end = rest.findIndex((l) => !l.startsWith("  "));
       return rest.slice(0, end === -1 ? undefined : end).map((l) => l.trim().replace(/ \(.*/, ""));
     };
-    expect(lines[0]).toStartWith("12 test(s) added since origin/main (");
+    expect(lines[0]).toStartWith("15 test(s) added since origin/main (");
     expect(under(/^2 passed there/)).toEqual([
       "src/empty.spec.ts:2 first test of its file",
       "src/sum.spec.ts:6 sum > vacuous",
@@ -154,10 +164,13 @@ describe("a change with every kind of added test", () => {
       "src/sum.spec.ts:10 sum > todo",
       "src/sum.spec.ts:15 sum > hooked > behind a hook",
     ]);
-    expect(under(/^3 not judged/)).toEqual([
+    expect(under(/^6 not judged/)).toEqual([
       "src/broken.spec.ts:2 was broken",
       "src/exits.spec.ts:2 no longer exits",
       "src/sum.spec.ts:8 sum > adds zero",
+      "src/sum.spec.ts:17 sum > known bug",
+      "src/sum.spec.ts:19 sum > known bug, formatted",
+      "src/sum.spec.ts:23 sum > no longer a bug",
     ]);
     expect(result.output).toMatch(/fresh\.spec\.ts:3 .*Cannot find module/);
     expect(result.success).toBe(true);
@@ -184,7 +197,10 @@ describe("a change with every kind of added test", () => {
     using _ = { [Symbol.dispose]: () => void git(root, "checkout", "-q", "--", "pkg/done.toml") };
     write(project, { "done.toml": '[stages.fail-first]\nenabled = true\nmode = "fail"\n' });
     const result = await failFirst.command({ ...options(project) } as Parameters<typeof failFirst.command>[0]);
-    expect(result).toMatchObject({ success: false, error: "2 added test(s) pass without the change" });
+    expect(result).toMatchObject({
+      success: false,
+      error: expect.stringMatching(/^2 added test\(s\) passed there: passes without the change\n {2}→ .*assert what/),
+    });
     expect(await failFirst.enabled(project)).toBe(true);
     using off = tmpDir();
     expect(await failFirst.enabled(off.path)).toBe("opt-in: [stages.fail-first] enabled = true");
@@ -231,6 +247,103 @@ describe("installing the base", () => {
   });
 });
 
+describe("a bunfig.toml that differs between the change and the base", () => {
+  const VACUOUS = `${BUN}describe("sum", () => { it("vacuous", () => expect(1).toBe(1)); });\nit("fails", () => expect(1).toBe(2));\n`;
+  const failMode = (root: string) => runFailFirst(options(root), config({ mode: "fail" }));
+
+  it("does not hide a vacuous test, whichever side sends the report into another shape", async () => {
+    const shape = "[test]\nrerunEach = 2\n[test.reporter]\njunitSuites = 'flat'\n";
+    const here = repo({ "bunfig.toml": "" });
+    write(here, { "a.spec.ts": VACUOUS, "bunfig.toml": shape });
+    const there = repo({
+      "bunfig.toml": `${shape}[test]\npathIgnorePatterns = ["**"]\n`.replace("\n[test]\npath", "\npath"),
+    });
+    write(there, { "a.spec.ts": VACUOUS, "bunfig.toml": "" });
+    for (const root of [here, there]) {
+      const result = await failMode(root);
+      expect(result.error).toStartWith("1 added test(s) passed there");
+      expect(result.output).toStartWith("2 test(s) added");
+    }
+  });
+
+  it("fails for a test the base's report does not have, though its file loaded", async () => {
+    const root = repo({ "a.txt": "a" });
+    write(root, { "a.spec.ts": `${BUN}it(process.cwd(), () => {});\nit("fails", () => expect(1).toBe(2));\n` });
+    const result = await failMode(root);
+    expect(result.error).toStartWith("1 added test(s) not found there");
+    expect(result.error).toContain("the same in every checkout");
+    expect((await runFailFirst(options(root), config())).warnings?.[0]).toContain("1 not found there");
+  });
+});
+
+describe("a changed spec that is not Bun's to run", () => {
+  it("is left alone, by the rules of `bun test` itself, and builds no base for it", async () => {
+    // Installing this base fails, so a run that built it would too.
+    const root = repo({
+      "package.json": '{ "name": "p", "dependencies": { "dep": "file:./nowhere" } }',
+      "bunfig.toml": '[test]\nroot = "src"\npathIgnorePatterns = ["**/*.pw.spec.ts"]\n',
+    });
+    const browser = 'import { test } from "a-browser-runner";\ntest("page", () => {});\n';
+    const theirs = ["e2e/x.spec.ts", "src/.hidden/x.spec.ts", "src/login.pw.spec.ts"];
+    write(root, Object.fromEntries(theirs.map((path) => [path, browser])));
+    const alone = await runFailFirst(options(root), config());
+    expect(alone.success).toBe(true);
+    for (const path of theirs) expect(alone.output).toContain(`${path} changed, but bun test does not run it here`);
+    // A path that contains theirs, and is Bun's to run: this one does need the base.
+    write(root, { "src/e2e/x.spec.ts": `${BUN}it("ours", () => {});\n` });
+    expect((await runFailFirst(options(root), config())).error).toContain("could not be installed");
+  });
+});
+
+describe("a base with symlinks", () => {
+  it("writes nothing outside the scratch tree", async () => {
+    const outside = scope.dir("outside-");
+    const original = { "a.spec.ts": "original", "a.spec.ts.snap": "original", "keep/b.spec.ts": "original" };
+    write(outside, { ...original, "modules/x": "original", "pkg/x": "original" });
+    const contents = () =>
+      [...new Bun.Glob("**/*").scanSync({ cwd: outside, dot: true })]
+        .sort()
+        .map((path) => [path, readFileSync(join(outside, path), "utf8")]);
+    const before = contents();
+    const root = scope.dir("links-");
+    git(root, "init", "-q", "-b", "work");
+    write(root, {
+      "dep/package.json": '{ "name": "dep", "version": "1.0.0" }',
+      "package.json": '{ "name": "p", "dependencies": { "dep": "file:./dep" } }',
+      "lib.ts": "export const one = 1;\n",
+    });
+    const links = {
+      "a.spec.ts": join(outside, "a.spec.ts"),
+      __snapshots__: outside,
+      linked: join(outside, "keep"),
+      node_modules: join(outside, "modules"),
+      "absent.spec.ts": join(outside, "absent.spec.ts"),
+      "within.spec.ts": "lib.ts",
+      folder: "dep",
+    };
+    for (const [path, target] of Object.entries(links)) symlinkSync(target, join(root, path));
+    commit(root, "base");
+    git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+    for (const path of Object.keys(links)) rmSync(join(root, path));
+    const spec = `${BUN}it("snapshot", () => expect(1).toMatchSnapshot());\n`;
+    const snapshot = "// Bun Snapshot v1, https://bun.sh/docs/test/snapshots\n\nexports[`snapshot 1`] = `1`;\n";
+    write(root, {
+      "a.spec.ts": spec,
+      "__snapshots__/a.spec.ts.snap": snapshot,
+      "linked/b.spec.ts": `${BUN}it("b", () => {});\n`,
+      "folder/c.spec.ts": `${BUN}it("c", () => {});\n`,
+      "absent.spec.ts": `${BUN}it("absent", () => {});\n`,
+      // Passes only if the copy did not go through the link, over lib.ts.
+      "within.spec.ts": `${BUN}import { one } from "./lib";\nit("within", () => expect(one).toBe(1));\n`,
+    });
+    const result = await runFailFirst(options(root), config());
+    expect(contents()).toEqual(before);
+    expect(result.output).toContain("3 passed there");
+    // What these two held on the base was outside the repository, so what they add is not known.
+    expect(result.output).toContain("2 not judged\n  a.spec.ts:2 snapshot");
+  });
+});
+
 describe("what keeps it from judging fails, in report mode too", () => {
   const failure = async (root: string, over = {}, signal?: AbortSignal) => {
     const result = await runFailFirst(options(root, signal), config(over));
@@ -248,6 +361,16 @@ describe("what keeps it from judging fails, in report mode too", () => {
     git(root, "checkout", "-q", "--orphan", "alone");
     commit(root, "unrelated");
     expect(await failure(root)).toMatch(/share no commit here.*fetch-depth: 0/);
+  });
+
+  it("without advice meant for a test that passes there", async () => {
+    const root = repo({ "done.toml": "[stages.fail-first]\nenabled = true\n[run]\nrerun = 'off'\n" });
+    git(root, "update-ref", "-d", "refs/remotes/origin/main");
+    const io = { cwd: root, env: { PATH: process.env["PATH"] }, console: recordingLogger(), isTTY: false };
+    // Enabled is all it takes to load it.
+    expect(await amIDone(["--ci", "--only", "fail-first"], io)).toBe(1);
+    expect(io.console.text()).toContain('the base "origin/main" is not a commit here');
+    expect(io.console.text()).not.toContain("assert what this change does");
   });
 
   it("a base whose dependencies do not install, a report sent elsewhere, a spec that ends the listing", async () => {
@@ -357,6 +480,22 @@ describe("resultOf", () => {
     );
     expect(many.warnings).toHaveLength(12);
     expect(many.warnings?.at(-1)).toBe("and 2 more that pass without the change (--verbose)");
+  });
+});
+
+describe("expectsFailure", () => {
+  it("reads it.failing where Bun puts the case, on the line of its first argument", () => {
+    const source = [
+      'it.failing("a", f);',
+      "test.failing.each([1])(",
+      '  "b", f);',
+      "it",
+      '  .failing("c", f);',
+      'it("about .failing", f);',
+      'it("d", f);',
+    ];
+    expect(source.map((_, i) => expectsFailure(source, i + 1))).toEqual([true, true, true, false, true, false, false]);
+    expect(expectsFailure([], 1)).toBe(false);
   });
 });
 

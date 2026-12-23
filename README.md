@@ -153,12 +153,16 @@ reporter lists here and not on the base, by file and full `describe` path:
 - **did not load there**: an import the change creates does not resolve, or the file has an error.
   The assertions were never tried, so this is counted on its own, and is not a violation.
 - **not run there**: skipped, a todo, or behind a hook that threw.
-- **not judged**: the test shares its name with one the base has, or the base's own version of the
-  file did not load, so whether the change added it cannot be told.
+- **not found there**: the file loaded, and its report does not have the test (a name that holds the
+  checkout's path, a test registered only when some file exists). `mode = "fail"` fails on this too.
+- **not judged**: the test shares its name with one the base has, the base's own version of the file
+  did not load, or it is an `it.failing`, which passes by failing.
 
 It runs in `pre-push` and `ci`, after `test`. What stops it from judging fails it in either mode: a
-base that is not there, a base whose dependencies do not install, a changed spec that does not load here. A shallow CI clone has no base:
-set `fetch-depth: 0` on `actions/checkout`. No changed specs is a pass that says so.
+base that is not there, a base whose dependencies do not install, a changed spec that does not load
+here. A shallow CI clone has no base: set `fetch-depth: 0` on `actions/checkout`. No changed specs is
+a pass that says so. A changed spec that `bun test` would not run here (outside `[test] root`, under
+`pathIgnorePatterns`, another runner's) is left alone, and the output says so.
 
 What it cannot tell:
 
@@ -167,13 +171,19 @@ What it cannot tell:
   git sees the rename (an uncommitted one needs `git mv`). Renames are why `report` is the default.
 - Only specs and their snapshots are copied. A test that fails there for want of a changed fixture or
   helper counts as failed; one that imports a new helper counts as not loaded.
+- Files git ignores are absent there: `.env.test`, generated code, build output. A test that needs
+  one counts as failed or not loaded.
 - A base whose dependencies need their install scripts (a native module built on install) lacks what
-  those make: a test that uses it may show as not loaded, or as failed.
+  those make, with the same effect. So does a base with a symlink that leads out of the repository:
+  the link is removed, so that nothing is written through it.
+- The tests that run there share the repository's git config, hooks and refs, as in any worktree: one
+  that changes those of the repository it runs in changes yours, as it does under `bun test`.
+- `it.failing` is recognised where it is written out as `it.failing` or `test.failing`, not through
+  another name. In a file with a `.only`, Bun lists the focused tests alone.
 - It runs plain `bun test`, without the arguments of a `test` stage of your own.
 - A test that blocks the process there (a loop the change fixes) holds the stage to its time limit.
 - `[test.reporter] junit` in bunfig.toml overrides the report it reads, so it refuses to run: pass
   `--reporter=junit --reporter-outfile=<path>` to `bun test` instead.
-- A test that cannot fail anywhere is caught only when it is new, and only because it passes there.
 
 ## Stages
 

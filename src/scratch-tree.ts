@@ -1,5 +1,5 @@
-import { existsSync, renameSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync, renameSync, rmSync } from "node:fs";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
 import { gitIn, gitlessEnv } from "./fingerprint.js";
 import { spawnCaptured } from "./spawn.js";
@@ -51,6 +51,36 @@ export function sweepScratchTrees(root: string): string[] {
   });
 }
 
+const inside = (tree: string, path: string): boolean => path === tree || path.startsWith(tree + sep);
+
+/**
+ * Remove the commit's symlinks that lead out of the tree, so that nothing written through one (an
+ * install into a linked folder, say) lands in somebody's files.
+ */
+function cutOutwardLinks(tree: string): void {
+  const entries = (gitIn(tree).run(["ls-files", "-s", "-z"]) ?? "").split("\0");
+  for (const entry of entries.filter((e) => e.startsWith("120000 "))) {
+    const link = join(tree, entry.slice(entry.indexOf("\t") + 1));
+    // A link to nothing is judged by what it says: writing through it would create its target.
+    const target = existsSync(link) ? realpathSync(link) : resolve(dirname(link), readlinkSync(link));
+    if (!inside(tree, target)) rmSync(link);
+  }
+}
+
+/**
+ * Make `dir` a real directory of `tree`, replacing whatever the commit has in its way: git tracks
+ * nothing below a symlink, so where the change has a directory, a link there is the older state.
+ */
+export function ownDirectory(tree: string, dir: string): void {
+  let at = tree;
+  for (const part of relative(tree, dir).split(sep).filter(Boolean)) {
+    at = join(at, part);
+    if (lstatSync(at, { throwIfNoEntry: false })?.isDirectory()) continue;
+    rmSync(at, { force: true });
+    mkdirSync(at);
+  }
+}
+
 /** Check `commit` out for as long as `scope` lasts, and return where. */
 export async function scratchTree(scope: TmpScope, root: string, commit: string, signal: AbortSignal): Promise<string> {
   const path = join(scope.dir(PREFIX), NAME);
@@ -64,5 +94,6 @@ export async function scratchTree(scope: TmpScope, root: string, commit: string,
   const argv = ["git", "-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", path, commit];
   const added = await run(argv, root, gitlessEnv(), signal);
   if (!added.ok) throw new Error(`could not check out ${commit}:\n${added.output}`);
+  cutOutwardLinks(path);
   return path;
 }

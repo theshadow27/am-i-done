@@ -21,6 +21,8 @@ export interface FileReport {
   cases: ReportedCase[];
   /** Why the file did not load. */
   loadError?: string;
+  /** The `describe` paths whose `beforeAll` or `afterAll` threw; `[]` is the file itself. Bun leaves out the cases behind one. */
+  brokenHooks?: string[][];
 }
 
 const TAG = /<(\/?)(testsuite|testcase|failure|skipped)\b([^>]*?)(\/?)>/g;
@@ -82,6 +84,8 @@ export function parseJunit(xml: string): Map<string, FileReport> {
       const message = at["message"];
       current.status = isUnresolved(at["type"], message, selfClosing === "/") ? "unresolved" : "failed";
       if (message !== undefined) current.message = message;
+      if (current.line === 0 && current.path.at(-1) === "(unnamed)")
+        file.brokenHooks = [...(file.brokenHooks ?? []), current.path.slice(0, -1)];
       if (current.line === 0 && current.path.length === 1 && current.path[0] === "(unhandled error)")
         file.loadError = message ?? "an error outside any test";
     }
