@@ -12,13 +12,16 @@ export default {
   category: "config",
   files: ["package.json", "CHANGELOG.md"],
   scold: "CHANGELOG.md says nothing about the version in package.json.",
-  guidance: ["Rename `## Unreleased` to `## <version> - <date>`, and check that it lists what users will notice."],
+  guidance: [
+    "Give the version a heading, `## <version> - <yyyy-mm-dd>`, over what users will notice in it.",
+    "If those changes sit under `## Unreleased`, rename that heading, and add a new empty one above it.",
+  ],
   check(ctx) {
     if (ctx.file.relativePath !== "package.json") return ctx.skipped();
     const { content } = ctx.file;
     const { version } = JSON.parse(content) as { version?: unknown };
     const changelog = ctx.files.get("CHANGELOG.md")?.content ?? "";
-    const released = changelog.split("\n").flatMap((line) => /^## (\S+) - \d{4}-\d{2}-\d{2}$/.exec(line)?.[1] ?? []);
+    const released = changelog.split(/\r?\n/).flatMap((line) => /^## (\S+) - \d{4}-\d{2}-\d{2}$/.exec(line)?.[1] ?? []);
     if (!released.some((heading) => heading === version)) {
       const line = content.split("\n").findIndex((text) => text.includes('"version"'));
       ctx.violated(Math.max(line, 0) + 1, 1, `"version": ${JSON.stringify(version)}`);
