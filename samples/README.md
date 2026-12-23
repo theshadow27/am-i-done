@@ -79,5 +79,6 @@ parsers, and every line of every sample is covered. More ideas, not yet written,
 | [coverage-ratchet](stages/coverage-ratchet.stage.ts)       | Per-file line and function floors in a committed `coverage-floor.json`; `-- --update` raises them, never lowers them. |
 | [privacy-guard](stages/privacy-guard.stage.ts)             | Fails when your account name or home directory is in the tree (added lines only, before a commit); not in CI.         |
 | [no-large-files](stages/no-large-files.stage.ts)           | Fails on a file over a size cap, or a binary type, that is not stored with Git LFS.                                   |
+| [conflict-markers](stages/conflict-markers.stage.ts)       | Fails on a merge conflict marker left in any tracked text file, also where a formatter has moved it.                  |
 | [stale-todos](stages/stale-todos.stage.ts)                 | In CI, fails on a `TODO(#123)` or waiver whose issue is closed, with one batched GitHub query.                        |
 | [zone-matrix](stages/zone-matrix.stage.ts)                 | When date code changed, runs the unit specs that import it once per `TZ` in a list; any zone failing fails.           |
