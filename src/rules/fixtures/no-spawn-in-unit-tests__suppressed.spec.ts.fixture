@@ -1,0 +1,7 @@
+// @expect 1
+// doing-it-wrong-ignore no-spawn-in-unit-tests: moves when the fake lands (#123)
+Bun.spawn(["ls"]);
+
+
+
+Bun.spawn(["ls"]);

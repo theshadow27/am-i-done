@@ -11,10 +11,14 @@ const phaseOf = (stage: Stage): Phase => stage.phase ?? "check";
  * `after`/`before` add edges, and ties break by id, so the order is the same on every machine. An
  * edge to a stage that exists but is not in this run (another mode, skipped, disabled) is ignored;
  * an edge to an id nothing defines is a typo and throws, as do cycles and edges that point against
- * the phase order.
+ * the phase order. `standIns` are the stages an id means when others have taken its place.
  */
-export function order(stages: readonly Stage[], known: ReadonlySet<string>): PlannedStage[] {
-  const preds = edges(stages, known);
+export function order(
+  stages: readonly Stage[],
+  known: ReadonlySet<string>,
+  standIns: ReadonlyMap<string, readonly string[]> = new Map(),
+): PlannedStage[] {
+  const preds = edges(stages, known, standIns);
   const sorted = topological(stages, preds);
   const index = new Map(sorted.map((s, i) => [s.id, i]));
   return sorted.map((stage) => {
@@ -25,7 +29,11 @@ export function order(stages: readonly Stage[], known: ReadonlySet<string>): Pla
 }
 
 /** Each stage's `after`/`before` predecessors among `stages`, validated. */
-function edges(stages: readonly Stage[], known: ReadonlySet<string>): Map<string, Set<string>> {
+function edges(
+  stages: readonly Stage[],
+  known: ReadonlySet<string>,
+  standIns: ReadonlyMap<string, readonly string[]>,
+): Map<string, Set<string>> {
   const byId = new Map(stages.map((s) => [s.id, s]));
   const preds = new Map<string, Set<string>>(stages.map((s) => [s.id, new Set()]));
   const resolve = (owner: Stage, id: string): Stage | undefined => {
@@ -34,6 +42,9 @@ function edges(stages: readonly Stage[], known: ReadonlySet<string>): Map<string
     if (target === undefined && !known.has(id)) throw new Error(`stage "${owner.id}" names unknown stage "${id}"`);
     return target;
   };
+  // A stand-in may itself name the id it stands in for, meaning the others.
+  const meant = (owner: Stage, ids: readonly string[] = []) =>
+    ids.flatMap((id) => standIns.get(id)?.filter((other) => other !== owner.id) ?? [id]);
   const edge = (from: Stage | undefined, to: Stage | undefined) => {
     if (from === undefined || to === undefined) return;
     if (rank(from) > rank(to)) {
@@ -44,8 +55,8 @@ function edges(stages: readonly Stage[], known: ReadonlySet<string>): Map<string
     preds.get(to.id)?.add(from.id);
   };
   for (const stage of stages) {
-    for (const id of stage.after ?? []) edge(resolve(stage, id), stage);
-    for (const id of stage.before ?? []) edge(stage, resolve(stage, id));
+    for (const id of meant(stage, stage.after)) edge(resolve(stage, id), stage);
+    for (const id of meant(stage, stage.before)) edge(stage, resolve(stage, id));
   }
   return preds;
 }

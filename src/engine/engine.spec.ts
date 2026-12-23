@@ -32,9 +32,10 @@ describe("the built-in rules", () => {
     "each have fixtures, and every fixture holds under %s",
     async (parser) => {
       using dir = tmpDir();
-      const config = parseConfig("", dir.path);
+      // Every class, so the rules that exist only for one are held to their fixtures too.
+      const config = parseConfig('[tests.unit]\nfiles = ["**/*.spec.ts"]\n', dir.path);
       const set = await loadRules(config, BUILTIN_RULES);
-      expect(set.rules.length).toBeGreaterThan(5);
+      expect(set.rules.map((r) => r.id)).toContain("no-spawn-in-unit-tests");
       await loadParser(parser);
       const options = { requireIssue: true, include: config.rules.include, parser };
       expect(checkFixtures(set.rules, loadFixtures(set.dirs), set.known, options)).toEqual([]);
@@ -43,6 +44,71 @@ describe("the built-in rules", () => {
 });
 
 describe("loadRules", () => {
+  it("leaves a class's built-in rule out until the class is configured", async () => {
+    const files = { "src/a.spec.ts": 'Bun.spawn(["ls"]);\n' };
+    const unit = '[tests.unit]\nfiles = ["src/**"]\n';
+    for (const [toml, listed] of [
+      ["", false],
+      ['[tests.e2e]\nfiles = ["src/**"]\n', false],
+      [unit, true],
+    ] as const) {
+      const { root, config } = project(files, toml);
+      using _ = root;
+      const set = await loadRules(config);
+      expect(set.rules.some((r) => r.id === "no-spawn-in-unit-tests")).toBe(listed);
+      const { violations } = await runEngine(config, set, { today: TODAY });
+      expect(violations.map((v) => v.rule.id)).toEqual(listed ? ["no-spawn-in-unit-tests"] : []);
+    }
+  });
+
+  it("holds a class's rule to the specs its stage runs", async () => {
+    const spawn = 'Bun.spawn(["ls"]);\n';
+    const { root, config } = project(
+      {
+        "bunfig.toml": '[test]\nroot = "src"\npathIgnorePatterns = ["src/browser"]\n',
+        "src/a.spec.ts": spawn,
+        "src/browser/b.spec.ts": spawn,
+        "tools/c.spec.ts": spawn,
+        "src/.hidden/d.spec.ts": spawn,
+      },
+      '[tests.unit]\nfiles = ["**"]\n',
+    );
+    using _ = root;
+    const only = { today: TODAY, only: ["no-spawn-in-unit-tests"] };
+    const { violations } = await runEngine(config, await loadRules(config), only);
+    expect(violations.map((v) => v.file)).toEqual(["src/a.spec.ts"]);
+  });
+
+  it("flags a helper the rules themselves never load, by path and by alias", async () => {
+    const { root, config } = project(
+      {
+        "package.json": '{ "name": "p" }',
+        "tsconfig.json": '{ "compilerOptions": { "paths": { "@t/*": ["./gen/*"] } } }',
+        "gen/run.ts": "export const run = 1;\n",
+        "gen/other.ts": "export const other = 1;\n",
+        "src/a.spec.ts":
+          'import { run } from "../gen/run";\nimport { run as r } from "@t/run";\nimport { other } from "../gen/other";\nimport { x } from "../gen";\nconsole.log(run, r, other, x);\n',
+      },
+      '[rules]\nexclude = ["gen/**"]\n[tests.unit]\nfiles = ["src/**"]\nrules.no-spawn-in-unit-tests.helpers = ["gen/run.ts"]\n',
+    );
+    using _ = root;
+    const only = { today: TODAY, only: ["no-spawn-in-unit-tests"] };
+    const { violations } = await runEngine(config, await loadRules(config), only);
+    expect(violations.map((v) => v.line)).toEqual([1, 2]);
+  });
+
+  it("refuses a project rule for a class done.toml does not have", async () => {
+    const files = { "scripts/rules/a.rule.ts": RULE("a", ', testClass: "e2e"') };
+    const missing = project(files);
+    using _ = missing.root;
+    await expect(loadRules(missing.config)).rejects.toThrow(
+      'scripts/rules/a.rule.ts: testClass "e2e", but done.toml has no [tests.e2e]',
+    );
+    const present = project(files, '[rules]\nrecommended = false\n[tests.e2e]\nfiles = ["e2e/**"]\n');
+    using __ = present.root;
+    expect((await loadRules(present.config)).rules.map((r) => r.id)).toEqual(["a"]);
+  });
+
   it("loads the project's rules, minus skipped ones, sorted by id", async () => {
     const { root, config } = project(
       {

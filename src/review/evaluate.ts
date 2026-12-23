@@ -31,6 +31,13 @@ export interface ReviewPolicy {
   checks: readonly string[];
   /** Bot reviewers (GitHub logins), each of which must have seen the pull request, and its head once changes were requested. */
   bots: readonly string[];
+  /**
+   * Set when the verdict becomes a commit status: the branch that requires it. A status stays on the commit when
+   * its pull request is pointed at another branch, and no event of ours says so, so one into another branch must
+   * never earn a success. Nor does one say that a draft became ready: GitHub does not merge a draft whatever its
+   * status, so the status leaves that to GitHub.
+   */
+  statusFor?: string;
 }
 
 /** merge: every condition holds. wait: work remains. decide: more rounds will not settle it, a person does. */
@@ -113,7 +120,9 @@ function notConverging(reviews: readonly Review[]): string | undefined {
 
 function conditions(pull: PullState, policy: ReviewPolicy): string[] {
   const reasons: string[] = [];
-  if (pull.draft) reasons.push("the pull request is a draft");
+  if (policy.statusFor !== undefined && pull.base !== policy.statusFor)
+    reasons.push(`it is not into ${policy.statusFor}, the only branch this status speaks for`);
+  if (pull.draft && policy.statusFor === undefined) reasons.push("the pull request is a draft");
   for (const name of policy.checks) {
     const runs = pull.checks.filter((c) => c.name === name);
     if (runs.length === 0) reasons.push(`check ${quote(name)} has not reported`);

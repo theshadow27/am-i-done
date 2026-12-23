@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 
 import { z } from "zod";
 
+import { testsSchema } from "./test-classes.js";
 import { citesIssue } from "./waivers.js";
 
 export const CONFIG_FILE = "done.toml";
@@ -58,6 +59,19 @@ const schema = z.strictObject({
       dirs: z.array(z.string().min(1)).default(["scripts/stages"]),
       /** The modes a built-in stage runs in, by id, in place of its own (`{ lint = ["default", "ci"] }`). */
       modes: z.record(z.string().min(1), z.array(z.string().min(1)).min(1)).default({}),
+      /** The opt-in `fail-first` stage: a test a change adds must fail on `base`. */
+      "fail-first": z
+        .strictObject({
+          enabled: z.boolean().default(false),
+          /** The ref the change will land on. git must not take it for an option. */
+          base: z
+            .string()
+            .regex(/^[^-\s]\S*$/, "expected a git ref, such as origin/main")
+            .default("origin/main"),
+          /** `report`: a test that passes there is a warning. `fail`: it fails the stage. */
+          mode: z.enum(["report", "fail"]).default("report"),
+        })
+        .prefault({}),
     })
     .prefault({}),
   rules: z
@@ -79,6 +93,8 @@ const schema = z.strictObject({
       slowRuleMs: z.number().int().nonnegative().default(5000),
     })
     .prefault({}),
+  /** Unit, integration and e2e classes. None configured: `test` runs the whole suite. */
+  tests: testsSchema,
   suppression: z
     .strictObject({
       /** Every waiver (a suppression comment, a skip entry, a `warnUntil`) must cite an issue (`#123` or a URL). */

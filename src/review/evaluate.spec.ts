@@ -86,6 +86,18 @@ describe("evaluate", () => {
       });
   });
 
+  it("speaks as a status for one branch only, and leaves drafts to GitHub", () => {
+    const status = { ...policy, statusFor: "main" };
+    expect(evaluate(pull({ draft: true }), status).verdict).toBe("merge");
+    // The review and the checks are all of this base: pointed at main later, it must not bring a success along.
+    const release = { base: "release", comments: [comment(reviewHeader("PASS", HEAD, "release", 0).join("\n"))] };
+    expect(evaluate(pull(release), policy).verdict).toBe("merge");
+    expect(evaluate(pull(release), status)).toMatchObject({
+      verdict: "wait",
+      reasons: [expect.stringContaining("not into main")],
+    });
+  });
+
   it("lets another check be skipped", () => {
     const checks = [
       { name: "gate", conclusion: "SUCCESS" },
