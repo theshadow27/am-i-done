@@ -27,7 +27,8 @@ behaviour.
   configured.
 - New built-in rule `no-spawn-in-unit-tests`, on once `[tests.unit]` is configured. A rule of your own
   can set `testClass` to see one class's specs only.
-- A stage that names `test` in `after` or `before` waits for, or goes before, every configured class.
+- With classes configured, a stage that names `test` in `after` or `before` waits for, or goes before,
+  every one of them. A project's own stage with the id `test` keeps the name.
 - `options.testClasses` tells a stage function which test classes the run includes. `fail-first` judges only
   their specs, and names each changed spec it left alone.
 - `fail-first` takes for a spec what Bun does: `a.Test.ts` is one, `a.spec.mtsx` is not.
