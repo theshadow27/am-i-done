@@ -9,7 +9,8 @@ import type { Io } from "./am-i-done.js";
 export const USAGE = `Usage: am-i-done doctor [path] [options]
 
 Scans the repository and reports upgrade and best-practice recommendations. Advisory: a normal
-scan exits 0 even when it finds something. A normal am-i-done run never prints this report.
+scan exits 0 even when it finds something. Invalid usage or an unreadable target exits non-zero.
+A normal am-i-done run never prints this report.
 
   path         Repository to scan (default: the project root, or the current directory)
   --json       Print the report as JSON

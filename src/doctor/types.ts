@@ -1,3 +1,5 @@
+import type { Config } from "../config.js";
+
 /** Categories the human report groups by, in this order. Follow-up checks can use any of them. */
 export const DOCTOR_CATEGORIES = ["toolchain", "ci", "agents", "architecture"] as const;
 export type DoctorCategory = (typeof DOCTOR_CATEGORIES)[number];
@@ -39,6 +41,8 @@ export interface DoctorSnapshot {
   packageJsonError: string | undefined;
   doneToml: string | undefined;
   doneTomlError: string | undefined;
+  /** Parsed `done.toml`, present only when the file exists and is valid. */
+  doneConfig: Config | undefined;
   bunfig: string | undefined;
   /** Parsed `bunfig.toml`, or `undefined` when the file is missing or not TOML. */
   bunfigData: Record<string, unknown> | undefined;

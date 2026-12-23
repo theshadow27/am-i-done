@@ -224,6 +224,7 @@ describe("archetypes", () => {
     expect(found).toContain("missing-am-i-done-dependency");
     expect(found).toContain("missing-am-i-done-script");
     expect(found).toContain("missing-bun-lint");
+    expect(found).toContain("missing-bunfig");
     expect(found).toContain("missing-tsconfig");
     expect(found).not.toContain("missing-ci");
     expect(found).not.toContain("missing-agent-instructions");
@@ -332,6 +333,21 @@ describe("helpers", () => {
     expect(rangeBehind("npm:am-i-done@0.1.0", VERSION)).toBe(false);
     expect(rangeBehind("", VERSION)).toBe(false);
     expect(rangeBehind("github:example/am-i-done", VERSION)).toBe(false);
+    expect(rangeBehind("^0.1.0 || ^9.0.0", "0.4.0")).toBe(false);
+    expect(rangeBehind("0.4.0-beta.1", "0.4.0")).toBe(true);
+    expect(rangeBehind(">0.1.0", "0.4.0")).toBe(false);
+    expect(rangeBehind("<0.2.0", "0.4.0")).toBe(true);
+    expect(rangeBehind("1.2.3 - 2.0.0", "0.4.0")).toBe(false);
+    expect(rangeBehind("<=0.1.0", "0.4.0")).toBe(true);
+    expect(rangeBehind("^0.0.3", "0.4.0")).toBe(true);
+    expect(rangeBehind(">=0.1.0 <0.2.0", "0.4.0")).toBe(true);
+    expect(rangeBehind(">0.0.1 <=0.2.0", "0.4.0")).toBe(true);
+    expect(rangeBehind(">=0.0.1 >=0.1.0", "0.0.0")).toBe(false);
+    expect(rangeBehind(">=0.1.0 >=0.0.1", "0.0.0")).toBe(false);
+    expect(rangeBehind(">=0.1.0 >0.1.0", "0.0.0")).toBe(false);
+    expect(rangeBehind("<0.3.0 <0.2.0", "0.4.0")).toBe(true);
+    expect(rangeBehind("<0.2.0 <0.3.0", "0.4.0")).toBe(true);
+    expect(rangeBehind("<=0.2.0 <0.2.0", "0.4.0")).toBe(true);
   });
 });
 
@@ -406,7 +422,7 @@ describe("individual checks", () => {
     expect(ids(newer.path)).not.toContain("outdated-am-i-done");
 
     using empty = tmpDir();
-    expect(ids(empty.path)).toEqual(["missing-done-toml"]);
+    expect(ids(empty.path)).toEqual(["missing-done-toml", "missing-package-json"]);
 
     using invalid = tmpDir();
     writeTree(invalid.path, {
@@ -498,5 +514,66 @@ describe("individual checks", () => {
       "bunfig.toml": '[fmt]\n[test]\npreload = ["am-i-done/tmp/preload"]\n',
     });
     expect(ids(noLintTable.path)).toContain("missing-bun-lint");
+
+    using noManifest = tmpDir();
+    writeTree(noManifest.path, { "done.toml": "", "src/a.ts": "export {};\n", "tsconfig.json": "{}\n" });
+    expect(ids(noManifest.path)).toContain("missing-package-json");
+
+    using biomeOnly = tmpDir();
+    writeTree(biomeOnly.path, {
+      "package.json": JSON.stringify({
+        name: "example-cli",
+        packageManager: "bun@1.5.0",
+        scripts: { "am-i-done": "am-i-done" },
+        devDependencies: { "am-i-done": VERSION },
+      }),
+      "done.toml": "",
+      "biome.json": "{}\n",
+      "src/index.ts": "export {};\n",
+      "tsconfig.json": "{}\n",
+    });
+    expect(ids(biomeOnly.path)).toContain("missing-bunfig");
+    expect(ids(biomeOnly.path)).not.toContain("missing-bun-lint");
+
+    using catalogInstall = tmpDir();
+    writeTree(catalogInstall.path, {
+      ...wellConfigured(),
+      "package.json": JSON.stringify({
+        name: "example-cli",
+        packageManager: "bun@1.5.0",
+        scripts: { "am-i-done": "am-i-done" },
+        devDependencies: { "am-i-done": "catalog:" },
+      }),
+      "node_modules/am-i-done/package.json": JSON.stringify({ version: "0.0.1" }),
+    });
+    expect(ids(catalogInstall.path)).not.toContain("outdated-am-i-done");
+
+    using catalogLock = tmpDir();
+    writeTree(catalogLock.path, {
+      ...wellConfigured(),
+      "package.json": JSON.stringify({
+        name: "example-cli",
+        packageManager: "bun@1.5.0",
+        scripts: { "am-i-done": "am-i-done" },
+        devDependencies: { "am-i-done": "catalog:" },
+      }),
+      "bun.lock": '{"packages":{"am-i-done":["am-i-done@0.0.1"]}}\n',
+    });
+    expect(ids(catalogLock.path)).not.toContain("outdated-am-i-done");
+
+    using notes = tmpDir();
+    const withoutTests = wellConfigured();
+    delete withoutTests["src/index.spec.ts"];
+    writeTree(notes.path, { ...withoutTests, "notes.test.md": "not a spec\n" });
+    expect(ids(notes.path)).not.toContain("missing-tmp-preload");
+
+    using underscored = tmpDir();
+    writeTree(underscored.path, {
+      ...withoutTests,
+      "foo_test.ts": "export {};\n",
+      "bar_spec.ts": "export {};\n",
+      "bunfig.toml": "[lint]\n[fmt]\n",
+    });
+    expect(ids(underscored.path)).toContain("missing-tmp-preload");
   });
 });

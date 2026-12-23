@@ -1,12 +1,13 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { findRoot, parseConfig } from "../config.js";
+import { type Config, findRoot, parseConfig } from "../config.js";
 import { listFiles } from "../engine/files.js";
 import type { DoctorSnapshot, PackageManifest } from "./types.js";
 
 const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
-const TEST = /\.(?:spec|test)\.[^/.]+$/;
+/** Bun's default discovery: `*.test.*`, `*_test.*`, `*.spec.*`, `*_spec.*` in a script extension. */
+const TEST = /(?:^|\/)[^/]*[._](?:test|spec)\.(?:[cm]?[jt]s|[jt]sx)$/;
 const IGNORED_TREE = /(?:^|\/)(?:fixtures|samples|templates)\//;
 const ESLINT = /(?:^|\/)(?:eslint\.config\.[^/]+|\.eslintrc(?:\.[^/]+)?)$/;
 const PRETTIER = /(?:^|\/)(?:\.prettierrc(?:\.[^/]+)?|prettier\.config\.[^/]+)$/;
@@ -37,6 +38,7 @@ export function inspect(root: string): DoctorSnapshot {
   const packageJsonError = parsed !== undefined && "error" in parsed ? parsed.error : undefined;
   const rootManifest = parsed !== undefined && !("error" in parsed) ? parsed : undefined;
   const doneToml = readOptional(root, "done.toml");
+  const parsedDone = doneToml === undefined ? undefined : parseDone(doneToml, root);
   const bunfig = readOptional(root, "bunfig.toml");
   const parsedBunfig = parseBunfig(bunfig);
   const projectFiles = files.filter((file) => !IGNORED_TREE.test(file));
@@ -46,12 +48,13 @@ export function inspect(root: string): DoctorSnapshot {
     rootManifest,
     packageJsonError,
     doneToml,
-    doneTomlError: doneToml === undefined ? undefined : configError(doneToml, root),
+    doneTomlError: parsedDone?.error,
+    doneConfig: parsedDone?.config,
     bunfig,
     bunfigData: parsedBunfig.data,
     bunfigError: parsedBunfig.error,
-    sourceFileCount: projectFiles.filter((file) => SOURCE.test(file) && !TEST.test(file)).length,
-    testFileCount: projectFiles.filter((file) => TEST.test(file)).length,
+    sourceFileCount: projectFiles.filter((file) => SOURCE.test(file) && !isTestFile(file)).length,
+    testFileCount: projectFiles.filter((file) => isTestFile(file)).length,
     hasTsconfig: files.includes("tsconfig.json"),
     biomeConfig: files.includes("biome.json")
       ? "biome.json"
@@ -128,12 +131,15 @@ function stringMap(value: unknown): Record<string, string> {
   return out;
 }
 
-function configError(text: string, root: string): string | undefined {
+export function isTestFile(path: string): boolean {
+  return TEST.test(path);
+}
+
+function parseDone(text: string, root: string): { config: Config | undefined; error: string | undefined } {
   try {
-    parseConfig(text, root);
-    return undefined;
+    return { config: parseConfig(text, root), error: undefined };
   } catch (error) {
-    return error instanceof Error ? error.message : String(error);
+    return { config: undefined, error: error instanceof Error ? error.message : String(error) };
   }
 }
 

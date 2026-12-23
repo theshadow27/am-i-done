@@ -41,7 +41,8 @@ that exists.
 
 `am-i-done doctor` scans structured project configuration and reports upgrade recommendations. Each
 finding names what was detected, why it is worth enabling, and how to adopt it. `--json` prints the
-same report for scripts. The scan is advisory and exits 0; a normal `am-i-done` run never prints it.
+same report for scripts. The scan is advisory and exits 0 when it runs; invalid usage or an
+unreadable target exits non-zero. A normal `am-i-done` run never prints it.
 CI, hook, agent-workflow, and architecture checks are follow-ups.
 
 ```sh

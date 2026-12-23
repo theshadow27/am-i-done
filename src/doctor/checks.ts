@@ -1,12 +1,13 @@
-import { parseConfig } from "../config.js";
-import { allDeps, bunfigHas, bunfigPreloadsTmp } from "./inspect.js";
+import { allDeps, bunfigHas, bunfigPreloadsTmp, isTestFile } from "./inspect.js";
 import type { DoctorCheck, DoctorFinding, DoctorSnapshot } from "./types.js";
 
 /** Built-in checks. Append here to extend doctor; the runner and formatter stay unchanged. */
 export const CHECKS: readonly DoctorCheck[] = [
+  check("missing-package-json", "toolchain", missingPackageJson),
   check("invalid-package-json", "toolchain", invalidPackageJson),
   check("missing-done-toml", "toolchain", missingDoneToml),
   check("invalid-done-toml", "toolchain", invalidDoneToml),
+  check("missing-bunfig", "toolchain", missingBunfig),
   check("invalid-bunfig", "toolchain", invalidBunfig),
   check("missing-am-i-done-dependency", "toolchain", missingDependency),
   check("outdated-am-i-done", "toolchain", outdatedPackage),
@@ -34,6 +35,21 @@ function finding(
   how: string,
 ): DoctorFinding {
   return { id, category, priority, title, detected, why, how };
+}
+
+function missingPackageJson(snapshot: DoctorSnapshot): DoctorFinding[] {
+  if (snapshot.rootManifest !== undefined || snapshot.packageJsonError !== undefined) return [];
+  return [
+    finding(
+      "missing-package-json",
+      "toolchain",
+      "high",
+      "The project has no package.json",
+      "no package.json at the project root",
+      "Doctor and the gate both read package.json for scripts, the Bun pin, and dependencies.",
+      "Add a package.json, then rerun `am-i-done doctor`.",
+    ),
+  ];
 }
 
 function invalidPackageJson(snapshot: DoctorSnapshot): DoctorFinding[] {
@@ -81,6 +97,28 @@ function invalidDoneToml(snapshot: DoctorSnapshot): DoctorFinding[] {
   ];
 }
 
+function missingBunfig(snapshot: DoctorSnapshot): DoctorFinding[] {
+  if (snapshot.bunfig !== undefined) return [];
+  if (
+    snapshot.rootManifest === undefined &&
+    snapshot.sourceFileCount === 0 &&
+    snapshot.biomeConfig === undefined &&
+    !snapshot.hasEslint
+  )
+    return [];
+  return [
+    finding(
+      "missing-bunfig",
+      "toolchain",
+      "medium",
+      "The project has no bunfig.toml",
+      "no bunfig.toml at the project root",
+      "bun-lint, bun-fmt, and the tmp preload turn on from tables in bunfig.toml. A missing file leaves those stages off even when another linter config is present.",
+      '[lint]\nmaxWarnings = 0\n[fmt]\nprintWidth = 120\n[test]\npreload = ["am-i-done/tmp/preload"]',
+    ),
+  ];
+}
+
 function invalidBunfig(snapshot: DoctorSnapshot): DoctorFinding[] {
   if (snapshot.bunfigError === undefined) return [];
   return [
@@ -115,7 +153,7 @@ function missingDependency(snapshot: DoctorSnapshot): DoctorFinding[] {
 
 function outdatedPackage(snapshot: DoctorSnapshot): DoctorFinding[] {
   const spec = snapshot.rootManifest === undefined ? undefined : allDeps(snapshot.rootManifest)["am-i-done"];
-  if (spec === undefined || /^(?:workspace|file|link):/.test(spec)) return [];
+  if (spec === undefined || !isSemverSpec(spec.trim())) return [];
   if (snapshot.resolvedAmIDone !== undefined) {
     if (!older(snapshot.resolvedAmIDone, snapshot.packageVersion)) return [];
     return [
@@ -139,13 +177,9 @@ export function rangeBehind(spec: string, current: string): boolean {
   const trimmed = spec.trim();
   if (!isSemverSpec(trimmed)) return false;
   if (Bun.semver.satisfies(current, trimmed)) return false;
-  // A range that still accepts a newer release is not behind this one.
-  for (const probe of newerProbes(current)) {
-    if (Bun.semver.satisfies(probe, trimmed)) return false;
-  }
-  return versionsIn(trimmed).some(
-    (version) => Bun.semver.order(version, current) < 0 && Bun.semver.satisfies(version, trimmed),
-  );
+  const clauses = trimmed.split("||").map((clause) => clause.trim());
+  if (clauses.some((clause) => clause === "" || clauseLimits(clause) === undefined)) return false;
+  return clauses.every((clause) => !clauseReaches(clause, current));
 }
 
 function isSemverSpec(spec: string): boolean {
@@ -153,22 +187,171 @@ function isSemverSpec(spec: string): boolean {
   return /[\d*]/.test(spec) || /^(?:latest|x)$/i.test(spec);
 }
 
-function versionsIn(spec: string): string[] {
-  const found = new Set(["0.0.0", "0.0.1"]);
-  for (const match of spec.matchAll(/\d+(?:\.\d+){0,2}(?:-[0-9A-Za-z.-]+)?/g)) {
-    const parts = (match[0] ?? "").split("-")[0]?.split(".") ?? [];
-    found.add(`${parts[0] ?? "0"}.${parts[1] ?? "0"}.${parts[2] ?? "0"}`);
-  }
-  return [...found];
+interface Bound {
+  version: string;
+  inclusive: boolean;
 }
 
-function newerProbes(current: string): string[] {
-  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(current);
-  if (match === null) return ["9999.0.0"];
-  const major = Number(match[1]);
-  const minor = Number(match[2]);
-  const patch = Number(match[3]);
-  return [`${major}.${minor}.${patch + 1}`, `${major}.${minor + 1}.0`, `${major + 1}.0.0`, "9999.0.0"];
+interface Limits {
+  lower?: Bound;
+  upper?: Bound;
+}
+
+/** True when some version at or above `current` can satisfy `clause`. */
+function clauseReaches(clause: string, current: string): boolean {
+  const limits = clauseLimits(clause);
+  if (limits === undefined) return true;
+  if (limits.upper === undefined) return true;
+  const order = Bun.semver.order(limits.upper.version, current);
+  return limits.upper.inclusive ? order >= 0 : order > 0;
+}
+
+function clauseLimits(clause: string): Limits | undefined {
+  if (/^(?:\*|x|latest)$/i.test(clause)) return {};
+  const hyphen = /^(\S+)\s+-\s+(\S+)$/.exec(clause);
+  if (hyphen !== null) {
+    const lower = partialLower(hyphen[1] ?? "");
+    const upper = partialUpper(hyphen[2] ?? "", true);
+    if (lower === undefined || upper === undefined) return undefined;
+    return { lower: { version: lower, inclusive: true }, upper };
+  }
+  const limits: Limits = {};
+  for (const token of clause.split(/\s+/)) {
+    const next = comparatorLimits(token);
+    if (next === undefined) return undefined;
+    const lower = tighterLower(limits.lower, next.lower);
+    const upper = tighterUpper(limits.upper, next.upper);
+    if (lower !== undefined) limits.lower = lower;
+    if (upper !== undefined) limits.upper = upper;
+  }
+  return limits;
+}
+
+function comparatorLimits(token: string): Limits | undefined {
+  const match = /^(>=|<=|>|<|=|\^|~)?(.+)$/.exec(token);
+  if (match === null) return undefined;
+  const op = match[1] ?? "";
+  const raw = match[2] ?? "";
+  if (op === "^") {
+    const lower = exactOrPartial(raw);
+    const upper = caretUpper(raw);
+    if (lower === undefined || upper === undefined) return undefined;
+    return { lower: { version: lower, inclusive: true }, upper };
+  }
+  if (op === "~") {
+    const lower = exactOrPartial(raw);
+    const upper = tildeUpper(raw);
+    if (lower === undefined || upper === undefined) return undefined;
+    return { lower: { version: lower, inclusive: true }, upper };
+  }
+  if (op === ">" || op === ">=") {
+    const version = partialLower(raw);
+    if (version === undefined) return undefined;
+    return { lower: { version, inclusive: op === ">=" } };
+  }
+  if (op === "<" || op === "<=") {
+    if (op === "<") {
+      const version = partialLower(raw);
+      if (version === undefined) return undefined;
+      return { upper: { version, inclusive: false } };
+    }
+    const upper = partialUpper(raw, true);
+    if (upper === undefined) return undefined;
+    return { upper };
+  }
+  if (hasWildcard(raw) || partialWidth(raw) < 3) {
+    const lower = partialLower(raw);
+    const upper = partialUpper(raw, false);
+    if (lower === undefined || upper === undefined) return undefined;
+    return { lower: { version: lower, inclusive: true }, upper };
+  }
+  const exact = exactVersion(raw);
+  if (exact === undefined) return undefined;
+  return { lower: { version: exact, inclusive: true }, upper: { version: exact, inclusive: true } };
+}
+
+function caretUpper(raw: string): Bound | undefined {
+  const parts = versionParts(raw);
+  if (parts === undefined) return undefined;
+  if (parts.major > 0 || parts.width === 1) return { version: `${parts.major + 1}.0.0`, inclusive: false };
+  if (parts.minor > 0 || parts.width === 2) return { version: `0.${parts.minor + 1}.0`, inclusive: false };
+  return { version: `0.0.${parts.patch + 1}`, inclusive: false };
+}
+
+function tildeUpper(raw: string): Bound | undefined {
+  const parts = versionParts(raw);
+  if (parts === undefined) return undefined;
+  if (parts.width === 1) return { version: `${parts.major + 1}.0.0`, inclusive: false };
+  return { version: `${parts.major}.${parts.minor + 1}.0`, inclusive: false };
+}
+
+function partialLower(raw: string): string | undefined {
+  const parts = versionParts(raw);
+  if (parts === undefined) return undefined;
+  return `${parts.major}.${parts.minor}.${parts.patch}${parts.pre === undefined ? "" : `-${parts.pre}`}`;
+}
+
+function exactOrPartial(raw: string): string | undefined {
+  return exactVersion(raw) ?? partialLower(raw);
+}
+
+function partialUpper(raw: string, inclusivePartial: boolean): Bound | undefined {
+  const parts = versionParts(raw);
+  if (parts === undefined) return undefined;
+  if (parts.width >= 3 && !hasWildcard(raw)) {
+    const version = `${parts.major}.${parts.minor}.${parts.patch}${parts.pre === undefined ? "" : `-${parts.pre}`}`;
+    return { version, inclusive: inclusivePartial };
+  }
+  if (parts.width <= 1) return { version: `${parts.major + 1}.0.0`, inclusive: false };
+  return { version: `${parts.major}.${parts.minor + 1}.0`, inclusive: false };
+}
+
+function tighterLower(left: Bound | undefined, right: Bound | undefined): Bound | undefined {
+  if (left === undefined) return right;
+  if (right === undefined) return left;
+  const order = Bun.semver.order(left.version, right.version);
+  if (order > 0) return left;
+  if (order < 0) return right;
+  return left.inclusive && right.inclusive ? left : { version: left.version, inclusive: false };
+}
+
+function tighterUpper(left: Bound | undefined, right: Bound | undefined): Bound | undefined {
+  if (left === undefined) return right;
+  if (right === undefined) return left;
+  const order = Bun.semver.order(left.version, right.version);
+  if (order < 0) return left;
+  if (order > 0) return right;
+  return left.inclusive && right.inclusive ? left : { version: left.version, inclusive: false };
+}
+
+function hasWildcard(raw: string): boolean {
+  return /(?:^|\.)(?:x|\*)$/i.test(raw) || /(?:x|\*)/i.test(raw);
+}
+
+function partialWidth(raw: string): number {
+  return versionParts(raw)?.width ?? 0;
+}
+
+function exactVersion(raw: string): string | undefined {
+  return /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(raw) ? raw : undefined;
+}
+
+function versionParts(
+  raw: string,
+): { major: number; minor: number; patch: number; width: number; pre: string | undefined } | undefined {
+  const match = /^(\d+|x|\*)(?:\.(\d+|x|\*))?(?:\.(\d+|x|\*))?(?:-([0-9A-Za-z.-]+))?$/i.exec(raw);
+  if (match === null) return undefined;
+  const cells = [match[1], match[2], match[3]];
+  const width = cells.findIndex((cell) => cell === undefined || /^(?:x|\*)$/i.test(cell));
+  const used = width === -1 ? 3 : width;
+  if (used === 0) return { major: 0, minor: 0, patch: 0, width: 0, pre: undefined };
+  return {
+    major: Number(cells[0]),
+    minor: used > 1 ? Number(cells[1]) : 0,
+    patch: used > 2 ? Number(cells[2]) : 0,
+    width: used,
+    pre: match[4],
+  };
 }
 
 function outdatedFinding(snapshot: DoctorSnapshot, detected: string): DoctorFinding {
@@ -293,9 +476,7 @@ function missingTsconfig(snapshot: DoctorSnapshot): DoctorFinding[] {
   if (snapshot.hasTsconfig || snapshot.sourceFileCount === 0) return [];
   const typed = snapshot.files.some(
     (file) =>
-      !/(?:^|\/)(?:fixtures|samples|templates)\//.test(file) &&
-      /\.(?:ts|tsx|mts|cts)$/.test(file) &&
-      !/\.(?:spec|test)\./.test(file),
+      !/(?:^|\/)(?:fixtures|samples|templates)\//.test(file) && /\.(?:ts|tsx|mts|cts)$/.test(file) && !isTestFile(file),
   );
   if (!typed) return [];
   return [
@@ -312,8 +493,8 @@ function missingTsconfig(snapshot: DoctorSnapshot): DoctorFinding[] {
 }
 
 function loosenedGate(snapshot: DoctorSnapshot): DoctorFinding[] {
-  if (snapshot.doneToml === undefined || snapshot.doneTomlError !== undefined) return [];
-  const config = parseConfig(snapshot.doneToml, snapshot.root);
+  const config = snapshot.doneConfig;
+  if (config === undefined) return [];
   const reasons: string[] = [];
   if (!config.stages.recommended && config.stages.load.length === 0)
     reasons.push("[stages] recommended = false, so built-in stages stay off unless listed in load");
