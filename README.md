@@ -188,7 +188,9 @@ What it cannot tell:
 - `it.failing` behind a destructuring (`const { failing } = it`) or a conditional alias is not
   recognised, nor is `.failing` on a wrapper of your own that is not named `it` or `test`. It is
   judged by what Bun reports: the wrong way round.
-- A file the change adds for `toMatchFileSnapshot` is not copied, so the test is not judged.
+- A file the change adds for `toMatchFileSnapshot` is not copied, so the test is not judged. One kept
+  outside the repository is not cleared between the two worktrees: the first run writes it, the
+  second finds it, and the test counts as passing there.
 - In a file with a `.only`, Bun lists the focused tests alone.
 - It runs plain `bun test`, without the arguments of a `test` stage of your own.
 - A test that blocks the process there (a loop the change fixes) holds the stage to its time limit.
