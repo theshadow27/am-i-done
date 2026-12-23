@@ -106,7 +106,7 @@ const schema = z.strictObject({
     .strictObject({
       /** Checks that must have succeeded, by the name GitHub shows (a matrix job has one per entry). */
       checks: ids.default([]),
-      /** Bot reviewers that must have reviewed since changes were last requested, by login, without `[bot]`. */
+      /** Bot reviewers, by login without `[bot]`: each must have reviewed, and reviewed the head once changes were requested. */
       bots: ids.default([]),
     })
     .prefault({}),

@@ -39,6 +39,8 @@ export interface Malformed {
 const HEADER_LINES = 8;
 /** As lenient as Markdown is: a change request that looks right but is not read would leave an older pass standing. */
 const FIELD = /^ {0,3}\*\*(Disposition|Decision|Head|Base|Material)(?::\*\*|\*\*:)(.*)$/i;
+/** A verdict's mark, wherever it stands in a line. */
+const MARK = /\*\*(Disposition|Decision)(?::\*\*|\*\*:)/i;
 const HEADING = /^ {0,3}#{1,6}\s/;
 const FULL_SHA = /^`?([0-9a-f]{40})`?$/;
 
@@ -52,16 +54,44 @@ export function reviewHeader(disposition: Disposition, headSha: string, base: st
   ];
 }
 
+/**
+ * The lines with every fenced code block replaced by text that is no field: one shows a record, and is not
+ * one. A fence that is never closed is left as it is.
+ */
+function withoutFences(lines: readonly string[]): string[] {
+  const out = [...lines];
+  let open: { mark: string; at: number } | undefined;
+  for (const [at, line] of lines.entries()) {
+    const [, mark = "", rest = ""] = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
+    if (mark === "") continue;
+    if (open === undefined) open = { mark, at };
+    else if (mark.startsWith(open.mark) && rest.trim() === "") {
+      out.fill("(code)", open.at, at + 1);
+      open = undefined;
+    }
+  }
+  return out;
+}
+
+/** Whether a verdict's mark is in these lines, other than quoted or as inline code. */
+const holdsMark = (lines: readonly string[]) =>
+  lines.some((line) => !/^\s*>/.test(line) && MARK.test(line.replace(/`[^`]*`/g, "")));
+
 /** The record a comment holds, or `undefined` when it is an ordinary comment. */
 export function parseRecord(body: string): Review | Decision | Malformed | undefined {
-  const lines = body.split(/\r?\n/);
+  const lines = withoutFences(body.split(/\r?\n/));
   const top = lines.slice(0, HEADER_LINES).map((line) => ({ line, match: FIELD.exec(line) }));
   const field = (name: string) =>
     top.flatMap(({ match }) => (match?.[1]?.toLowerCase() === name ? [(match[2] ?? "").trim()] : []));
   const dispositions = field("disposition");
   const decisions = field("decision");
-  if (dispositions.length + decisions.length === 0) return undefined;
   const malformed = (why: string): Malformed => ({ kind: "malformed", why });
+  // Not skipped: a change request further down would leave an older pass standing.
+  if (dispositions.length + decisions.length === 0)
+    return holdsMark(lines) ? malformed("a record must start its comment, below at most a heading") : undefined;
+  // Findings below a record may name a mark in their text, but not start a line with one.
+  if (lines.slice(HEADER_LINES).some((line) => /^d/i.test(FIELD.exec(line)?.[1] ?? "")))
+    return malformed("more than one disposition or decision");
   if (dispositions.length + decisions.length > 1) return malformed("more than one disposition or decision");
   // Text above it, a code fence included, is someone writing about a record.
   const other = top.findIndex(({ line, match }) => match === null && line.trim() !== "" && !HEADING.test(line));

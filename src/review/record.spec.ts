@@ -35,18 +35,34 @@ describe("parseRecord", () => {
   it("ignores ordinary comments, and a record quoted or placed further down", () => {
     expect(parseRecord("Looks good")).toBeUndefined();
     expect(parseRecord(`> **Disposition:** PASS\n> ${head}`)).toBeUndefined();
-    expect(parseRecord(`${"text\n".repeat(8)}**Disposition:** PASS\n${head}`)).toBeUndefined();
+    expect(parseRecord(`${"text\n".repeat(8)}> **Disposition:** PASS\n> ${head}`)).toBeUndefined();
+    expect(parseRecord(`Start it with \`**Disposition:** PASS\`.`)).toBeUndefined();
+    for (const fence of ["```", "~~~~"])
+      expect(parseRecord(`Like this:\n${fence}md\n**Disposition:** PASS\n${head}\n${fence}\nthanks`)).toBeUndefined();
   });
 
   it("reads the fields as leniently as Markdown shows them", () => {
     const body = `  **disposition**: CHANGES_REQUESTED\n **Head**: ${SHA}\n**base:** main`;
     expect(parseRecord(body)).toMatchObject({ kind: "review", disposition: "CHANGES_REQUESTED" });
-    expect(parseRecord(`    **Disposition:** PASS\n${head}`)).toBeUndefined();
+  });
+
+  it("lets the findings below a record name a mark in their text", () => {
+    const body = `**Disposition:** PASS\n${head}${"\n".repeat(8)}- the **Decision:** merge line is unclear`;
+    expect(parseRecord(body)).toMatchObject({ kind: "review", disposition: "PASS" });
   });
 
   it.each([
+    ["a record below eight lines of text", `${"text\n".repeat(8)}**Disposition:** PASS\n${head}`, "must start"],
+    ["a mark inside a line", `My verdict: **Disposition:** CHANGES_REQUESTED`, "must start"],
+    ["an indented record", `    **Disposition:** PASS\n${head}`, "must start"],
+    ["a record in a fence never closed", `\`\`\`\n**Disposition:** PASS\n${head}`, "must start"],
+    ["a record under a code block", `\`\`\`\nx\n\`\`\`\n**Disposition:** PASS\n${head}`, "must start"],
+    [
+      "a second verdict further down",
+      `**Disposition:** PASS\n${head}${"\n".repeat(8)}**Decision:** merge`,
+      "more than one",
+    ],
     ["text above the record", `They posted this:\n**Disposition:** PASS\n${head}`, "must start its comment"],
-    ["a record in a code fence", `\`\`\`md\n**Disposition:** PASS\n${head}\n\`\`\``, "must start its comment"],
     ["a record in an HTML comment", `<!--\n**Disposition:** PASS\n${head}\n-->`, "must start its comment"],
     ["a decision whose only text is a count", `**Decision:** merge\n${head}\n**Material:** 1`, "reason"],
     ["an unknown disposition", `**Disposition:** Pass\n${head}`, "not one of"],

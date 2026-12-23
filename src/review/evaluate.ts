@@ -11,7 +11,7 @@ export interface PullState {
   comments: { body: string; trusted: boolean; voided: boolean; createdAt: string }[];
   /** Checks on the head, without the gate's own. `conclusion` is empty while one is running. */
   checks: { name: string; conclusion: string }[];
-  /** Oldest first. GitHub may leave out the newest of a very long list. */
+  /** GitHub may leave out the newest of a very long list. */
   commits: string[];
   /** By bots. */
   reviews: { login: string; sha: string }[];
@@ -26,7 +26,7 @@ export interface PullState {
 export interface ReviewPolicy {
   /** Checks that must have succeeded on the head: absent or skipped is not a pass. */
   checks: readonly string[];
-  /** Bot reviewers (GitHub logins), each of which must have seen the pull request since the last change request. */
+  /** Bot reviewers (GitHub logins), each of which must have seen the pull request, and its head once changes were requested. */
   bots: readonly string[];
 }
 
@@ -47,12 +47,13 @@ const short = (sha: string) => sha.slice(0, 7);
 
 export function evaluate(pull: PullState, policy: ReviewPolicy): Evaluation {
   const { reviews, last, malformed } = records(pull);
-  const wait = [...conditions(pull, policy), ...botGaps(pull, policy, reviews, last)];
+  const wait = [...conditions(pull, policy), ...botGaps(pull, policy, reviews)];
   const decide = malformed.map((why) => `a review record is malformed: ${why}`);
   if (!pull.open) decide.push("the pull request is not open");
 
-  if (last === undefined) wait.push("no review of record");
-  else if (last.sha !== pull.headSha)
+  if (last === undefined) {
+    if (malformed.length === 0) wait.push("no review of record");
+  } else if (last.sha !== pull.headSha)
     wait.push(`the last ${last.kind} is of ${short(last.sha)}, the head is ${short(pull.headSha)}`);
   else if (last.base !== pull.base) wait.push(`the last ${last.kind} was against another base branch`);
   else if (last.kind === "review" && last.disposition === "NO_VERDICT") wait.push("the last review reached no verdict");
@@ -130,26 +131,13 @@ function conditions(pull: PullState, policy: ReviewPolicy): string[] {
   return reasons;
 }
 
-/** A bot reviewer must have seen a commit later than the last one changes were requested on: the fix is new code. */
-function botGaps(
-  pull: PullState,
-  policy: ReviewPolicy,
-  reviews: readonly Review[],
-  last: Review | Decision | undefined,
-): string[] {
-  const fixed = reviews.findLast((r) => r.disposition === "CHANGES_REQUESTED");
-  const settled = last?.sha === pull.headSha && (last.kind === "decision" || last.disposition === "PASS");
-  const at = (sha: string) => pull.commits.indexOf(sha);
-  const later = (sha: string) => {
-    if (fixed === undefined) return at(sha) !== -1 || sha === pull.headSha;
-    // Changes requested on the head, then a pass or a decision on the same commit: there is no fix to wait for.
-    if (sha === fixed.sha) return sha === pull.headSha && settled;
-    // The commit is gone after a force push, and then only a review of the head is known to be later.
-    return sha === pull.headSha || (at(fixed.sha) !== -1 && at(sha) > at(fixed.sha));
-  };
+/** A bot reviewer must have seen the head once changes were requested: the fix is new code, up to its last commit. */
+function botGaps(pull: PullState, policy: ReviewPolicy, reviews: readonly Review[]): string[] {
+  const fixed = reviews.some((r) => r.disposition === "CHANGES_REQUESTED");
+  const seen = (sha: string) => sha === pull.headSha || (!fixed && pull.commits.includes(sha));
   return policy.bots
-    .filter((bot) => !pull.reviews.some((r) => r.login === bot && later(r.sha)))
+    .filter((bot) => !pull.reviews.some((r) => r.login === bot && seen(r.sha)))
     .map((bot) =>
-      fixed === undefined ? `${bot} has not reviewed` : `${bot} has not reviewed since changes were requested`,
+      fixed ? `${bot} has not reviewed the head since changes were requested` : `${bot} has not reviewed`,
     );
 }

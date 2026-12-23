@@ -164,6 +164,32 @@ describe("readPull", () => {
     expect(conclusions).toEqual(["FAILURE", "SUCCESS", "SUCCESS", "SUCCESS", ""]);
   });
 
+  it("takes the worst result when two runs started together, or a start is unknown", async () => {
+    const pair = async (first: string, second: string, startedAt: string | null = "2026-01-01T00:00:00Z") => {
+      const { gh } = fakeGh({ checks: [run("gate", first), { ...run("gate", second), startedAt }] });
+      return (await readPull(gh, "example/repo", 7)).checks.map((c) => c.conclusion);
+    };
+    expect(await pair("SUCCESS", "FAILURE")).toEqual(["FAILURE"]);
+    expect(await pair("FAILURE", "SUCCESS")).toEqual(["FAILURE"]);
+    expect(await pair("SUCCESS", "SKIPPED")).toEqual(["SKIPPED"]);
+    expect(await pair("SKIPPED", "CANCELLED")).toEqual(["CANCELLED"]);
+    expect(await pair("SUCCESS", "FAILURE", null)).toEqual(["FAILURE"]);
+  });
+
+  it("reads the checks past the first hundred", async () => {
+    const first = Array.from({ length: 100 }, (_, i) => run(`ok ${i}`, "SUCCESS"));
+    const rollup = (nodes: unknown[], endCursor: string | null = null) =>
+      JSON.stringify({ data: { repository: { found: { rollup: page(nodes, endCursor).data.repository.found } } } });
+    const { gh: plain } = fakeGh();
+    const gh: Gh = async (args) => {
+      if (!args[3]?.includes("items:contexts(")) return plain(args);
+      return args.includes("after=next") ? rollup([run("last", "FAILURE")]) : rollup(first, "next");
+    };
+    const { checks: all } = await readPull(gh, "example/repo", 7);
+    expect(all).toHaveLength(101);
+    expect(all.at(-1)).toEqual({ name: "last", conclusion: "FAILURE" });
+  });
+
   it("voids a comment that was edited when any of its texts was a record, or cannot be known", async () => {
     const record = reviewHeader("CHANGES_REQUESTED", HEAD, "main", 1).join("\n");
     const long = note("hi", user("owner"), ["hi"]);

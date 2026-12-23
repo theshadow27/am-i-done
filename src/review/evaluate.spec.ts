@@ -167,6 +167,16 @@ describe("evaluate", () => {
     expect(evaluate(pull({ checks }), policy).reasons).toEqual(['check "x #7: merge [2J " is FAILURE']);
   });
 
+  it("asks a person about a change request buried under text, and does not fall back to the pass before it", () => {
+    const buried = `${"text\n".repeat(8)}${reviewHeader("CHANGES_REQUESTED", HEAD, "main", 1).join("\n")}`;
+    expect(evaluate(pull({ comments: [review("PASS", HEAD, 0), comment(buried)] }), policy).verdict).toBe("decide");
+  });
+
+  it("gives a malformed record as the reason, not also that there is none", () => {
+    const { reasons } = evaluate(pull({ comments: [comment("**Disposition:** LGTM")] }), policy);
+    expect(reasons).toEqual([expect.stringContaining("malformed")]);
+  });
+
   it("never allows a pull request that is not open", () => {
     expect(evaluate(pull({ open: false }), policy).verdict).toBe("decide");
   });
@@ -181,7 +191,16 @@ describe("evaluate", () => {
       expect(evaluate(pull({ reviews: seen(OLD) }), withBot).verdict).toBe("merge");
     });
 
-    it("needs its review of a later commit once changes were requested", () => {
+    it("does not take its review of a commit between the change request and the head", () => {
+      const between = "3".repeat(40);
+      const commits = [OLD, between, HEAD];
+      expect(evaluate(pull({ comments: fixed, commits, reviews: seen(between) }), withBot).reasons).toEqual([
+        "review-bot has not reviewed the head since changes were requested",
+      ]);
+      expect(evaluate(pull({ comments: fixed, commits, reviews: seen(HEAD) }), withBot).verdict).toBe("merge");
+    });
+
+    it("needs its review of the head once changes were requested", () => {
       expect(evaluate(pull({ comments: fixed, reviews: seen(OLD) }), withBot).reasons).toEqual([
         expect.stringContaining("since changes were requested"),
       ]);
@@ -196,9 +215,7 @@ describe("evaluate", () => {
       expect(verdict([review("PASS", HEAD, 0)])).toBe("merge");
       expect(verdict([decision(HEAD)], OLD)).toBe("wait");
       expect(verdict([decision(OLD)])).toBe("wait");
-      expect(evaluate(pull({ comments: [changes], reviews: seen(HEAD) }), withBot).reasons).toContainEqual(
-        expect.stringContaining("since changes were requested"),
-      );
+      expect(verdict([])).toBe("wait");
     });
 
     it("needs its review of the head after a force push dropped the reviewed commit", () => {

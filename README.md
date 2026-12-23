@@ -420,7 +420,7 @@ every commit. It runs typecheck, lint, the architecture rules and the tests.
 - no open review threads, not a draft, and not behind the base branch
 - no GitHub review by someone who can write still requesting changes, and no other open pull request with
   the same head
-- each bot in `[review] bots`, if any, has reviewed since changes were last requested
+- each bot in `[review] bots`, if any, has reviewed, and has reviewed the head once changes were requested
 
 A review is a comment that starts like this. `review-pr --post` in this repository writes it:
 
@@ -435,7 +435,7 @@ The other dispositions are `PASS`, and `NO_VERDICT` for a review that failed: it
 change request. `**Material:**`, the number of blocking issues, is optional. When change requests on two
 commits in a row do not bring that number down, the verdict is `decide`: more rounds are not settling it. A maintainer can overrule a review with `**Decision:** merge`, the same `**Head:**` and `**Base:**`
 lines, and a reason. It covers that commit only, and never the checks. The record must be the first thing in
-its comment, below at most a heading. Editing one voids it, even if it no longer looks like a record, since others can edit a comment that still
+its comment, below at most a heading. One further down gives `decide`, unless it is quoted or in a code block. Editing one voids it, even if it no longer looks like a record, since others can edit a comment that still
 shows its author's name: post a new one. Deleting one leaves no trace, and the record before it counts again.
 
 Exit codes: 0 may merge, 1 not yet, 2 usage or configuration, 3 could not be read, 4 a person decides.

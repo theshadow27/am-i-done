@@ -158,10 +158,20 @@ function latest<T extends { name: string; source: string; conclusion: string; at
   for (const c of checks) {
     const key = JSON.stringify([c.source, c.name]);
     const seen = newest.get(key);
-    if (seen === undefined || (seen.conclusion !== "" && (c.conclusion === "" || c.at > seen.at))) newest.set(key, c);
+    if (seen === undefined || replaces(c, seen)) newest.set(key, c);
   }
   return [...newest.values()];
 }
+
+/** Whether `c` stands over `seen`. When their starts do not tell them apart, the worse result does. */
+function replaces(c: { conclusion: string; at: string }, seen: { conclusion: string; at: string }): boolean {
+  if (c.conclusion === "" || seen.conclusion === "") return seen.conclusion !== "";
+  if (c.at === seen.at || c.at === "" || seen.at === "") return badness(c.conclusion) > badness(seen.conclusion);
+  return c.at > seen.at;
+}
+
+const badness = (conclusion: string) =>
+  conclusion === "SUCCESS" ? 0 : conclusion === "SKIPPED" || conclusion === "NEUTRAL" ? 1 : 2;
 
 /**
  * Which of these people can write to the repository. GitHub's `authorAssociation` does not say: an
