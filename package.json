@@ -47,6 +47,7 @@
     "!samples/**/*.spec.ts",
     "docs",
     "README.md",
+    "CHANGELOG.md",
     "CLAUDE.md",
     "LICENSE"
   ],
