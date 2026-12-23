@@ -39,19 +39,10 @@ bun run am-i-done
 package.json scripts, a `.gitignore` entry and (with `--hooks`) git hooks. It never overwrites a file
 that exists.
 
-`am-i-done doctor` scans structured project configuration and reports upgrade recommendations. Each
-finding names what was detected, why it is worth enabling, and how to adopt it. `--json` prints the
-same report for scripts. The scan is advisory and exits 0; a normal `am-i-done` run never prints it.
-CI, hook, agent-workflow, and architecture checks are follow-ups.
-
-```sh
-bunx am-i-done doctor
-bunx am-i-done doctor --json
-```
-
-The `am-i-done` script it adds is `bun install --frozen-lockfile --silent && am-i-done`. A fresh
+The `am-i-done` script it adds is `bun install --frozen-lockfile --no-summary && am-i-done`. A fresh
 checkout or worktree has no `node_modules`, so it has no `am-i-done` binary until it installs. With
-nothing to install, that install returns in milliseconds.
+nothing to install, that install returns in milliseconds. When package.json and `bun.lock` disagree it
+fails there, and names the dependency that changed.
 
 ## Reviewing a pull request
 
@@ -430,10 +421,30 @@ every commit. It runs typecheck, lint, the architecture rules and the tests.
 
 ## Doctor
 
-`am-i-done doctor [path]` inspects `package.json`, `done.toml`, `bunfig.toml`, `tsconfig.json`
-(a TypeScript tree without one never runs typecheck), and the Bun pin. Recommendations are grouped
-by category. New checks plug into the registry in `src/doctor/checks.ts` without changing the
-runner or the formatter. CI, hook, agent-workflow, and architecture checks are follow-ups.
+```sh
+bunx am-i-done doctor          # or: doctor <path>, doctor --json
+bunx am-i-done@latest doctor   # measure upgrades against the newest release
+```
+
+Reports what a repository's setup is missing: what was detected, why it matters, and how to fix it. It
+is advisory. A scan exits 0 whatever it finds, and 2 for bad arguments or a path that is not a readable
+directory. A normal `am-i-done` run never prints it.
+
+It reads structured configuration only, and says nothing where the evidence is ambiguous:
+
+- **Toolchain:** a missing or broken `package.json`, `done.toml` or `bunfig.toml`; am-i-done missing,
+  without its script, or older than this release (an installed, locked or exactly pinned version; never
+  a guess about a range); the Bun pin; a leftover Biome, ESLint or Prettier config; no `[lint]`, `[fmt]`
+  or `tsconfig.json`; defaults loosened in `done.toml`.
+- **CI:** GitHub workflows that run commands on a change, when no step in any workflow runs the gate. A
+  step it cannot follow (a script file, a Makefile, a local action, a reusable workflow) counts as one
+  that might.
+- **Tests:** no `am-i-done/tmp/preload`.
+- **Agents:** no `CLAUDE.md`, `AGENTS.md` or other agent instruction file.
+
+How changes are reviewed and merged is not in a config file. Those practices are in
+[docs/bootstrap.md](docs/bootstrap.md), section 8. A new check is a function and a line in the registry
+in `src/doctor/checks.ts`.
 
 ## Status
 
