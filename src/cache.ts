@@ -7,10 +7,12 @@ import { dotenvLines, envLines, fileHash, type Git, gitIn, sha } from "./fingerp
  * The local skip: a run whose whole state matches a recent pass is not run again.
  *
  * The state is more than the source. A recorded pass is keyed on HEAD and the working tree's
- * difference from it (tracked and untracked files git does not ignore, submodules too), what is staged, Bun's
- * version, the OS and time zone, the context and mode, what `bun install` resolved, every root
- * `.env*` file, the caller's environment, and the date. Any change runs the gate. A pass is reused for at most `max_age_minutes`, never in CI, and
- * only when the tree did not change while it ran (a fixer rewrote files): that run is not recorded.
+ * difference from it (tracked and untracked files git does not ignore, submodules too). What is staged
+ * counts as well: it can differ under the same working tree, and a stage may check only that. So do Bun's
+ * version, the OS and time zone, the context and mode, what `bun install` resolved, every root `.env*`
+ * file, the caller's environment, and the date. Any change runs the gate. A pass is reused for at most
+ * `max_age_minutes`, never in CI, and only when the tree did not change while it ran (a fixer rewrote
+ * files): that run is not recorded.
  *
  * Not covered, by design: a hand-edited file inside node_modules (names and links are read, not
  * contents), and gitignored build output a stage regenerates.
@@ -81,7 +83,6 @@ export interface StateInput {
 /** The key a pass is recorded under, or `undefined` when the tree cannot be read (so the run goes ahead). */
 export function stateKey(root: string, git: Git, input: StateInput): string | undefined {
   const tree = worktreeState(git, root);
-  // What is staged can change while the working tree stays as it is, and a stage may check only that.
   const own = input.index === undefined ? {} : { GIT_INDEX_FILE: input.index };
   const staged = git.run(["ls-files", "-s", "-z", ":/"], own);
   if (tree === undefined || staged === undefined) return undefined;

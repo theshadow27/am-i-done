@@ -120,8 +120,10 @@ fails. A passing run costs a few lines of context.
 
 A local rerun of a state that passed in the last hour is skipped. The state is HEAD and every
 changed or untracked file git does not ignore (read from `git status`, so nothing is written to the
-repository), what is staged, plus Bun's version, the OS and time zone, what `bun install` resolved, every `.env*` file, the environment and the date, so any change runs the gate again. It
-never applies in CI. `--no-cache` runs anyway; `[cache] skip = false` turns it off.
+repository). What is staged counts as well, so staging another version of a file is a change. So do
+Bun's version, the OS and time zone, what `bun install` resolved, every `.env*` file, the environment
+and the date. Any change runs the gate again. It never applies in CI. `--no-cache` runs anyway;
+`[cache] skip = false` turns it off.
 
 ### The spec cache (opt-in)
 
@@ -297,9 +299,10 @@ Every stage's environment carries `AM_I_DONE_RUN_ID` (the same for every stage o
 for a stage that records something about the run as a whole.
 
 A stage that checks what is being committed must read git's index, and before `git commit -a`, `-p` or
-`-- <path>` that is a temporary one. `indexFile` is its path when a git hook started the run. Give it to the git
-commands of that stage only: `env: indexFile ? { ...env, GIT_INDEX_FILE: indexFile } : env`. A stage whose
-`command` is not a function can get it from `sh` and `ai`, which take a function of the options:
+`-- <path>` that is a temporary one. `indexFile` is its path when a hook of this repository started the
+run. Give it to the git commands of that stage only:
+`env: indexFile ? { ...env, GIT_INDEX_FILE: indexFile } : env`. A stage whose `command` is not a function
+can get it from `sh` and `ai`, which take a function of the options:
 `(o) => ({ ...o, env: { ...o.env, GIT_INDEX_FILE: o.indexFile } })`.
 
 ## Rules

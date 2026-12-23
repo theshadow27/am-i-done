@@ -59,7 +59,7 @@ function terms(env: StageOptions["env"]): string[] {
   return [...new Set(usable)];
 }
 
-/** What git needs to read the index the commit is made from: before `git commit -a` or `-- <path>` it is a temporary one. */
+/** What git needs to read the index the commit is made from: a temporary one before `git commit -a`, `-p` or `-- <path>`. */
 const committing = ({ env, indexFile }: StageOptions): StageOptions["env"] =>
   indexFile === undefined ? env : { ...env, GIT_INDEX_FILE: indexFile };
 

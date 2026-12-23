@@ -29,6 +29,10 @@ export interface StageOptions {
    * The index git makes the commit from (absolute), when a git hook started this run. For `git commit -a`,
    * `-p` and `-- <path>` it is not the repository's own, so a stage that checks what is being committed gives
    * it to the git commands it runs, as `GIT_INDEX_FILE`. It is in no stage's `env`: a spec's git must not see it.
+   *
+   * Absent when the commit is in another repository than the project, where a hook may go on into a submodule. The
+   * one case that cannot be told apart is an index someone keeps outside any repository (`GIT_INDEX_FILE=… git
+   * commit`): it is taken for the project's.
    */
   indexFile?: string | undefined;
   /**

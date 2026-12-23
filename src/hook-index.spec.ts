@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { gitlessEnv, hookIndex } from "./fingerprint.js";
@@ -51,9 +51,9 @@ async function project(place: Place, script: readonly string[], stages: Record<s
     ...{ USER: ACCOUNT, HOME: dir.path, GIT_CONFIG_NOSYSTEM: "1" },
     ...{ BELOW: below, RUN: [process.execPath, ...script].map((arg) => `'${arg}'`).join(" ") },
   };
-  const git = async (cwd: string, args: string[], input = "") => {
+  const git = async (cwd: string, args: string[], input = "", more: Record<string, string> = {}) => {
     const child = Bun.spawn(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
-      ...{ cwd, env, stdin: new Blob([input]), stdout: "pipe", stderr: "pipe" },
+      ...{ cwd, env: { ...env, ...more }, stdin: new Blob([input]), stdout: "pipe", stderr: "pipe" },
     });
     const [out, err, code] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
     return { code, text: out + err };
@@ -83,6 +83,9 @@ async function project(place: Place, script: readonly string[], stages: Record<s
   }
   const cwd = join(top, below);
   return {
+    cwd,
+    /** git in another directory, or with more in its environment: `BELOW` is where the hook goes. */
+    gitAt: (at: string, args: string[], more?: Record<string, string>) => git(at, args, "", more),
     git: (args: string[], input?: string) => git(cwd, args, input),
     write: (name: string, text: string) => writeFileSync(join(cwd, name), text),
     [Symbol.dispose]: () => dir[Symbol.dispose](),
@@ -131,6 +134,48 @@ describe.each(PLACES)("a pre-commit hook in a project %s", (place) => {
     const { code, text } = await p.git(["commit", "-am", "x"]);
     expect(text).toMatch(/^a\.ts: 601 KB, over/m);
     expect(text).toMatch(/^a\.ts:1$/m);
+    expect(code).toBe(1);
+  });
+});
+
+describe("a pre-commit hook that runs the gate in another repository", () => {
+  it.concurrent("judges what is staged there, not what is being committed", async () => {
+    using p = await project("at the top", ["-e", CALL]);
+    const other = join(dirname(p.cwd), "other");
+    const module = join(p.cwd, "module");
+    // Where `git submodule add` puts the git directory, without the clone, which takes longer than the rest.
+    const inside = ["--separate-git-dir", join(p.cwd, ".git/modules/module")];
+    mkdirSync(join(p.cwd, ".git/modules"));
+    for (const [at, where] of [[other, []] as const, [module, inside] as const]) {
+      mkdirSync(at);
+      writeFileSync(join(at, "a.ts"), GOOD);
+      expect(await p.gitAt(at, ["init", "-q", ...where])).toEqual({ code: 0, text: "" });
+      await p.gitAt(at, ["add", "-A"]);
+      await p.gitAt(at, ["commit", "-qm", "base"]);
+      await p.gitAt(at, ["config", "core.hooksPath", hooks.path]);
+    }
+    const directions = { "into a submodule": [p.cwd, module], "out of one": [module, p.cwd], beside: [p.cwd, other] };
+    const said: Record<string, string> = {};
+    for (const [name, [from = "", into = ""]] of Object.entries(directions)) {
+      writeFileSync(join(into, "a.ts"), BAD);
+      await p.gitAt(into, ["add", "a.ts"]);
+      writeFileSync(join(from, "a.ts"), "export const a = 1;\n");
+      said[name] = (await p.gitAt(from, ["commit", "-m", "x", "--", "a.ts"], { BELOW: into })).text;
+    }
+    const bad = "a.ts: 601 KB, over the 512 KB cap\na.ts:1\n";
+    expect(said).toEqual({ "into a submodule": bad, "out of one": bad, beside: bad });
+  });
+});
+
+describe("a commit from a person's own index", () => {
+  it.concurrent("is judged by that index", async () => {
+    using p = await project("at the top", ["-e", CALL]);
+    const own = { GIT_INDEX_FILE: join(dirname(p.cwd), "own") };
+    copyFileSync(join(p.cwd, ".git/index"), own.GIT_INDEX_FILE);
+    p.write("a.ts", BAD);
+    await p.gitAt(p.cwd, ["add", "a.ts"], own);
+    const { code, text } = await p.gitAt(p.cwd, ["commit", "-m", "x"], own);
+    expect(text).toBe("a.ts: 601 KB, over the 512 KB cap\na.ts:1\n");
     expect(code).toBe(1);
   });
 });
