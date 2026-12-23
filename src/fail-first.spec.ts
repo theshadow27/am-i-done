@@ -4,7 +4,15 @@ import { join } from "node:path";
 
 import { amIDone } from "./cli/am-i-done.js";
 import { parseConfig } from "./config.js";
-import { addedCases, changedSpecs, failingLines, resultOf, runFailFirst, type Verdict } from "./fail-first.js";
+import {
+  addedCases,
+  changedSpecs,
+  didNotLoad,
+  failingLines,
+  resultOf,
+  runFailFirst,
+  type Verdict,
+} from "./fail-first.js";
 import { gitIn } from "./fingerprint.js";
 import { parseJunit } from "./junit.js";
 import { sweepScratchTrees } from "./scratch-tree.js";
@@ -383,28 +391,38 @@ describe("an added snapshot test", () => {
     ["locally", local, "passed"],
     ["in CI", { ...local, CI: "true" }, "failed"],
   ])("is not judged %s while it has no snapshot, and is once it has one", async (_, env, seesNoCi) => {
-    const root = repo({ "a.txt": "a" });
+    const root = repo({ ".gitignore": "*.ignored\n" });
     write(root, {
       "a.spec.ts": `${BUN}it("new", () => expect(1).toMatchSnapshot());
 it("new inline", () => expect(1).toMatchInlineSnapshot());
 it("kept", () => expect(1).toMatchSnapshot());
 it("kept inline", () => expect(1).toMatchInlineSnapshot("1"));
 it("sees no CI", () => expect(process.env["CI"]).toBeUndefined());
+it("vacuous", () => {});
 `,
       "__snapshots__/a.spec.ts.snap":
         "// Bun Snapshot v1, https://bun.sh/docs/test/snapshots\n\nexports[`kept 1`] = `1`;\n",
-      // Its base has no snapshot file at all.
-      "b.spec.ts": `${BUN}it("first", () => expect(1).toMatchSnapshot());\n`,
+      // Bun can put a snapshot anywhere, and git may be told to ignore it.
+      "b.spec.ts": `${BUN}it("file", () => expect("x").toMatchFileSnapshot("./deep/kept.ignored"));\nit("beside it", () => {});\n`,
     });
     const result = await runFailFirst({ ...options(root), env }, config());
     const lines = (result.output ?? "").split("\n");
     const under = (outcome: string) => lines.slice(lines.findIndex((l) => l.includes(` ${outcome}`)) + 1);
-    expect(under("passed there").slice(0, 2)).toEqual(["  a.spec.ts:4 kept", "  a.spec.ts:5 kept inline"]);
+    const passed = under("passed there");
+    for (const name of ["a.spec.ts:4 kept", "a.spec.ts:5 kept inline", "a.spec.ts:7 vacuous", "b.spec.ts:3 beside it"])
+      expect(
+        passed.slice(
+          0,
+          passed.findIndex((l) => !l.startsWith("  ")),
+        ),
+      ).toContain(`  ${name}`);
     expect(under(`${seesNoCi} there`)).toContain("  a.spec.ts:6 sees no CI");
+    // Bun 1.4 has no toMatchFileSnapshot, so there the test fails as any other.
+    const file = "toMatchFileSnapshot" in expect("x") ? ["  b.spec.ts:2 file (it has no snapshot there)"] : [];
     expect(under("not judged")).toEqual([
-      "  a.spec.ts:2 new (it has no snapshot yet)",
-      "  a.spec.ts:3 new inline (it has no snapshot yet)",
-      "  b.spec.ts:2 first (it has no snapshot yet)",
+      "  a.spec.ts:2 new (it has no snapshot there)",
+      "  a.spec.ts:3 new inline (it has no snapshot there)",
+      ...file,
     ]);
   });
 });
@@ -459,6 +477,8 @@ describe("what keeps it from judging fails, in report mode too", () => {
     write(root, { "a.spec.ts": 'import "./gone";\n' });
     const link = join(scope.dir("link-"), "link");
     symlinkSync(root, link);
+    // Beside a file the same filter matches, which gives Bun something to report.
+    write(root, { "src/a.spec.ts": `${BUN}it("a", () => {});\n` });
     expect(await failure(link)).toContain("Cannot find module './gone' from 'a.spec.ts'");
   });
 
@@ -548,6 +568,15 @@ describe("resultOf", () => {
     expect(resultOf([verdict("missing")], [], "main", "report").warnings?.[0]).toContain("1 not found there");
     expect(many.warnings).toHaveLength(12);
     expect(many.warnings?.at(-1)).toBe("and 2 more that pass without the change (--verbose)");
+  });
+});
+
+describe("didNotLoad", () => {
+  it("takes an error for the file whose heading it is under", () => {
+    const error = "# Unhandled error between tests\n---\nerror: no\n---";
+    expect(didNotLoad("a.spec.ts", `\na.spec.ts:\nprinted\n\n${error}\n\nsrc/a.spec.ts:\n`)).toBe(true);
+    expect(didNotLoad("a.spec.ts", `\na.spec.ts:\n\nsrc/a.spec.ts:\n\n${error}\n`)).toBe(false);
+    expect(didNotLoad("a.spec.ts", `\nsrc/a.spec.ts:\n\n${error}\n`)).toBe(false);
   });
 });
 

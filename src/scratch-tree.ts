@@ -81,6 +81,22 @@ export function ownDirectory(tree: string, dir: string): void {
   }
 }
 
+async function gitOrThrow(cwd: string, args: string[], commit: string, signal: AbortSignal): Promise<void> {
+  // No hooks: a post-checkout hook is for the developer's own checkouts.
+  const r = await run(["git", "-c", "core.hooksPath=/dev/null", ...args], cwd, gitlessEnv(), signal);
+  if (!r.ok) throw new Error(`could not check out ${commit}:\n${r.output}`);
+}
+
+/**
+ * Undo whatever ran in the tree: back to `commit`, with only the installed dependencies kept. A
+ * detached checkout, not a reset, which would move a branch if something had switched to one.
+ */
+export async function restoreTree(tree: string, commit: string, signal: AbortSignal): Promise<void> {
+  await gitOrThrow(tree, ["checkout", "--force", "--detach", commit], commit, signal);
+  await gitOrThrow(tree, ["clean", "-ffdx", "--exclude=node_modules"], commit, signal);
+  cutOutwardLinks(tree);
+}
+
 /** Check `commit` out for as long as `scope` lasts, and return where. */
 export async function scratchTree(scope: TmpScope, root: string, commit: string, signal: AbortSignal): Promise<string> {
   const path = join(scope.dir(PREFIX), NAME);
@@ -90,10 +106,7 @@ export async function scratchTree(scope: TmpScope, root: string, commit: string,
     if (existsSync(path)) renameSync(path, `${path}.removed`);
     gitIn(root).run(["worktree", "remove", "--force", "--force", path]);
   });
-  // No hooks: a post-checkout hook is for the developer's own checkouts.
-  const argv = ["git", "-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", path, commit];
-  const added = await run(argv, root, gitlessEnv(), signal);
-  if (!added.ok) throw new Error(`could not check out ${commit}:\n${added.output}`);
+  await gitOrThrow(root, ["worktree", "add", "--detach", path, commit], commit, signal);
   cutOutwardLinks(path);
   return path;
 }

@@ -158,7 +158,7 @@ reporter lists here and not on the base, by file and full `describe` path:
   checkout's path, a test registered only when some file exists). `mode = "fail"` fails on this too.
 - **not judged**: the test shares its name with one the base has, the base's own version of the file
   did not load, it is an `it.failing`, which passes by failing, or it has no snapshot to compare
-  with yet.
+  with there.
 
 It runs in `pre-push` and `ci`, after `test`. What stops it from judging fails it in either mode: a
 base that is not there, a base whose dependencies do not install, a changed spec that does not load
@@ -169,7 +169,8 @@ a pass that says so. A changed spec that `bun test` would not run here (outside 
 What it cannot tell:
 
 - A test whose body changed is not judged: a tightened assertion looks the same as a refactor.
-- A renamed test counts as added, as does one moved to another file. A renamed file does not, where
+- A renamed test counts as added, as does one moved to another file, and one whose name differs
+  between checkouts (it holds a path, a date or a random value). A renamed file does not, where
   git sees the rename (an uncommitted one needs `git mv`). Renames are why `report` is the default.
 - Only specs and their snapshots are copied. A test that fails there for want of a changed fixture or
   helper counts as failed; one that imports a new helper counts as not loaded.
@@ -181,6 +182,9 @@ What it cannot tell:
 - The tests that run there share the repository's git config, hooks and refs, as in any worktree: one
   that changes those of the repository it runs in changes yours, as it does under `bun test`.
 - Submodules are not initialised there: a test that needs one counts as failed or not loaded.
+- `it.failing` behind a destructuring (`const { failing } = it`) or a conditional alias is not
+  recognised, and is judged by what Bun reports: the wrong way round.
+- A file the change adds for `toMatchFileSnapshot` is not copied, so the test is not judged.
 - In a file with a `.only`, Bun lists the focused tests alone.
 - It runs plain `bun test`, without the arguments of a `test` stage of your own.
 - A test that blocks the process there (a loop the change fixes) holds the stage to its time limit.

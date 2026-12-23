@@ -1,11 +1,11 @@
-import { copyFileSync, existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 import { type Config, loadConfig } from "./config.js";
 import { chooseParser, parse, type Parser, type TSESTree, walk } from "./engine/ast.js";
 import { gitIn, gitlessEnv } from "./fingerprint.js";
 import { type FileReport, parseJunit, type ReportedCase } from "./junit.js";
-import { ownDirectory, run, scratchTree } from "./scratch-tree.js";
+import { ownDirectory, restoreTree, run, scratchTree } from "./scratch-tree.js";
 import { SPEC } from "./spec-cache.js";
 import { tmpFile, tmpScope } from "./tmp.js";
 import type { StageOptions, StageResult } from "./types.js";
@@ -150,7 +150,7 @@ export function judge(file: string, added: ReportedCase[], there: FileReport): V
     }
     if (result.status === "skipped") return verdictOf(file, c, "not-run", "skipped");
     if (result.message === NOT_THROWN) return verdictOf(file, c, "unknown", "it.failing");
-    if (NO_SNAPSHOT.test(result.message ?? "")) return verdictOf(file, c, "unknown", "it has no snapshot yet");
+    if (NO_SNAPSHOT.test(result.message ?? "")) return verdictOf(file, c, "unknown", "it has no snapshot there");
     return verdictOf(file, c, result.status, result.message);
   });
 }
@@ -206,6 +206,14 @@ async function bunTest(
   return { reports, output: Bun.stripANSI(relative(output)) };
 }
 
+/** Whether Bun's console output has an error outside any test under `file`'s heading. */
+export function didNotLoad(file: string, output: string): boolean {
+  const lines = output.split("\n");
+  const from = lines.indexOf(`${file}:`) + 1;
+  const end = lines.findIndex((line, i) => i >= from && /\.[cm]?[jt]sx?:$/.test(line));
+  return from > 0 && lines.slice(from, end === -1 ? undefined : end).includes("# Unhandled error between tests");
+}
+
 /** `bun test` over one file: `undefined` when Bun does not run it, a `loadError` when it ran and Bun has no report. */
 async function bunTestFile(
   cwd: string,
@@ -217,8 +225,10 @@ async function bunTestFile(
   const { reports, output } = await bunTest(cwd, [file], select, args, options);
   const report = reports.get(file);
   if (report !== undefined) return report;
-  // The filter can match another file whose path contains this one.
-  if (reports.size > 0 || /did not match any test files/.test(output)) return undefined;
+  if (/did not match any test files/.test(output)) return undefined;
+  // The filter also matches a file whose path contains this one. Bun 1.4 then has a report without
+  // this file whether it did not run it or could not load it, and tells the two apart on the console.
+  if (reports.size > 0 && !didNotLoad(file, output)) return undefined;
   // Bun 1.4 leaves out both a file with no tests and one that did not load. Its summary tells them
   // apart, and a file that ended the process has no summary.
   if (/^Ran 0 tests across/m.test(output) && !/^ [1-9]\d* errors?$/m.test(output)) return { cases: [] };
@@ -270,13 +280,10 @@ async function install(tree: string, project: string, options: FailFirstOptions)
   if (!r.ok) throw new Error(`the base's dependencies could not be installed:\n${r.output}`);
 }
 
-/** The snapshot file Bun keeps for a spec. */
-const snapshotOf = (path: string): string => join(dirname(path), "__snapshots__", `${basename(path)}.snap`);
-
 /** Copy the change's specs into the base tree, each with the snapshot file Bun keeps for it. */
 function copySpecs(root: string, tree: string, project: string, specs: readonly ChangedSpec[]): void {
   for (const { path } of specs) {
-    for (const file of [path, snapshotOf(path)]) {
+    for (const file of [path, join(dirname(path), "__snapshots__", `${basename(path)}.snap`)]) {
       if (!existsSync(join(root, file))) continue;
       const to = join(project, file);
       ownDirectory(tree, dirname(to));
@@ -387,24 +394,19 @@ async function check(options: FailFirstOptions, { base, mode }: FailFirstConfig)
 }
 
 /**
- * Run one of the change's specs on the base.
+ * What `report` says once Bun may write no snapshot.
  *
- * Outside CI, Bun writes a snapshot that is missing and passes the test. That pass says nothing, so
- * where a run wrote one, the file is put back and run again as in CI, where Bun refuses; what it
- * refused is taken from the second run. Not CI from the start: a test may behave otherwise there.
+ * Outside CI, Bun writes a snapshot that is missing, wherever the test wants it, and passes the test.
+ * That pass says nothing. So before a test is accused of passing, its spec runs again as in CI, where
+ * Bun refuses, and what it refused is taken from that run. Not CI from the start: a test may behave
+ * otherwise there.
  */
-async function runSpec(project: string, path: string, options: FailFirstOptions): Promise<FileReport | undefined> {
-  const files = [path, snapshotOf(path)].map((file) => join(project, file));
-  const read = () => files.map((file) => (existsSync(file) ? readFileSync(file, "utf8") : undefined));
-  const before = read();
-  const report = await bunTestFile(project, path, "named", [], options);
-  const after = read();
-  if (report === undefined || after.every((text, i) => text === before[i])) return report;
-  for (const [i, file] of files.entries()) {
-    rmSync(file, { force: true });
-    const text = before[i];
-    if (text !== undefined) writeFileSync(file, text);
-  }
+async function withoutNewSnapshots(
+  report: FileReport,
+  project: string,
+  path: string,
+  options: FailFirstOptions,
+): Promise<FileReport> {
   const env = { ...options.env, CI: "true" };
   const refusing = byKey((await bunTestFile(project, path, "named", [], { ...options, env })) ?? { cases: [] });
   const cases = report.cases.map((c) => {
@@ -448,8 +450,17 @@ async function runOnBase(
     verdicts.push(...unknown, ...failing.map((c) => verdictOf(spec.path, c, "unknown", "it.failing")));
     if (judged.length === 0) continue;
     // One file at a time: without the change one may end the whole process, and its report with it.
-    const there = await runSpec(project, spec.path, options);
-    verdicts.push(...judge(spec.path, judged, there ?? { cases: [] }));
+    const there = (await bunTestFile(project, spec.path, "named", [], options)) ?? { cases: [] };
+    const found = judge(spec.path, judged, there);
+    if (!found.some((v) => v.outcome === "passed")) {
+      verdicts.push(...found);
+      continue;
+    }
+    // The first run may have written the very snapshots the second is to miss.
+    await restoreTree(tree, commit, signal);
+    ownDirectory(tree, project);
+    copySpecs(root, tree, project, specs);
+    verdicts.push(...judge(spec.path, judged, await withoutNewSnapshots(there, project, spec.path, options)));
   }
   return { verdicts };
 }
