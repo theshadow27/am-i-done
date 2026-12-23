@@ -1,8 +1,10 @@
 # Ideas
 
-Rules and stages that are worth writing but are not samples yet, and runner features am-i-done
-does not have. Each came out of a gate that was run for real; none is speculative. A sample of one
-is welcome: see [samples/README.md](../samples/README.md) for what a sample must have.
+Ideas nobody has committed to: rules and stages that might be worth writing, and runner features
+am-i-done does not have. Each came out of a gate that was run for real. Work someone means to do is an
+[issue](https://github.com/theshadow27/am-i-done/issues) instead, and an idea leaves this list when it
+becomes an issue or is built. A sample of one is welcome: see
+[samples/README.md](../samples/README.md) for what a sample must have.
 
 ## Rules
 
@@ -32,9 +34,8 @@ is welcome: see [samples/README.md](../samples/README.md) for what a sample must
   becomes an uncaught exception far from its cause. Wrap the body, or route errors to a handler.
 - **use-injected-clock**: `Date.now()` or `new Date()` in a module that already receives a clock,
   which makes it untestable at a fixed time. Gate the rule on the file importing the clock type.
-- **no-utc-date-slice** and **no-local-time-getters**: `date.toISOString().slice(0, 10)` is the UTC
-  day, not the local one; `getHours()` and kin are the server's zone, not the user's. Both are
-  correct somewhere and wrong in most places they appear.
+- **no-utc-date-slice**: `date.toISOString().slice(0, 10)` is the UTC day, not the user's. It is
+  correct somewhere and wrong in most places it appears.
 - **env-keys-known**: every environment key the code reads is declared in one catalogue file, so a
   typo is a rule violation, not an `undefined` at runtime. A cross-file check against that file.
 - **no-reexport-shim**: re-exports (`export * from`, `export { x } from`, import-then-export) outside
@@ -88,8 +89,6 @@ checkout`, `switch`, `reset` or `stash` in a checkout it does not own. Parse the
   order it against the stages that use the output.
 - **examples-parse**: every file in `examples/` parses (or imports), and an empty directory fails
   instead of passing by checking nothing.
-- **shadowed-exports**: a symbol exported from two files, one of which nothing imports: a revert
-  left a stale copy that still compiles.
 - **cycle-baseline**: package-level import cycles against a committed baseline, so existing cycles
   can be paid down while new ones fail.
 
@@ -111,5 +110,6 @@ checkout`, `switch`, `reset` or `stash` in a checkout it does not own. Parse the
   the stages (uncommitted or unpushed work, a branch behind its base).
 - **A temp-file sweep command** (`am-i-done tmp --sweep`) for roots left by killed processes, which
   today are swept only when the next process makes its own.
-- **A unit-test I/O fence**: a preload that makes unit specs throw on reading committed data or
-  writing into the repo, so a unit spec cannot quietly become an integration spec.
+- **A unit-test file fence**: a preload that makes unit specs throw on reading committed data or
+  writing into the repo, so a unit spec cannot quietly become an integration spec. (Processes and the
+  network are issue #4.)

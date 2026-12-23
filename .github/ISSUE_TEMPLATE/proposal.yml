@@ -1,0 +1,30 @@
+name: Proposal
+description: A new rule, stage, sample or behaviour, or a change to one
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        An issue is work someone means to do. An idea without that belongs in
+        [docs/ideas.md](https://github.com/theshadow27/am-i-done/blob/main/docs/ideas.md); send a pull request that adds it.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What goes wrong today, with a real case. This is a public repository, so leave out private names and code.
+    validations: { required: true }
+  - type: textarea
+    id: proposal
+    attributes:
+      label: The proposal
+      description: What changes for a project that uses the package. For a rule, what it flags and what it leaves alone.
+    validations: { required: true }
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: What will be true once this is finished, one checkable statement a line. The change is reviewed against this list.
+      placeholder: |
+        - ...
+        - ...
+    validations: { required: true }
