@@ -19,9 +19,10 @@ import { dotenvLines, envLines, fileHash, gitIn, placeInRepository, sha } from "
  * project below its repository's top.
  *
  * What it cannot see is a file a spec reads without importing it (a fixture opened with `fs`, a
- * directory it lists): change one and the spec is not rerun. That is why the cache is opt-in
- * (`[cache] specs = true`), never used in CI, off for a run given its own arguments, and off when
- * `bunfig.toml` measures coverage, which a subset of the specs cannot meet.
+ * directory it lists), and one it imports through a link to a directory outside the project: change
+ * one and the spec is not rerun. That is why the cache is opt-in (`[cache] specs = true`), never used
+ * in CI, off for a run given its own arguments, and off when `bunfig.toml` measures coverage, which a
+ * subset of the specs cannot meet.
  */
 
 export const SPEC_CACHE_FILE = "spec-cache.json";

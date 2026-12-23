@@ -135,9 +135,10 @@ included), plus any project-local test preload, Bun's version, the lockfile, `bu
 `package.json`, `tsconfig.json`, `done.toml`, every `.env*` file and the environment. Where
 done.toml is below the repository's top, they include everything beside the project too, so any
 commit runs every spec again. A spec git ignores is run every time. The cache cannot see a file a
-spec reads without importing it (a fixture opened with `fs`), which is why it is off by default. It
-never applies in CI, nor when the stage has arguments of its own, nor when `bunfig.toml` measures
-coverage, which needs the whole suite.
+spec reads without importing it (a fixture opened with `fs`), nor one it imports through a link to a
+directory outside the project, which is why it is off by default. It never applies in CI, nor when
+the stage has arguments of its own, nor when `bunfig.toml` measures coverage, which needs the whole
+suite.
 
 ### Test classes (opt-in)
 
