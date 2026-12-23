@@ -1,0 +1,31 @@
+name: Bug
+description: Something does the wrong thing, or passes when it should fail
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens, and what should
+      description: Include the output. Under an agent, the full log is the `.am-i-done/run-*.log` the failure names.
+    validations: { required: true }
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce it
+      description: The smallest project or file that shows it, and the command you ran. This is a public repository, so leave out private names and code.
+    validations: { required: true }
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: am-i-done, Bun (`bun --version`) and the operating system.
+      placeholder: am-i-done 1.2.3, Bun 1.2.3, macOS 26
+    validations: { required: true }
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: What will be true once this is fixed, one checkable statement a line. The fix is reviewed against this list.
+      value: |
+        - The case above behaves as described, and a test that failed before the fix holds it.
+    validations: { required: true }
