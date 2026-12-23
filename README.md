@@ -85,10 +85,11 @@ A built-in whose tool is missing is left out, and every run says so (`left out: 
 tsconfig.json)`); one named in `[stages] load` must have its tool. `bun lint` is Bun 1.5; a job
 still on 1.4.5 skips `bun-lint`. `lint` stays for a project that still has a `biome.json`.
 `bun run am-i-done --list` prints the plan. Modes pick stages: `--pre-commit`, `--pre-push`,
-`--ci` (the default under CI), or `--mode <name>` for your own. `--only <stage>` and `--from <stage>`
-rerun part of it; the failure message prints the exact command. `--skip <stage>` (repeatable) leaves
-a stage out where it cannot run (a CI job without the data it needs): such a run is never cached,
-and says what it left out.
+`--ci` (the default under CI), or `--mode <name>` for your own. `--ci` does not make the fixers check
+only; `CI` or `GITHUB_ACTIONS` in the environment does. A CI system that sets neither needs `CI=true`.
+`--only <stage>` and `--from <stage>` rerun part of it; the failure message prints the exact command.
+`--skip <stage>` (repeatable) leaves a stage out where it cannot run (a CI job without the data it
+needs): such a run is never cached, and says what it left out.
 
 ### What makes it strict
 
@@ -626,7 +627,7 @@ against a maintainer.
 - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
   with: { bun-version-file: package.json }
 - run: bun install --frozen-lockfile
-- run: bun run am-i-done # --ci is implied when CI is set
+- run: bun run am-i-done # CI is set here: the CI stages run, and fixers only check
 ```
 
 ## The doctor skill
