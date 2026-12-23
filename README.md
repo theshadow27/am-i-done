@@ -556,7 +556,12 @@ The built-in stages read the working tree, not the commit. After `git add -p`, o
 unstaged, a pre-commit run checks files as they are on disk: a commit whose fix is not staged passes, and can
 fail in CI. Before a push it is the same with uncommitted work. The samples `no-large-files` and `privacy-guard` do
 read what is being committed: with `--amend` that is only what is new compared with the commit being amended, not what
-that one already holds. `git merge` does not run the pre-commit hook, so a merge is first checked before the push.
+that one already holds.
+
+`git merge` does not run the pre-commit hook when it makes the merge commit itself, and nor does
+`git rebase --continue`: both are first checked before the push. A merge that stops at a conflict, and that you finish
+with `git commit` or `git merge --continue`, does run it. The sample `conflict-markers` then stops a commit that still
+has the markers in it.
 
 **CLAUDE.md** (or AGENTS.md). Tell agents the one command, and what not to do with it:
 

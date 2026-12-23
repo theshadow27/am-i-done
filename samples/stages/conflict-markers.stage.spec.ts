@@ -129,6 +129,32 @@ describe("conflict-markers", () => {
     expect(await run(dir.path, { mode: "pre-commit", indexFile })).toEqual({ success: true });
   });
 
+  it("stops the commit that finishes a merge with its conflict still in it, through a real pre-commit hook", async () => {
+    using dir = repo({ "a.md": "base\n" });
+    const at = (...args: string[]) => git(dir.path, ...args);
+    at("commit", "-q", "-m", "base");
+    at("checkout", "-q", "-b", "feature");
+    write(dir.path, { "a.md": "feature\n" });
+    at("commit", "-q", "-a", "-m", "feature");
+    at("checkout", "-q", "main");
+    write(dir.path, { "a.md": "main\n" });
+    at("commit", "-q", "-a", "-m", "main");
+    const script = `
+      import stage from ${JSON.stringify(join(import.meta.dir, "conflict-markers.stage.ts"))};
+      const options = { root: process.cwd(), mode: "pre-commit", env: process.env, indexFile: process.env.GIT_INDEX_FILE };
+      process.exit((await stage.command(options)).success ? 0 : 1);`;
+    write(dir.path, { ".git/check.ts": script });
+    writeFileSync(join(dir.path, ".git/hooks/pre-commit"), `#!/bin/sh\nexec '${process.execPath}' .git/check.ts\n`, {
+      mode: 0o755,
+    });
+    expect(at("merge", "feature")).toBe(false);
+    at("add", "-A");
+    expect(at("commit", "-q", "--no-edit")).toBe(false);
+    write(dir.path, { "a.md": "both\n" });
+    at("add", "-A");
+    expect(at("commit", "-q", "--no-edit")).toBe(true);
+  });
+
   it("names files from a project below the top of its repository, however git grep is configured", async () => {
     using dir = repo({ "app/a.md": `${OURS}\n`, "outside.md": `${OURS}\n` });
     for (const key of ["grep.fullName", "grep.column"]) git(dir.path, "config", key, "true");
