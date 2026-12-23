@@ -25,7 +25,8 @@ copied into, and hardened in, more than half a dozen other projects. This packag
 merged into one, so they stop drifting apart, and in case it helps someone else.
 
 Bun only (1.4.5 or later), on macOS and Linux: it ends process trees with POSIX process groups.
-It ships TypeScript source, so you can read it in `node_modules`.
+It ships TypeScript source, so you can read it in `node_modules`. [CHANGELOG.md](CHANGELOG.md) lists
+what each release changed.
 
 ## Quick start
 
