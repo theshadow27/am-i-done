@@ -123,7 +123,10 @@ export async function planStages(
   const stages = inMode.filter((_, i) => probes[i] === true);
   if (stages.length === 0) throw new Error(`no stages to run in mode "${mode}"`);
   // Every class is a known id: `after` may name one this project does not configure.
-  const plan = order(stages, new Set([...builtinIds, ...localIds, ...(classes.size > 0 ? TEST_CLASSES : [])]));
+  const known = new Set([...builtinIds, ...localIds, ...(classes.size > 0 ? TEST_CLASSES : [])]);
+  // The classes took the place of `test`, so a stage that waits for it waits for each of them.
+  const replaced = classes.size > 0 && !localIds.has("test");
+  const plan = order(stages, known, new Map(replaced ? [["test", [...classes]]] : []));
   return {
     plan: plan.map((p) => ({ ...p, module: modules.get(p.stage) as string })),
     all,

@@ -25,6 +25,17 @@ describe("order", () => {
     ]);
   });
 
+  it("lets stages stand in for an id, and one of them wait for the rest by that id", () => {
+    const stages = [s("a", { after: ["all"] }), s("b"), s("c"), s("d", { before: ["all"] })];
+    const plan = order(stages, new Set(["a", "b", "c", "d"]), new Map([["all", ["a", "b", "c"]]]));
+    expect(plan.map((p) => [p.stage.id, p.deps])).toEqual([
+      ["d", []],
+      ["b", [0]],
+      ["c", [0]],
+      ["a", [0, 1, 2]],
+    ]);
+  });
+
   it("honours after and before within a phase", () => {
     const stages = [s("a", { after: ["c"] }), s("b"), s("c", { before: ["b"] })];
     expect(ids(stages)).toEqual([
