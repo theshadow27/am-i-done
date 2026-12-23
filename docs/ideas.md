@@ -113,3 +113,5 @@ checkout`, `switch`, `reset` or `stash` in a checkout it does not own. Parse the
 - **A unit-test file fence**: a preload that makes unit specs throw on reading committed data or
   writing into the repo, so a unit spec cannot quietly become an integration spec. (Processes and the
   network are issue #4.)
+
+<!-- trial of the review gate -->
