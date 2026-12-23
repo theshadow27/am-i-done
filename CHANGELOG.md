@@ -7,6 +7,8 @@ behaviour.
 
 - The `am-i-done` script that `init` adds uses `--no-summary`, not `--silent`, so a stale `bun.lock`
   says why it failed.
+- A gate killed with SIGKILL as it starts its first stage command is much less likely to leave that
+  command running.
 
 ## 0.12.1 - 2026-12-21
 
