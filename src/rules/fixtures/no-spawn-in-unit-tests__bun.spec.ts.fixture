@@ -1,4 +1,4 @@
-// @expect 16
+// @expect 23
 import * as everything from "bun";
 import Default from "bun";
 
@@ -25,3 +25,15 @@ const { Bun: taken = undefined } = globalThis;
 taken.spawn(["ls"]);
 const optional = globalThis?.Bun;
 optional.spawn(["ls"]);
+const {
+  Bun: { spawn: nested, version },
+} = globalThis;
+let later;
+({ spawnSync: later } = Bun);
+const {
+  Bun: { $: dollar } = Bun,
+} = globalThis;
+spyOn(Bun, "spawn");
+jest.spyOn(Bun, "spawnSync").mockName("still real");
+const watched = spyOn(Bun, "spawn");
+const { calls } = spyOn(Bun, "spawn").mock;

@@ -1,7 +1,7 @@
 import { join } from "node:path";
 
+import { bunfigTest } from "../bunfig-test.js";
 import { type Config, loadConfig } from "../config.js";
-import { bunfigTest } from "../spec-cache.js";
 import { assignSpecs, type ClassConfig, configuredClasses, type TestClass } from "../test-classes.js";
 import type { StageOptions, StageResult } from "../types.js";
 import { bunTestAndLeftovers, cachedRun, cacheOff, SETTLE_MS } from "./bun-test.js";

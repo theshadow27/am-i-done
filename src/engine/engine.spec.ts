@@ -61,6 +61,24 @@ describe("loadRules", () => {
     }
   });
 
+  it("holds a class's rule to the specs its stage runs", async () => {
+    const spawn = 'Bun.spawn(["ls"]);\n';
+    const { root, config } = project(
+      {
+        "bunfig.toml": '[test]\nroot = "src"\npathIgnorePatterns = ["src/browser"]\n',
+        "src/a.spec.ts": spawn,
+        "src/browser/b.spec.ts": spawn,
+        "tools/c.spec.ts": spawn,
+        "src/.hidden/d.spec.ts": spawn,
+      },
+      '[tests.unit]\nfiles = ["**"]\n',
+    );
+    using _ = root;
+    const only = { today: TODAY, only: ["no-spawn-in-unit-tests"] };
+    const { violations } = await runEngine(config, await loadRules(config), only);
+    expect(violations.map((v) => v.file)).toEqual(["src/a.spec.ts"]);
+  });
+
   it("flags a helper the rules themselves never load, by path and by alias", async () => {
     const { root, config } = project(
       {

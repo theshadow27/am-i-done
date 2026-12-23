@@ -1,4 +1,5 @@
 import type { Config } from "../config.js";
+import { discoverSpecs, runsWhenNamed } from "../discover-specs.js";
 import { scanOutput } from "../output-guard.js";
 import { spawnCaptured } from "../spawn.js";
 import { measuresCoverage, planSpecs, type SpecShare } from "../spec-cache.js";
@@ -31,6 +32,9 @@ export function cacheOff(config: Config, options: StageOptions): string | undefi
   if (options.context === "ci") return "never used in CI";
   if (options.args.length > 0) return "off for a run with arguments of its own";
   if (measuresCoverage(options.root)) return "off: bunfig.toml measures coverage, which needs every spec";
+  const unnamed = discoverSpecs(options.root).find((s) => !runsWhenNamed(s));
+  if (unnamed !== undefined)
+    return `off: Bun runs ${unnamed} only in a run of every spec (its extension is in capitals)`;
   return undefined;
 }
 

@@ -124,9 +124,9 @@ never applies in CI. `--no-cache` runs anyway; `[cache] skip = false` turns it o
 With `[cache] specs = true`, the `test` stage runs only the specs whose inputs changed since they
 last passed. A spec's inputs are every project file it imports, transitively (JSON and other data
 included), plus any project-local test preload, Bun's version, the lockfile, `bunfig.toml`,
-`package.json`, `tsconfig.json`, `done.toml`, every `.env*` file and the environment. It cannot see
-a file a spec reads without importing it (a fixture opened with `fs`), which is why it is off by
-default. It never applies in CI, nor when the stage has arguments of its own, nor when
+`package.json`, `tsconfig.json`, `done.toml`, every `.env*` file and the environment. A spec
+git ignores is run every time. The cache cannot see a file a spec reads without importing it (a
+fixture opened with `fs`), which is why it is off by default. It never applies in CI, nor when the stage has arguments of its own, nor when
 `bunfig.toml` measures coverage, which needs the whole suite.
 
 ### Test classes (opt-in)
@@ -163,11 +163,13 @@ affect them. `test` is then no longer a stage: change a project stage that names
 
 - **Nothing goes untested unnoticed.** Every spec file must be in exactly one class. A spec in none or
   in two, a class that matches no spec, and a run in which Bun ran fewer files than it was given each
-  fail, whichever class is running. Specs that bunfig.toml's `[test] root` or `pathIgnorePatterns`
-  keep from `bun test` (another runner's) are left alone, as before.
+  fail, whichever class is running. The spec files are the ones a bare
+  `bun test` runs: one `.gitignore` hides counts, and one in a dot directory, or kept out by
+  bunfig.toml's `[test] root` or `pathIgnorePatterns` (another runner's), does not.
 - **`no-spawn-in-unit-tests`** flags a unit spec that takes hold of `Bun.spawn`, `Bun.spawnSync`,
   `Bun.$` or `node:child_process`, or runs `new Worker`, through aliases and namespace imports too.
-  It reads the spec, not what the spec imports: name your own process helpers in `helpers`,
+  It reads the spec, not what the spec
+  imports, and like every rule it does not see a file git ignores: name your own process helpers in `helpers`,
   a file by its path with the extension, a package by its name. An entry that is neither fails.
 - **A rule for one class.** Any rule of yours can set `testClass: "unit"` to see only that class's
   specs. It fails to load if the class is not configured.

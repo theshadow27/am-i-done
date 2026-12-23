@@ -18,6 +18,7 @@ Nothing is left uncovered or excluded to reach it; if a line cannot be covered, 
 - `src/stage-process.ts`: where a function stage runs, a `bun` process of its own.
 - `src/stages/`: autoload (`load.ts`), derived order (`order.ts`), built-ins (`builtin/*.stage.ts`),
   test class stages (`classes/*.stage.ts`, run by `class-run.ts`, held to `class-hygiene.ts`; config and assignment in `src/test-classes.ts`).
+- `src/discover-specs.ts`: the spec files `bun test` runs, held to a real run by its spec.
 - `src/engine/`: rule DSL (`rule.ts`), dispatch and suppression (`evaluate.ts`, `suppress.ts`),
   lexer (`mask.ts`), syntax trees (`ast.ts`, held to one shape across parsers by `ast.spec.ts` over
   `ast-corpus/`), import graph (`graph.ts`), parsed-import cache (`graph-cache.ts`), what names are bound to (`bindings.ts`), fixtures,

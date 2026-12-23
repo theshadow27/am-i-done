@@ -13,7 +13,13 @@ type Options = Parameters<typeof Bun.spawn>;
 const text = "Bun.spawn(['ls'])";
 
 test("replaces spawn", () => {
-  spyOn(Bun, "spawn");
+  spyOn(Bun, "spawn").mockImplementation(() => fake);
+  jest.spyOn(Bun, "spawnSync").mockReturnValueOnce(fake);
+  const spy = spyOn(Bun, "spawn");
+  spy.mockReturnValue(fake);
+  spyOn(Bun, "write");
+  spyOn(pool, method);
+  spyOn();
   Bun.spawn = mock();
   expect(Bun.spawn).not.toHaveBeenCalled();
 });

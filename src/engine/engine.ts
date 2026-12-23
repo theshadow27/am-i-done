@@ -4,12 +4,13 @@ import { basename, join, relative } from "node:path";
 import { z } from "zod";
 
 import { type Config, DEFAULT_INCLUDE } from "../config.js";
+import { discoverSpecs } from "../discover-specs.js";
 import { ID, loadModules } from "../modules.js";
-import { TEST_CLASSES } from "../test-classes.js";
+import { byClass, TEST_CLASSES } from "../test-classes.js";
 import { today } from "../today.js";
 import { warnUntilProblems, warnUntilSchema } from "../waivers.js";
 import { chooseParser, loadParser, type Parser } from "./ast.js";
-import { evaluate, wantsTests, type Workspace, workspace } from "./evaluate.js";
+import { type ClassSpecs, evaluate, wantsTests, type Workspace, workspace } from "./evaluate.js";
 import { listFiles, matchesAny } from "./files.js";
 import { checkFixtures, FIXTURE_DIR, loadFixtures } from "./fixtures.js";
 import { type GraphCache, openGraphCache } from "./graph-cache.js";
@@ -151,7 +152,10 @@ export async function runEngine(config: Config, set: RuleSet, options: EngineOpt
     build: () => cache.graph(files),
     testClasses: config.tests,
   });
-  const scanned = scan(rules, ws, config, options.today, options.now ?? (() => performance.now()));
+  const classes = rules.some((r) => r.testClass !== undefined)
+    ? byClass(discoverSpecs(config.root), config.tests)
+    : undefined;
+  const scanned = scan(rules, ws, config, options.today, options.now ?? (() => performance.now()), classes);
   cache.save(files);
   const full = options.only === undefined && options.paths === undefined;
   const waived = applyWaivers(config.suppression.waive, scanned, files, rules, full);
@@ -244,14 +248,21 @@ function applyWaivers(
 const SLOWEST_FILES = 5;
 
 /** Every rule over every file it wants: violations, early warnings, how many files each rule inspected, and timings. */
-function scan(rules: readonly Rule[], ws: Workspace, config: Config, today: string, now: () => number) {
+function scan(
+  rules: readonly Rule[],
+  ws: Workspace,
+  config: Config,
+  today: string,
+  now: () => number,
+  classes?: ClassSpecs,
+) {
   const violations: Violation[] = [];
   const warnings: Violation[] = [];
   const crashes: string[] = [];
   const counts = new Map<string, number>();
   const timings: RuleTiming[] = [];
   for (const rule of rules) {
-    const result = runRule(rule, ws, rule.files ?? config.rules.include, now);
+    const result = runRule(rule, ws, rule.files ?? config.rules.include, now, classes);
     (rule.warnUntil !== undefined && today < rule.warnUntil.date ? warnings : violations).push(...result.violations);
     counts.set(rule.id, result.checked);
     timings.push(result.timing);
@@ -265,7 +276,7 @@ function scan(rules: readonly Rule[], ws: Workspace, config: Config, today: stri
 }
 
 /** One rule over the files its globs and `tests` setting select. */
-function runRule(rule: Rule, ws: Workspace, patterns: readonly string[], now: () => number) {
+function runRule(rule: Rule, ws: Workspace, patterns: readonly string[], now: () => number, classes?: ClassSpecs) {
   const started = now();
   const violations: Violation[] = [];
   const failed: string[] = [];
@@ -273,7 +284,7 @@ function runRule(rule: Rule, ws: Workspace, patterns: readonly string[], now: ()
   let checked = 0;
   let visited = 0;
   for (const file of ws.files.values()) {
-    if (!matchesAny(patterns, file.relativePath) || !wantsTests(rule, file, ws.testClasses)) continue;
+    if (!matchesAny(patterns, file.relativePath) || !wantsTests(rule, file, classes)) continue;
     visited++;
     const at = now();
     const result = evaluate(rule, file, ws);

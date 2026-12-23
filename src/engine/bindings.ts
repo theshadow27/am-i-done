@@ -11,8 +11,8 @@ import { walk } from "./ast.js";
 export type Binding =
   /** `name`: the export imported, or `*` for the whole module. */
   | { kind: "import"; source: string; name: string }
-  /** Initialised from `init`; `key`: the property of it a destructuring takes. */
-  | { kind: "value"; init: TSESTree.Expression; key?: string }
+  /** Initialised from `init`; `keys`: the properties a destructuring goes through to take it, outermost first. */
+  | { kind: "value"; init: TSESTree.Expression; keys: readonly string[] }
   /** A parameter, function, class or anything else that says nothing about its value. */
   | { kind: "other" };
 
@@ -87,14 +87,16 @@ export function bindings(program: TSESTree.Program): Bindings {
     const { id, init } = node;
     declarePattern(scope, id);
     if (init === null) return;
-    if (id.type === "Identifier") declare(scope, id.name, { kind: "value", init });
-    if (id.type !== "ObjectPattern") return;
-    for (const property of id.properties) {
-      if (property.type !== "Property") continue;
-      const key = staticKey(property.key, property.computed);
-      const target = property.value.type === "AssignmentPattern" ? property.value.left : property.value;
-      if (key !== undefined && target.type === "Identifier") declare(scope, target.name, { kind: "value", init, key });
-    }
+    const take = (pattern: TSESTree.Node, keys: readonly string[]) => {
+      if (pattern.type === "Identifier") declare(scope, pattern.name, { kind: "value", init, keys });
+      else if (pattern.type === "AssignmentPattern") take(pattern.left, keys);
+      else if (pattern.type === "ObjectPattern")
+        for (const p of pattern.properties) {
+          const key = p.type === "Property" ? staticKey(p.key, p.computed) : undefined;
+          if (key !== undefined) take((p as TSESTree.Property).value, [...keys, key]);
+        }
+    };
+    take(id, []);
   };
   walk(program, (node, parent) => {
     if (node.type === "ImportDeclaration")

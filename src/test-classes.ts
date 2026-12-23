@@ -1,11 +1,11 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { basename, join } from "node:path";
 
 import { z } from "zod";
 
+import { discoverSpecs, runsWhenNamed } from "./discover-specs.js";
 import { listFiles, matchesAny } from "./engine/files.js";
-import { bunfigTest, SPEC } from "./spec-cache.js";
 
 /**
  * Test classes: `[tests.unit]`, `[tests.integration]` and `[tests.e2e]` in done.toml.
@@ -63,23 +63,12 @@ export type ClassConfig = NonNullable<TestsConfig[TestClass]>;
 /** The classes done.toml configures, in the order they run. */
 export const configuredClasses = (tests: TestsConfig): TestClass[] => TEST_CLASSES.filter((c) => tests[c]);
 
-/** Whether `path` is a spec file `config` claims. */
-export const inClass = (config: ClassConfig, path: string): boolean =>
-  SPEC.test(path) && matchesAny(config.files, path) && !matchesAny(config.exclude, path);
+const claims = (config: ClassConfig, path: string): boolean =>
+  matchesAny(config.files, path) && !matchesAny(config.exclude, path);
 
-/**
- * The project's spec files: the names Bun picks up, less what bunfig.toml's `[test] root` and
- * `pathIgnorePatterns` keep from it (another runner's specs), which `bun test` never ran either.
- */
-export function specFiles(listed: readonly string[], root: string): string[] {
-  const { root: scanned, pathIgnorePatterns } = bunfigTest(root);
-  const base = typeof scanned === "string" ? scanned.replace(/^\.(?:\/+|$)|\/+$/g, "") : "";
-  const ignored = [pathIgnorePatterns].flat().filter((p): p is string => typeof p === "string");
-  // Bun drops a file when a pattern matches it or any directory above it.
-  const dropped = (path: string) =>
-    path.split("/").some((_, i, parts) => matchesAny(ignored, parts.slice(0, i + 1).join("/")));
-  return listed.filter((p) => SPEC.test(p) && (base === "" || p.startsWith(`${base}/`)) && !dropped(p));
-}
+/** Which of `specs` each configured class claims. The one answer to "is this file in that class". */
+export const byClass = (specs: readonly string[], tests: TestsConfig): Map<TestClass, string[]> =>
+  new Map(configuredClasses(tests).map((c) => [c, specs.filter((s) => claims(tests[c] as ClassConfig, s))]));
 
 export const helperGlob = (helper: string): string => helper.replace(/^\.\//, "");
 
@@ -108,8 +97,11 @@ const packageOf = (specifier: string): string =>
     .join("/");
 
 /** Helpers that are neither a file nor a package: a typo here would otherwise flag nothing, for good. */
-function unknownHelpers(root: string, listed: readonly string[], helpers: readonly string[]): string[] {
-  const unmatched = helpers.filter((h) => !listed.some((p) => matchesAny([helperGlob(h)], p)));
+function unknownHelpers(root: string, helpers: readonly string[]): string[] {
+  const listed = listFiles(root);
+  const unmatched = helpers.filter(
+    (h) => !existsSync(join(root, h)) && !listed.some((p) => matchesAny([helperGlob(h)], p)),
+  );
   if (unmatched.length === 0) return [];
   const packages = packageNames(root, listed);
   return unmatched
@@ -129,13 +121,14 @@ export interface Assignment {
 
 /** Put every spec file in its class, and say what does not fit. */
 export function assignSpecs(root: string, tests: TestsConfig): Assignment {
-  const listed = listFiles(root);
-  const classes = configuredClasses(tests);
-  const specs = new Map<TestClass, string[]>(classes.map((c) => [c, []]));
+  const all = discoverSpecs(root);
+  const specs = byClass(all, tests);
+  const classes = [...specs.keys()];
   const problems: string[] = [];
-  for (const path of specFiles(listed, root)) {
-    const owners = classes.filter((c) => inClass(tests[c] as ClassConfig, path));
-    for (const owner of owners) specs.get(owner)?.push(path);
+  for (const path of all) {
+    const owners = classes.filter((c) => specs.get(c)?.includes(path));
+    if (!runsWhenNamed(path))
+      problems.push(`${path} would not run: Bun ignores a spec named with its extension in capitals, so rename it`);
     if (owners.length === 0)
       problems.push(`${path} is in no test class, so nothing runs it: add it to one class's \`files\``);
     if (owners.length > 1)
@@ -145,6 +138,6 @@ export function assignSpecs(root: string, tests: TestsConfig): Assignment {
     if (specs.get(c)?.length === 0)
       problems.push(`[tests.${c}] matches no spec file (${tests[c]?.files.join(", ")}): fix \`files\`, or delete it`);
   const helpers = tests.unit?.rules["no-spawn-in-unit-tests"].helpers ?? [];
-  problems.push(...unknownHelpers(root, listed, helpers));
+  problems.push(...unknownHelpers(root, helpers));
   return { specs, problems };
 }
