@@ -181,7 +181,7 @@ so they are the ones that leave them behind. Their stages fail on:
   `AM_I_DONE_TMP_STRICT=1`; your bunfig.toml need not.
 - **A temp file made by hand.** `no-raw-temp` runs over these specs whatever `[rules]` skips, excludes
   or turns off, because the strict preload sees only what goes through the helper. A suppression that
-  gives its reason still counts.
+  gives its reason still counts. A spec git ignores runs, but no rule reads it.
 - **A process still running a second after `bun test` exits.** The failure names it, and it is ended.
   The stage looks only at the process group its own `bun test` leads. An orphan handed to pid 1 stays
   in that group, and nothing from outside can be in it. A process that leaves the group on purpose
