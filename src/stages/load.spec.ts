@@ -18,6 +18,7 @@ import { BUILTIN_DIR, planStages } from "./load.js";
 function project(toml: string, files: Record<string, string>, dir = "scripts/stages") {
   const root = tmpDir();
   mkdirSync(join(root.path, dir), { recursive: true });
+  writeFileSync(join(root.path, "done.toml"), toml);
   for (const [name, body] of Object.entries(files)) writeFileSync(join(root.path, dir, name), body);
   return { root, config: parseConfig(toml, root.path) };
 }
@@ -148,6 +149,114 @@ describe("planStages", () => {
       "test",
       "typecheck",
     ]);
+  });
+});
+
+describe("test classes", () => {
+  const CLASSES =
+    '[tests]\nunit.files = ["a"]\nintegration.files = ["b"]\ne2e = { files = ["c"], timeout_seconds = 0 }\n';
+  const LEFT_OUT = [
+    { id: "integration", why: "runs in mode ci, or with --only integration" },
+    { id: "e2e", why: "runs in mode ci, or with --only e2e" },
+  ];
+  const planned = async (toml: string, mode = "default", requested?: string, files: Record<string, string> = {}) => {
+    const { root, config } = project(toml, files);
+    using _ = root;
+    const { plan, absent } = await planStages(config, mode, BUILTIN_DIR, requested);
+    const tests = plan.map((p) => p.stage).filter((s) => s.phase === "test");
+    const missing = new Set(["fail-first", "bun-fmt", "bun-lint", "bun-version", "lint", "typecheck"]);
+    return {
+      plan,
+      ids: tests.map((s) => s.id),
+      tests,
+      absent: absent.filter((a) => !missing.has(a.id)),
+    };
+  };
+
+  it("change nothing until one is configured", async () => {
+    for (const toml of ["", "[tests]\n"]) {
+      const { ids, absent } = await planned(toml);
+      expect(ids).toEqual(["test"]);
+      expect(absent).toEqual([]);
+      expect((await planned(toml, "ci", "unit")).ids).toEqual(["test"]);
+    }
+  });
+
+  it("replace the test stage: unit in every mode, the rest in CI, and what is left out is named", async () => {
+    for (const mode of ["default", "pre-commit", "pre-push"]) {
+      const { ids: run, absent } = await planned(CLASSES, mode);
+      expect([run, absent]).toEqual([["unit"], LEFT_OUT]);
+    }
+    const ci = await planned(CLASSES, "ci");
+    expect(ci.ids).toEqual(["unit", "integration", "e2e"]);
+    expect(ci.tests.map((s) => s.timeoutMs)).toEqual([60_000, 300_000, 0]);
+    expect(ci.absent).toEqual([]);
+  });
+
+  it("run a class asked for by name in any mode", async () => {
+    const { ids, absent } = await planned(CLASSES, "default", "integration");
+    expect(ids).toEqual(["unit", "integration"]);
+    expect(absent).toEqual(LEFT_OUT.slice(1));
+  });
+
+  it("configure one class without the others", async () => {
+    expect((await planned('[tests.e2e]\nfiles = ["c"]\n', "ci")).ids).toEqual(["e2e"]);
+  });
+
+  it("take their modes from [stages.modes], and leave only by a skip with a reason, which is shown", async () => {
+    const toml =
+      '[stages]\nskip = [{ id = "e2e", reason = "no browser here (#1)" }]\nmodes.integration = ["default"]\n';
+    const { ids, absent } = await planned(toml + CLASSES);
+    expect(ids).toEqual(["unit", "integration"]);
+    expect(absent).toEqual([{ id: "e2e", why: "[stages] skip: no browser here (#1)" }]);
+  });
+
+  it("run whatever [stages] load and recommended say", async () => {
+    expect((await planned(`[stages]\nload = ["rules"]\n${CLASSES}`)).ids).toEqual(["unit"]);
+    expect((await planned(`[stages]\nrecommended = false\n${CLASSES}`)).ids).toEqual(["unit"]);
+  });
+
+  it("say what became of test", async () => {
+    const stages = '[stages]\nload = ["test"]\nskip = [{ id = "test", reason = "#1" }]\nmodes.test = ["ci"]\n';
+    await expect(planned(stages + CLASSES)).rejects.toThrow(
+      'load "test" is not a built-in stage ([tests] replaces it with unit, integration, e2e); ' +
+        'modes names "test", which is not a built-in stage ([tests] replaces it with unit, integration, e2e); ' +
+        'skip "test" is not a stage ([tests] replaces it with unit, integration, e2e)',
+    );
+  });
+
+  it("stand in for test where a stage names it in after or before", async () => {
+    /** What `after` waits for, and what waits for `before`, in the test phase. */
+    const edges = async (files: Record<string, string>, mode: string) => {
+      const { plan, ids } = await planned(CLASSES, mode, undefined, files);
+      const waits = (id: string) => plan.find((p) => p.stage.id === id)?.deps.map((i) => plan[i]?.stage.id) ?? [];
+      return {
+        after: ids.filter((id) => waits("after").includes(id)),
+        before: ids.filter((id) => waits(id).includes("before")),
+      };
+    };
+    const named = {
+      "after.stage.ts": stageFile("after", ', phase: "test", after: ["test"]'),
+      "before.stage.ts": stageFile("before", ', phase: "test", before: ["test"]'),
+    };
+    const every = ["unit", "integration", "e2e"];
+    expect(await edges(named, "ci")).toEqual({ after: every, before: every });
+    // Classes this run leaves out are no reason to stop it.
+    expect(await edges(named, "default")).toEqual({ after: ["unit"], before: ["unit"] });
+    // A project's own test stage is what the name means where there is one.
+    const own = { ...named, "test.stage.ts": stageFile("test", ', phase: "test"') };
+    expect(await edges(own, "ci")).toEqual({ after: ["test"], before: ["test"] });
+    const { plan } = await planned(`${CLASSES}[stages.fail-first]\nenabled = true\n`, "ci");
+    const last = plan.at(-1);
+    expect(last?.stage.id).toBe("fail-first");
+    expect(last?.deps.map((i) => plan[i]?.stage.id)).toEqual(["rules", ...every]);
+    const typo = { "x.stage.ts": stageFile("x", ', phase: "test", after: ["tset"]') };
+    await expect(edges(typo, "ci")).rejects.toThrow('stage "x" names unknown stage "tset"');
+  });
+
+  it("give way to a project stage with the class's id", async () => {
+    const own = { "unit.stage.ts": stageFile("unit", ', phase: "test", modes: ["ci"]') };
+    expect(await planned(CLASSES, "default", "integration", own)).toMatchObject({ ids: ["integration"] });
   });
 });
 

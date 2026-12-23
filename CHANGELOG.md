@@ -24,6 +24,21 @@ behaviour.
   also exports `orphansStage(entryGlobs)`.
 - A gate killed with SIGKILL as it starts its first stage command is much less likely to leave that
   command running.
+- Test classes: `[tests.unit]`, `[tests.integration]` and `[tests.e2e]` in done.toml each become a
+  stage of their own in place of `test`, and every spec file must be in exactly one. Off until one is
+  configured.
+- New built-in rule `no-spawn-in-unit-tests`, on once `[tests.unit]` is configured. A rule of your own
+  can set `testClass` to see one class's specs only.
+- With classes configured, a stage that names `test` in `after` or `before` waits for, or goes before,
+  every one of them. A project's own stage with the id `test` keeps the name.
+- `options.testClasses` tells a stage function which test classes the run includes. `fail-first` judges only
+  their specs, and names each changed spec it left alone.
+- `fail-first` takes for a spec what Bun does: `a.Test.ts` is one, `a.spec.mtsx` is not.
+- With `[cache] specs = true`, `test` fails if Bun ran fewer spec files than it was given.
+- Fixed: with `[cache] specs = true`, the `test` stage never ran a spec that git ignores, though
+  `bun test` does, so one that failed was not reported. Such a spec now runs every time.
+- With `[cache] specs = true`, the `test` stage no longer runs a spec that `bun test` does not find by itself: one
+  in a dot directory, outside `[test] root`, or in `pathIgnorePatterns`.
 
 ## 0.12.1 - 2026-12-21
 

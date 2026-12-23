@@ -1,3 +1,4 @@
+import type { TestClass } from "./test-classes.js";
 import type { WarnUntil } from "./waivers.js";
 
 /** Where the run is happening. Picks per-context stage behaviour (`ci`/`ai`/`sh` filters) and the log shape. */
@@ -24,6 +25,11 @@ export interface StageOptions {
   signal: AbortSignal;
   context: Context;
   mode: string;
+  /**
+   * The test classes this run includes: those its mode runs, less any `--skip` names. `--only` and
+   * `--from` do not narrow it. Absent when done.toml configures none.
+   */
+  testClasses?: readonly TestClass[] | undefined;
   verbose: boolean;
   /**
    * The output rules the runner applies once the stage returns. A stage that records a pass of its

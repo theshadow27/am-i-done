@@ -1,0 +1,71 @@
+import type { ChildProcess } from "node:child_process";
+import { type ExecOptions } from "node:child_process";
+import { file, type spawn as SpawnType } from "bun";
+import { expect, mock, spyOn, test } from "bun:test";
+import { argvFor } from "./argv";
+import type childProcess = require("child_process");
+export type { Serializable } from "node:child_process";
+export { type ExecOptions as Options2 } from "node:child_process";
+export { file as open, type spawn as Spawn2 } from "bun";
+export { argvFor };
+export type * from "bun";
+export * from "./argv";
+
+type Options = Parameters<typeof Bun.spawn>;
+// Bun.spawn(["ls"]) in a comment, and "Bun.spawn" in a string, start nothing.
+const text = "Bun.spawn(['ls'])";
+
+test("replaces spawn", () => {
+  spyOn(Bun, "spawn").mockImplementation(() => fake);
+  jest.spyOn(Bun, "spawnSync").mockReturnValueOnce(fake);
+  const spy = spyOn(Bun, "spawn");
+  spy.mockReturnValue(fake);
+  spyOn(Bun, "spawn").mockName("spawn").mockReturnValue(fake);
+  let later;
+  beforeEach(() => {
+    later = jest.spyOn(Bun, "spawn").mockName("later");
+    later.mockClear().mockImplementation(() => fake);
+  });
+  spyOn(Bun, "write");
+  spyOn(pool, method);
+  spyOn();
+  Bun.spawn = mock();
+  expect(Bun.spawn).not.toHaveBeenCalled();
+  expect(Bun.spawn as unknown as Mock).not.toHaveBeenCalled();
+  (Bun.spawnSync as unknown) = mock();
+  Bun.$.escape("a b") + Bun.$.braces("{a,b}") + Bun.$?.["escape"]("c");
+});
+
+test("other things by the same names", () => {
+  const spawn = (n: number) => n;
+  const pool = { spawn, $: 1 };
+  pool.spawn(1);
+  const a = a;
+  a.spawn;
+  const { spawn: other, ...left } = pool;
+  left.spawn(1);
+  const [first, ...rest] = [pool];
+  first.spawn(1);
+  ((Bun: typeof pool, { x: { deep } = {}, ...others }) => Bun.spawn(deep))(pool, {});
+  for (const Bun of rest) Bun.spawn(1);
+  try {
+  } catch (Bun) {
+    Bun.spawn(1);
+  }
+  {
+    class Worker {}
+    new Worker();
+    function Bun() {}
+    Bun.spawn;
+  }
+  new Map();
+  new Blob([file("a").name, Bun[text], require(text), require.resolve("x")]);
+  let Bun2 = Bun.version;
+});
+
+class Service {
+  constructor(private readonly Bun: { spawn(): void }) {
+    Bun.spawn();
+  }
+}
+import Alias = Service.Bun;

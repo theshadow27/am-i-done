@@ -1,12 +1,14 @@
 import { copyFileSync, existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
+import { bunfigTest } from "./bunfig-test.js";
 import { type Config, loadConfig } from "./config.js";
+import { discoverSpecs, isSpecName, runsWhenNamed } from "./discover-specs.js";
 import { chooseParser, parse, type Parser, type TSESTree, walk } from "./engine/ast.js";
 import { gitIn, gitlessEnv } from "./fingerprint.js";
 import { type FileReport, parseJunit, type ReportedCase } from "./junit.js";
 import { ownDirectory, run, scratchTree } from "./scratch-tree.js";
-import { SPEC } from "./spec-cache.js";
+import { byClass, type ClassConfig, type TestClass, type TestsConfig } from "./test-classes.js";
 import { tmpFile, type TmpScope, tmpScope } from "./tmp.js";
 import type { StageOptions, StageResult } from "./types.js";
 
@@ -25,7 +27,7 @@ const LIST_ONLY = "(?!)";
 const NAMED = 10;
 
 type FailFirstConfig = Config["stages"]["fail-first"];
-type FailFirstOptions = Pick<StageOptions, "root" | "env" | "signal">;
+type FailFirstOptions = Pick<StageOptions, "root" | "env" | "signal" | "testClasses">;
 
 /** A spec that differs from the base, and its path there unless it is new. */
 export interface ChangedSpec {
@@ -82,11 +84,11 @@ export function changedSpecs(root: string, commit: string): ChangedSpec[] {
     const from = fields.shift() as string;
     const path = status.startsWith("R") ? (fields.shift() as string) : from;
     // Renamed and otherwise the same: it adds nothing.
-    if (status === "R100" && SPEC.test(from)) continue;
-    changed.push(status === "A" || !SPEC.test(from) ? { path } : { path, before: from });
+    if (status === "R100" && isSpecName(from)) continue;
+    changed.push(status === "A" || !isSpecName(from) ? { path } : { path, before: from });
   }
   const untracked = list(["ls-files", "-z", "--others", "--exclude-standard"]).map((path) => ({ path }));
-  return [...changed, ...untracked].filter((s) => SPEC.test(s.path)).sort((a, b) => a.path.localeCompare(b.path));
+  return [...changed, ...untracked].filter((s) => isSpecName(s.path)).sort((a, b) => a.path.localeCompare(b.path));
 }
 
 /**
@@ -167,17 +169,6 @@ export function judge(file: string, added: ReportedCase[], there: FileReport): V
   });
 }
 
-interface BunfigTest {
-  rerunEach?: unknown;
-  reporter?: { junit?: unknown };
-}
-
-function bunfigTest(cwd: string): BunfigTest {
-  const path = join(cwd, "bunfig.toml");
-  if (!existsSync(path)) return {};
-  return (Bun.TOML.parse(readFileSync(path, "utf8")) as { test?: BunfigTest }).test ?? {};
-}
-
 /** The report with each case once, where `[test] rerunEach` has Bun run and report every file `times` times. */
 export function once(report: FileReport, times: unknown): FileReport {
   if (typeof times !== "number" || times < 2) return report;
@@ -186,18 +177,12 @@ export function once(report: FileReport, times: unknown): FileReport {
 }
 
 /**
- * Which files a run takes. `discovered`: those of the given ones that `bun test` runs here of its
- * own accord, by Bun's own rules (`[test] root`, `pathIgnorePatterns`, dot directories). A bare path
- * is a filter over what Bun finds. `named`: the given ones, whatever the base's bunfig.toml says;
- * `./` names a file, and the flag replaces the patterns.
+ * `bun test` over `files` in `cwd`, whatever its bunfig.toml says of them (`./` names a file, and the
+ * flag replaces the patterns): the files its reporter names, and what it printed.
  */
-type Selection = "discovered" | "named";
-
-/** `bun test` over `files` in `cwd`: the files its reporter names, and what it printed. */
 async function bunTest(
   cwd: string,
   files: readonly string[],
-  select: Selection,
   args: readonly string[],
   options: FailFirstOptions,
 ): Promise<{ reports: Map<string, FileReport>; output: string }> {
@@ -207,7 +192,7 @@ async function bunTest(
   argv.push("--reporter-junit-suites=nested");
   // Where bunfig.toml turns coverage on, its report must not replace the test stage's.
   argv.push(`--coverage-dir=${report.dir.join("coverage")}`);
-  argv.push(...(select === "named" ? ["--path-ignore-patterns=", ...files.map((f) => `./${f}`)] : files));
+  argv.push("--path-ignore-patterns=", ...files.map((f) => `./${f}`));
   const { output } = await run(argv, cwd, gitlessEnv(options.env), options.signal);
   // Bun's messages name the file in full, and nobody can open one in a tree that is about to go.
   // The real path first: it may end with the other (macOS keeps /var in /private/var).
@@ -218,30 +203,18 @@ async function bunTest(
   return { reports, output: Bun.stripANSI(relative(output)) };
 }
 
-/** Whether Bun's console output has an error outside any test under `file`'s heading. */
-export function didNotLoad(file: string, output: string): boolean {
-  // On GitHub Actions a heading also opens a fold in the log.
-  const lines = output.split("\n").map((line) => line.replace(/^::group::/, ""));
-  const from = lines.indexOf(`${file}:`) + 1;
-  const end = lines.findIndex((line, i) => i >= from && /\.[cm]?[jt]sx?:$/.test(line));
-  return from > 0 && lines.slice(from, end === -1 ? undefined : end).includes("# Unhandled error between tests");
-}
-
 /** `bun test` over one file: `undefined` when Bun does not run it, a `loadError` when it ran and Bun has no report. */
 async function bunTestFile(
   cwd: string,
   file: string,
-  select: Selection,
   args: readonly string[],
   options: FailFirstOptions,
 ): Promise<FileReport | undefined> {
-  const { reports, output } = await bunTest(cwd, [file], select, args, options);
+  const { reports, output } = await bunTest(cwd, [file], args, options);
   const report = reports.get(file);
   if (report !== undefined) return report;
-  if (/did not match any test files/.test(output)) return undefined;
-  // The filter also matches a file whose path contains this one. Bun 1.4 then has a report without
-  // this file whether it did not run it or could not load it, and tells the two apart on the console.
-  if (reports.size > 0 && !didNotLoad(file, output)) return undefined;
+  // Bun reports a link to a spec under the name of the file it leads to.
+  if (reports.size > 0 || /did not match any test files/.test(output)) return undefined;
   // Bun 1.4 leaves out both a file with no tests and one that did not load. Its summary tells them
   // apart, and a file that ended the process has no summary.
   if (/^Ran 0 tests across/m.test(output) && !/^ [1-9]\d* errors?$/m.test(output)) return { cases: [] };
@@ -256,15 +229,14 @@ async function bunTestFile(
 async function listCases(
   cwd: string,
   files: readonly string[],
-  select: Selection,
   options: FailFirstOptions,
 ): Promise<Map<string, FileReport>> {
   const args = ["-t", LIST_ONLY];
   const listed = new Map<string, FileReport>();
   if (files.length === 0) return listed;
-  const { reports } = await bunTest(cwd, files, select, args, options);
+  const { reports } = await bunTest(cwd, files, args, options);
   for (const file of files) {
-    const report = reports.get(file) ?? (await bunTestFile(cwd, file, select, args, options));
+    const report = reports.get(file) ?? (await bunTestFile(cwd, file, args, options));
     if (report !== undefined) listed.set(file, report);
   }
   return listed;
@@ -386,28 +358,71 @@ async function check(options: FailFirstOptions, { base, mode }: FailFirstConfig)
   const { root } = options;
   const commit = mergeBase(root, base);
   const since = `${base} (${commit.slice(0, 9)})`;
-  const changed = changedSpecs(root, commit);
-  if (changed.length === 0) return { success: true, output: `no specs added or changed since ${since}` };
+  const every = changedSpecs(root, commit);
+  if (every.length === 0) return { success: true, output: `no specs added or changed since ${since}` };
+  const all = discoverSpecs(root);
+  const { tests } = await loadConfig(root);
+  const classes = [...byClass(all, tests)];
+  const { changed, left } = inThisRun(every, classes, options.testClasses);
+  if (changed.length === 0) {
+    const ran = `(${options.testClasses?.join(", ") || "none"})`;
+    const output = [`no specs added or changed since ${since} in the test classes this run includes ${ran}`, ...left];
+    return { success: true, output: output.join("\n"), warnings: left };
+  }
   refuseOwnReport(root, "");
-  const here = await listCases(
-    root,
-    changed.map((s) => s.path),
-    "discovered",
-    options,
-  );
+  const ours = changed.map((s) => s.path).filter((path) => all.includes(path) && runsWhenNamed(path));
+  const here = await listCases(root, ours, options);
   const failed = [...here].flatMap(([path, report]) => {
     const why = unloaded(report);
     return why === undefined ? [] : [`  ${path}: ${why}`];
   });
   if (failed.length > 0) throw new Error(`bun test could not list the tests in\n${failed.join("\n")}`);
   const specs = changed.filter((s) => (here.get(s.path)?.cases.length ?? 0) > 0);
-  const notes = changed.flatMap(({ path }) => {
+  const unchecked = changed.flatMap(({ path }) => {
+    if (all.includes(path) && !runsWhenNamed(path))
+      return [`${path} changed, but Bun runs nothing when given a path with its extension in capitals: rename it`];
     if (!here.has(path)) return [`${path} changed, but bun test does not run it here, so it was not checked`];
     return specs.some((s) => s.path === path) ? [] : [`${path} changed, but lists no tests here, so none were checked`];
   });
+  const notes = [...unchecked, ...left];
   // Nothing to look for on the base, so no reason to build it.
-  const { verdicts } = specs.length === 0 ? { verdicts: [] } : await runOnBase(options, commit, specs, here);
+  if (specs.length === 0) return resultOf([], notes, since, mode);
+  const { verdicts } = await runOnBase(options, commit, specs, here, classArgs(classes, tests));
   return resultOf(verdicts, notes, since, mode);
+}
+
+type Classes = ReadonlyArray<[TestClass, readonly string[]]>;
+
+/**
+ * The changed specs this run can judge, and a line for each it leaves alone because its class is not
+ * in the run (`included`; absent: every one is). Where a class is left out, what its specs need may
+ * be missing too, and a test that fails on the base for want of a server would count as a good one.
+ */
+function inThisRun(specs: ChangedSpec[], classes: Classes, included: FailFirstOptions["testClasses"]) {
+  const out = classes.filter(([id]) => included?.includes(id) === false);
+  const classOf = ({ path }: ChangedSpec) => out.find(([, paths]) => paths.includes(path))?.[0];
+  return {
+    changed: specs.filter((s) => classOf(s) === undefined),
+    left: specs.flatMap((s) => {
+      const id = classOf(s);
+      return id === undefined
+        ? []
+        : [`${s.path} changed, but this run leaves out its class (${id}), so it was not checked`];
+    }),
+  };
+}
+
+type ArgsOf = (path: string) => string[];
+
+/**
+ * Each spec's own `bun test` arguments: the time its class gives a test. With Bun's 5 seconds, a slow
+ * integration test would time out on the base and count as failing there, whatever it asserts.
+ */
+function classArgs(classes: Classes, tests: TestsConfig): ArgsOf {
+  return (path) =>
+    classes
+      .filter(([, specs]) => specs.includes(path))
+      .map(([id]) => `--timeout=${(tests[id] as ClassConfig).test_timeout_ms}`);
 }
 
 /**
@@ -422,10 +437,11 @@ async function withoutNewSnapshots(
   report: FileReport,
   project: string,
   path: string,
+  args: readonly string[],
   options: FailFirstOptions,
 ): Promise<FileReport> {
   const env = { ...options.env, CI: "true" };
-  const refusing = byKey((await bunTestFile(project, path, "named", [], { ...options, env })) ?? { cases: [] });
+  const refusing = byKey((await bunTestFile(project, path, args, { ...options, env })) ?? { cases: [] });
   const cases = report.cases.map((c) => {
     const again = refusing.get(keyOf(c.path))?.shift();
     return again !== undefined && NO_SNAPSHOT.test(again.message ?? "") ? again : c;
@@ -455,6 +471,7 @@ async function runOnBase(
   commit: string,
   specs: readonly ChangedSpec[],
   here: ReadonlyMap<string, FileReport>,
+  argsOf: ArgsOf,
 ): Promise<{ verdicts: Verdict[] }> {
   const { root } = options;
   await using scope = tmpScope();
@@ -463,7 +480,7 @@ async function runOnBase(
   const { tree, project } = await baseProject(scope, commit, prefix, options);
   const old = specs.flatMap((s) => s.before ?? []);
   const present = old.filter((path) => existsSync(join(project, path)));
-  const before = await listCases(project, present, "named", options);
+  const before = await listCases(project, present, options);
   // A checkout has every file of its commit, but for the links scratchTree() removes and any that lead nowhere.
   const loadError = "it was a symlink to a file outside the repository, or to none";
   for (const path of old) if (!present.includes(path)) before.set(path, { cases: [], loadError });
@@ -482,7 +499,7 @@ async function runOnBase(
     verdicts.push(...unknown, ...failing.map((c) => verdictOf(spec.path, c, "unknown", "it.failing")));
     if (judged.length === 0) continue;
     // One file at a time: without the change one may end the whole process, and its report with it.
-    const there = (await bunTestFile(project, spec.path, "named", [], options)) ?? { cases: [] };
+    const there = (await bunTestFile(project, spec.path, argsOf(spec.path), options)) ?? { cases: [] };
     const found = judge(spec.path, judged, there);
     if (found.some((v) => v.outcome === "passed")) accused.push({ path: spec.path, judged, there });
     else verdicts.push(...found);
@@ -492,7 +509,7 @@ async function runOnBase(
   const clean = await baseProject(scope, commit, prefix, options);
   copySpecs(root, clean.tree, clean.project, specs);
   for (const { path, judged, there } of accused) {
-    verdicts.push(...judge(path, judged, await withoutNewSnapshots(there, clean.project, path, options)));
+    verdicts.push(...judge(path, judged, await withoutNewSnapshots(there, clean.project, path, argsOf(path), options)));
   }
   return { verdicts };
 }
