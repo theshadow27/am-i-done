@@ -30,6 +30,16 @@ describe("orphans stage", () => {
     expect(await run(dir.path)).toEqual({ success: true, output: "4 modules, all reachable from 1 entry point(s)" });
   });
 
+  it("follows the imports of an entry point that starts with a #! line", async () => {
+    using dir = tmpDir();
+    write(dir.path, {
+      "package.json": JSON.stringify({ bin: "./src/cli.ts" }),
+      "src/cli.ts": '#!/usr/bin/env bun\nimport "./a";',
+      "src/a.ts": "export {};",
+    });
+    expect(await run(dir.path)).toEqual({ success: true, output: "2 modules, all reachable from 1 entry point(s)" });
+  });
+
   it("treats imported JSON and CSS as leaves instead of scanning them", async () => {
     using dir = tmpDir();
     write(dir.path, {

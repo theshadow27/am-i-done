@@ -85,6 +85,14 @@ describe("specs-ran stage", () => {
     expect((await run(dir.path)).success).toBe(true);
   });
 
+  it("judges a coloured run the same", async () => {
+    using dir = tmpDir();
+    write(dir.path, { "ok.test.ts": PASSING, "empty.test.ts": "" });
+    const result = await run(dir.path, { env: { ...process.env, FORCE_COLOR: "1" } });
+    expect(result.output).toContain("\u001b[");
+    expect(result.error).toBe("1 spec file(s) registered no tests:\n  empty.test.ts");
+  });
+
   it("leaves a failing run to bun's own exit code", async () => {
     using dir = tmpDir();
     write(dir.path, {
@@ -92,7 +100,8 @@ describe("specs-ran stage", () => {
     });
     const result = await run(dir.path);
     expect(result).toMatchObject({ success: false, error: "exit code 1" });
-    expect(result.output).toContain("(fail) no");
+    // Bun marks a failure `(fail)`, or `✗` where colour is on.
+    expect(Bun.stripANSI(result.output ?? "")).toMatch(/^(?:\(fail\)|✗) no\b/m);
   });
 
   it("does not judge a run that had arguments of its own", async () => {
