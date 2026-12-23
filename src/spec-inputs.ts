@@ -1,4 +1,4 @@
-import { realpathSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, relative } from "node:path";
 
@@ -20,11 +20,23 @@ export interface SpecInputs {
   closure(starts: readonly string[]): Set<string> | undefined;
 }
 
-const INSTALLED = /\/node_modules\//;
 /** Files that load others. One that is not among the scanned scripts has imports nobody has read. */
 const LOADS_OTHERS = /\.(?:html?|[cm]?[jt]sx?)$/i;
 
 const isFile = (path: string): boolean => statSync(path, { throwIfNoEntry: false })?.isFile() === true;
+
+/**
+ * Whether `specifier` names a package installed at or above `directory`. Where an import lands does not
+ * say so: a path, or an alias from tsconfig.json, can lead into some other project's node_modules.
+ */
+function isInstalled(specifier: string, directory: string): boolean {
+  const name = /^(?![./]|file:)(?:@[^/]+\/)?[^/]+/.exec(specifier)?.[0];
+  if (name === undefined) return false;
+  for (let at = directory; ; at = dirname(at)) {
+    if (existsSync(join(at, "node_modules", name))) return true;
+    if (at === dirname(at)) return false;
+  }
+}
 
 /** Every answer Bun has: a package may name one file for `import` and another for `require`. */
 function answers(specifier: string, directory: string): string[] {
@@ -45,21 +57,20 @@ function answers(specifier: string, directory: string): string[] {
 export function specInputs(root: string, files: ReadonlyMap<string, FileMeta>, known: ReadonlySet<string>): SpecInputs {
   const top = realpathSync(root);
   /** The project file at `answer`; `null` for what needs no watching. */
-  const landing = (answer: string): string | null | undefined => {
+  const landing = (answer: string, specifier: string, directory: string): string | null | undefined => {
     if (!isAbsolute(answer)) return null; // `node:fs`, `bun:test`, `data:…`
     const path = isFile(answer) ? answer : answer.replace(/\?.*$/s, "");
     if (!isFile(path)) return undefined;
-    const real = realpathSync(path);
-    const file = relative(top, real);
+    const file = relative(top, realpathSync(path));
     if (known.has(file)) return LOADS_OTHERS.test(file) && !files.has(file) ? undefined : file;
-    return INSTALLED.test(real) ? null : undefined;
+    return isInstalled(specifier, directory) ? null : undefined;
   };
 
   const resolved = new Map<string, string[] | undefined>();
   const resolveOne = (specifier: string, directory: string): string[] | undefined => {
     const key = `${directory}\0${specifier}`;
     if (resolved.has(key)) return resolved.get(key);
-    const landings = answers(specifier, directory).map(landing);
+    const landings = answers(specifier, directory).map((answer) => landing(answer, specifier, directory));
     const unseen = landings.length === 0 || landings.includes(undefined);
     const found = unseen ? undefined : landings.filter((l): l is string => typeof l === "string");
     resolved.set(key, found);

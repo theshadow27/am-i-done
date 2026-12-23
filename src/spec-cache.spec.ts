@@ -78,6 +78,11 @@ describe("specHashes", () => {
       ['import "./to-lib/linked";', "lib/linked.ts", "seen"],
       ['import "./to-file";', "lib/file.ts", "seen"],
       ['import "dep";', "node_modules/dep/index.ts", "installed"],
+      ['import "../node_modules/near/index";', "node_modules/near/index.ts", "always run"],
+      // Another project's node_modules, reached by a path, by an alias, and as a borrowed install.
+      ['import "./to-vendor/n";', join(outside.path, "node_modules/pkg/n.ts"), "always run"],
+      ['import "@/to-vendor/n";', join(outside.path, "node_modules/pkg/n.ts"), "always run"],
+      ['import "../borrowing/b";', join(outside.path, "node_modules/lent/index.ts"), "installed"],
       ['import "@w/w";', "packages/w/i.ts", "seen"],
       ['require("@w/w");', "packages/w/r.ts", "seen"],
       ['import "@/aliased";', "lib/aliased.ts", "seen"],
@@ -104,6 +109,7 @@ describe("specHashes", () => {
     put("lib/jsx.js", 'import "./hidden"; export default <a />;\n');
     put("lib/page.html", '<script src="./hidden.ts"></script>\n');
     put("node_modules/dep/package.json", '{ "name": "dep", "main": "index.ts" }');
+    put("borrowing/b.ts", 'import "lent";\n');
     mkdirSync(at("node_modules/@w"));
     for (const [target, link] of [
       ["../../packages/w", "node_modules/@w/w"],
@@ -113,6 +119,9 @@ describe("specHashes", () => {
       ["../inner", "src/to-inner"],
       ["../sub", "src/to-sub"],
       [outside.path, "src/to-outside"],
+      [join(outside.path, "node_modules/pkg"), "src/to-vendor"],
+      [join(outside.path, "node_modules/pkg"), "lib/to-vendor"],
+      [join(outside.path, "node_modules"), "borrowing/node_modules"],
     ] as const)
       symlinkSync(target, at(link));
     const specOf = (i: number) => `src/case-${i}.spec.ts`;
