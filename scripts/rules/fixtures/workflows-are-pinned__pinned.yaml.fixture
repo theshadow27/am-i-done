@@ -1,0 +1,21 @@
+# @path .github/workflows/ci.yaml
+name: ci
+jobs:
+  ci:
+    uses: ./.github/workflows/shared.yml
+  gate:
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: "actions/cache/restore@11d5960a326750d5838078e36cf38b85af677262" # 4.4.0
+      # - uses: actions/checkout@v4
+      - uses: docker://alpine@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa # 3.22
+      - name: npm install -g npm
+        run: npm install -g npm@12.2.3 # not npm install -g npm
+      - run: bun install --frozen-lockfile
+      - run: npm install some-tool # local, so the lockfile pins it
+      - run: |
+          npm install -g "$RUNNER_TEMP/npm.tgz"
+          npm install -g ${{ runner.temp }}/npm.tgz ./tool.tgz
+          bun add --global @example/tool@1.2.3-rc.1 other@4.5.6
+          bun run add -g
+          echo the reason it uses npm
