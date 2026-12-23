@@ -163,7 +163,12 @@ describe("test classes", () => {
     const { plan, absent } = await planStages(config, mode, BUILTIN_DIR, requested);
     const tests = plan.map((p) => p.stage).filter((s) => s.phase === "test");
     const missing = new Set(["bun-fmt", "bun-lint", "bun-version", "lint", "typecheck"]);
-    return { ids: tests.map((s) => s.id), tests, absent: absent.filter((a) => !missing.has(a.id)) };
+    return {
+      plan,
+      ids: tests.map((s) => s.id),
+      tests,
+      absent: absent.filter((a) => !missing.has(a.id)),
+    };
   };
 
   it("change nothing until one is configured", async () => {
@@ -218,9 +223,29 @@ describe("test classes", () => {
     );
   });
 
-  it("refuse a project stage that still waits for test", async () => {
-    const waits = { "x.stage.ts": stageFile("x", ', phase: "report", after: ["test"]') };
-    await expect(planned(CLASSES, "default", undefined, waits)).rejects.toThrow('stage "x" names unknown stage "test"');
+  it("stand in for test where a stage names it in after or before", async () => {
+    /** What `after` waits for, and what waits for `before`, in the test phase. */
+    const edges = async (files: Record<string, string>, mode: string) => {
+      const { plan, ids } = await planned(CLASSES, mode, undefined, files);
+      const waits = (id: string) => plan.find((p) => p.stage.id === id)?.deps.map((i) => plan[i]?.stage.id) ?? [];
+      return {
+        after: ids.filter((id) => waits("after").includes(id)),
+        before: ids.filter((id) => waits(id).includes("before")),
+      };
+    };
+    const named = {
+      "after.stage.ts": stageFile("after", ', phase: "test", after: ["test"]'),
+      "before.stage.ts": stageFile("before", ', phase: "test", before: ["test"]'),
+    };
+    const every = ["unit", "integration", "e2e"];
+    expect(await edges(named, "ci")).toEqual({ after: every, before: every });
+    // Classes this run leaves out are no reason to stop it.
+    expect(await edges(named, "default")).toEqual({ after: ["unit"], before: ["unit"] });
+    // A project's own test stage is what the name means where there is one.
+    const own = { ...named, "test.stage.ts": stageFile("test", ', phase: "test"') };
+    expect(await edges(own, "ci")).toEqual({ after: ["test"], before: ["test"] });
+    const typo = { "x.stage.ts": stageFile("x", ', phase: "test", after: ["tset"]') };
+    await expect(edges(typo, "ci")).rejects.toThrow('stage "x" names unknown stage "tset"');
   });
 
   it("give way to a project stage with the class's id", async () => {

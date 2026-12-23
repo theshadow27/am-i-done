@@ -158,19 +158,18 @@ timeout_seconds = 1200
 
 A run that leaves a class out says so (`left out: integration (…)`). `[stages.modes]` changes when a
 class runs, and `[stages] skip`, with its reason, turns one off; `load` and `recommended` do not
-affect them. `test` is then no longer a stage: change a project stage that names it in
-`after` or `before` to name the classes, or the run stops with "unknown stage".
+affect them. A stage that names `test` in `after` or `before` then means every class.
 
 - **Nothing goes untested unnoticed.** Every spec file must be in exactly one class. A spec in none or
   in two, a class that matches no spec, and a run in which Bun ran fewer files than it was given each
-  fail, whichever class is running. The spec files are the ones a bare
-  `bun test` runs: one `.gitignore` hides counts, and one in a dot directory, or kept out by
-  bunfig.toml's `[test] root` or `pathIgnorePatterns` (another runner's), does not.
+  fail, whichever class is running. The spec files are the ones a bare `bun test` runs: one
+  `.gitignore` hides counts, and one in a dot directory, or kept out by bunfig.toml's `[test] root`
+  or `pathIgnorePatterns` (another runner's), does not.
 - **`no-spawn-in-unit-tests`** flags a unit spec that takes hold of `Bun.spawn`, `Bun.spawnSync`,
   `Bun.$` or `node:child_process`, or runs `new Worker`, through aliases and namespace imports too.
-  It reads the spec, not what the spec
-  imports, and like every rule it does not see a file git ignores: name your own process helpers in `helpers`,
-  a file by its path with the extension, a package by its name. An entry that is neither fails.
+  It reads the spec, not what the spec imports: name your own process helpers in `helpers`, a file by
+  its path with the extension, a package by its name. An entry that is neither fails. Like every rule
+  it does not see a file git ignores.
 - **A rule for one class.** Any rule of yours can set `testClass: "unit"` to see only that class's
   specs. It fails to load if the class is not configured.
 - **The spec cache** applies to `unit` only. Integration and e2e specs run things they do not import.
