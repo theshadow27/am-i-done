@@ -1,5 +1,5 @@
-import { statSync } from "node:fs";
-import { dirname } from "node:path";
+import { realpathSync, statSync } from "node:fs";
+import { dirname, relative } from "node:path";
 
 import { type TSESTree, walk } from "../engine/ast.js";
 import { type Binding, type Bindings, bindings, sourceName, staticKey, staticString } from "../engine/bindings.js";
@@ -101,8 +101,9 @@ function target({ file, files }: RuleContext, specifier: string): string | undef
       has: (path) => files.has(path) || statSync(root + path, { throwIfNoEntry: false })?.isFile() === true,
     });
   try {
-    const path = Bun.resolveSync(specifier, dirname(file.path));
-    return path.startsWith(root) ? path.slice(root.length) : undefined;
+    // Bun answers with links resolved, and the project may itself have been reached through one.
+    const path = relative(realpathSync(root), realpathSync(Bun.resolveSync(specifier, dirname(file.path))));
+    return path.startsWith("..") ? undefined : path;
   } catch {
     return undefined; // Not installed, or not a module: it is no project file either way.
   }
@@ -152,20 +153,32 @@ function replacesOrAsserts(node: TSESTree.Node): boolean {
 
 const REPLACES = /^mock(?:Implementation|ReturnValue|ResolvedValue|RejectedValue)(?:Once)?$/;
 
-/** Names on which the file calls `mockImplementation` or its kin: `const s = spyOn(…); s.mockReturnValue(…)`. */
-function replacedSpies(program: TSESTree.Program): Set<string> {
-  const names = new Set<string>();
-  walk(program, (node) => {
-    if (node.type === "MemberExpression" && node.object.type === "Identifier" && givesBehaviour(node))
-      names.add(node.object.name);
-  });
-  return names;
+/** The calls chained on `node`: whether one gives the spy a behaviour, and the whole chain. */
+function chained(node: TSESTree.Node): { replaced: boolean; whole: TSESTree.Node } {
+  let whole = node;
+  let replaced = false;
+  while (whole.parent?.type === "MemberExpression" && whole.parent.parent.type === "CallExpression") {
+    replaced ||= REPLACES.test(staticKey(whole.parent.property, whole.parent.computed) ?? "");
+    whole = whole.parent.parent;
+  }
+  return { replaced, whole };
 }
 
-const givesBehaviour = (node: TSESTree.Node | undefined): boolean =>
-  node?.type === "MemberExpression" &&
-  node.parent.type === "CallExpression" &&
-  REPLACES.test(staticKey(node.property, node.computed) ?? "");
+/** Whether the spy `call` makes is given a behaviour: in its own chain, or later through the variable it is kept in. */
+function isReplaced(call: TSESTree.CallExpression, program: TSESTree.Program): boolean {
+  const { replaced, whole } = chained(call);
+  const { parent } = whole;
+  let kept: TSESTree.Node | undefined;
+  if (parent?.type === "VariableDeclarator") kept = parent.id;
+  if (parent?.type === "AssignmentExpression") kept = parent.left;
+  if (replaced || kept?.type !== "Identifier") return replaced;
+  const { name } = kept;
+  let later = false;
+  walk(program, (node) => {
+    later ||= node.type === "Identifier" && node.name === name && chained(node).replaced;
+  });
+  return later;
+}
 
 /** What a `spyOn(object, "name")` call watches, when both are written out. */
 function spiedOn(node: TSESTree.CallExpression): { object: TSESTree.Node; key: string } | undefined {
@@ -226,10 +239,8 @@ export default {
         flagTaken(node.left, meaning(node.right));
       } else if (node.type === "CallExpression") {
         const spied = spiedOn(node);
-        const kept = node.parent.type === "VariableDeclarator" ? node.parent.id : undefined;
-        const replaced =
-          givesBehaviour(node.parent) || (kept?.type === "Identifier" && replacedSpies(program).has(kept.name));
-        if (spied !== undefined && !replaced && member(meaning(spied.object), spied.key) === "spawn") flag(node);
+        if (spied !== undefined && member(meaning(spied.object), spied.key) === "spawn" && !isReplaced(node, program))
+          flag(node);
       } else if (node.type === "NewExpression" && meaning(node.callee) === "worker") flag(node);
     });
     return ctx.checked();

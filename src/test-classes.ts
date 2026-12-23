@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { basename, join } from "node:path";
 
@@ -97,17 +97,23 @@ const packageOf = (specifier: string): string =>
 /** Helpers that are neither a file nor a package: a typo here would otherwise flag nothing, for good. */
 function unknownHelpers(root: string, helpers: readonly string[]): string[] {
   const listed = listFiles(root);
+  const stat = (h: string) => statSync(join(root, h), { throwIfNoEntry: false });
   const unmatched = helpers.filter(
-    (h) => !existsSync(join(root, h)) && !listed.some((p) => matchesAny([helperGlob(h)], p)),
+    (h) => stat(h)?.isFile() !== true && !listed.some((p) => matchesAny([helperGlob(h)], p)),
   );
   if (unmatched.length === 0) return [];
   const packages = packageNames(root, listed);
-  return unmatched
-    .filter((h) => !packages.has(packageOf(h)) && !isBuiltin(h))
-    .map(
-      (h) =>
-        `[tests.unit.rules.no-spawn-in-unit-tests] helpers: "${h}" is no file of the project (write its path with the extension), no declared dependency and no built-in module`,
-    );
+  const wrong = (h: string): string | undefined => {
+    if (packages.has(packageOf(h))) return undefined;
+    // A directory's files match no helper, so the rule would pass everything they start.
+    if (stat(h)?.isDirectory()) return `is a directory: write "${h.replace(/\/+$/, "")}/**" for the files below it`;
+    if (isBuiltin(h)) return undefined;
+    return "is no file of the project (write its path with the extension), no declared dependency and no built-in module";
+  };
+  return unmatched.flatMap((h) => {
+    const why = wrong(h);
+    return why === undefined ? [] : [`[tests.unit.rules.no-spawn-in-unit-tests] helpers: "${h}" ${why}`];
+  });
 }
 
 export interface Assignment {

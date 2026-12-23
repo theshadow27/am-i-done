@@ -17,6 +17,12 @@ test("replaces spawn", () => {
   jest.spyOn(Bun, "spawnSync").mockReturnValueOnce(fake);
   const spy = spyOn(Bun, "spawn");
   spy.mockReturnValue(fake);
+  spyOn(Bun, "spawn").mockName("spawn").mockReturnValue(fake);
+  let later;
+  beforeEach(() => {
+    later = jest.spyOn(Bun, "spawn").mockName("later");
+    later.mockClear().mockImplementation(() => fake);
+  });
   spyOn(Bun, "write");
   spyOn(pool, method);
   spyOn();

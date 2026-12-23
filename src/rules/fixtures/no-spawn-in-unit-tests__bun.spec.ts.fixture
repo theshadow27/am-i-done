@@ -1,4 +1,4 @@
-// @expect 23
+// @expect 25
 import * as everything from "bun";
 import Default from "bun";
 
@@ -37,3 +37,7 @@ spyOn(Bun, "spawn");
 jest.spyOn(Bun, "spawnSync").mockName("still real");
 const watched = spyOn(Bun, "spawn");
 const { calls } = spyOn(Bun, "spawn").mock;
+let kept;
+kept = spyOn(Bun, "spawn").mockName("still real");
+kept.mockClear();
+this.kept = spyOn(Bun, "spawn");
