@@ -1,0 +1,110 @@
+# Changelog
+
+What changed for projects that use `am-i-done`, newest first. Before 1.0 a minor version can change
+behaviour.
+
+## Unreleased
+
+- The `am-i-done` script that `init` adds uses `--no-summary`, not `--silent`, so a stale `bun.lock`
+  says why it failed.
+- A gate killed with SIGKILL as it starts its first stage command is much less likely to leave that
+  command running.
+
+## 0.12.1 - 2026-12-21
+
+- New built-in rule `no-return-before-cleanup`: a promise returned without `await` from an async
+  function with a `using` or a `try`/`finally`, whose cleanup would run too early.
+
+## 0.12.0 - 2026-12-19
+
+- `doing-it-wrong --timings` prints each rule's time. A rule slower than `[rules] slowRuleMs` is named,
+  and does not fail the run.
+- Parsed imports are cached between runs.
+- New sample rule: `no-silent-default`.
+- The bootstrap guide covers Zod schemas in a `types` package, and the agent workflow around the gate.
+
+## 0.11.0 - 2026-12-19
+
+- New built-in stages `bun-lint` and `bun-fmt`, on when `bunfig.toml` has `[lint]` or `[fmt]`.
+- Bun 1.5 is supported. 1.4.5 is still the oldest.
+- `no-as-any` accepts an `eslint-disable-next-line` that gives a reason.
+- New samples: the `no-local-time-getters` rule and the `zone-matrix` stage.
+
+## 0.10.3 - 2026-11-28
+
+- A function stage no longer gets back from `.env` what `strip_env` removed.
+- The logged command is the one that runs, after `ci`, `ai` and `sh` have changed its arguments.
+
+## 0.10.2 - 2026-11-28
+
+- `lint` only checks before a push, as it does before a commit.
+- `doing-it-wrong <path>` fails on a path that does not exist, not on one with nothing to check.
+
+## 0.10.1 - 2026-11-28
+
+- The rule engine takes about half the time on a large tree.
+
+## 0.10.0 - 2026-11-28
+
+- Every stage's environment has `AM_I_DONE_RUN_ID` and `AM_I_DONE_WHOLE`.
+- `[stages] modes` sets a built-in stage's modes.
+
+## 0.9.0 - 2026-11-28
+
+- `testRule` is exported, for testing a rule in a spec.
+- A rule file that does not load fails the run, and the other rules still run.
+- With TypeScript 7 or later, rules parse with oxc.
+- `no-raw-temp` no longer flags paths that create nothing.
+- The package ships `samples/` and `docs/`.
+
+## 0.8.0 - 2026-11-28
+
+- `no-as-any` accepts a `biome-ignore` that gives a reason.
+- `test-uses-bun-test` accepts a project's own wrapper, and Playwright.
+- `no-empty-catch` ignores comments and strings.
+
+## 0.7.2 - 2026-11-28
+
+- The built-in rules pass their own fixtures when a project sets `require_issue = false`.
+- New guide: `docs/bootstrap.md`, on setting a project up.
+
+## 0.7.1 - 2026-11-28
+
+- A `[[suppression.waive]]` without `match` covers the whole file.
+- The built-in rules pass their own fixtures when a project narrows `[rules] include`.
+
+## 0.7.0 - 2026-11-28
+
+- `ctx.ast(path)` gives a rule another loaded file's syntax tree.
+
+## 0.6.0 - 2026-11-28
+
+- `[[suppression.waive]]` in `done.toml` waives a rule for a file that cannot carry a comment.
+
+## 0.5.0 - 2026-11-28
+
+- The package type-checks in a project with any module resolution.
+- `--skip <stage>` leaves a stage out of one run.
+- `--only` and `--from` can run function stages.
+
+## 0.4.2 - 2026-11-28
+
+- `no-raw-temp` flags a `/tmp` path only where something is made there.
+
+## 0.4.1 - 2026-11-28
+
+- `shell-injection` no longer flags `db.exec` and `regex.exec`.
+
+## 0.4.0 - 2026-11-28
+
+- `samples/`: rules and stages to copy into a project.
+- A fixture can be a directory, for a rule that looks across files.
+
+## 0.3.1 - 2026-11-28
+
+- Fixes on Linux for the sweep of temp directories left by killed processes.
+
+## 0.3.0 - 2026-11-28
+
+- First release: the stage runner, the rule engine with its built-in rules, the local skip, the spec
+  cache, `am-i-done/tmp` and `init`.

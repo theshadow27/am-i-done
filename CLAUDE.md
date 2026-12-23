@@ -9,6 +9,8 @@ A definition-of-done gate for Bun projects: a stage runner (`am-i-done`) and a r
 `bun check`, and `bun test --coverage` with a 100% line and function threshold (`bunfig.toml`).
 The Biome `lint` stage stays for consumers that still have a `biome.json`; this tree has none.
 Nothing is left uncovered or excluded to reach it; if a line cannot be covered, restructure it.
+`.githooks/` runs it before a commit (without the tests) and before a push, once someone has run
+`git config core.hooksPath .githooks` in the clone. Its files are the ones in `templates/hooks/`.
 
 ## Layout
 
@@ -26,6 +28,7 @@ Nothing is left uncovered or excluded to reach it; if a line cannot be covered, 
 - `src/fingerprint.ts`: hashing and git, shared by the caches. `src/cache.ts`: the local skip. `src/spec-cache.ts`: the per-spec cache the `test` stage uses. `src/tmp.ts`, `src/tmp-preload.ts`: the temp-file helper.
 - `src/cli/`: the commands; `bin/` the two-line entry points.
 - `templates/`: what `am-i-done init` copies.
+- `scripts/rules/`, `scripts/stages/`: this repository's own, not shipped.
 - `samples/`: rules and stages to copy, not run on this tree; `samples.spec.ts` holds them to their
   fixtures and loads the stages. Samples import only from `am-i-done`. `docs/ideas.md`: the rest.
 
@@ -38,5 +41,6 @@ Nothing is left uncovered or excluded to reach it; if a line cannot be covered, 
 - A parser upgrade that changes the tree fails `ast.spec.ts`; fix the normalizer in `ast.ts` with the
   measured difference, never by loosening the comparison.
 - Temp files come from `src/tmp.ts`, including in specs. Never `mkdtemp` or `tmpdir()`.
+- A change a user would notice adds a line under `## Unreleased` in `CHANGELOG.md`.
 - Comments say why, not what. No issue numbers or names from other projects, in samples too: they
   use `@example/*`, `example.com`, "someone".
