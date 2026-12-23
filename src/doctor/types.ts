@@ -41,9 +41,11 @@ export interface PackageManifest {
   overrides: ReadonlyMap<string, readonly string[]>;
 }
 
-/** One `.github/workflows` file that parsed as YAML. */
+/** One `.github/workflows` file. */
 export interface Workflow {
   path: string;
+  text: string;
+  /** `text` parsed, or `undefined` when it is not YAML. */
   data: unknown;
 }
 

@@ -436,9 +436,10 @@ It reads structured configuration only, and says nothing where the evidence is a
   without its script, or older than this release (an installed, locked or exactly pinned version; never
   a guess about a range); the Bun pin; a leftover Biome, ESLint or Prettier config; no `[lint]`, `[fmt]`
   or `tsconfig.json`; defaults loosened in `done.toml`.
-- **CI:** GitHub workflows that run commands on a change, when no step in any workflow runs the gate. A
-  step it cannot follow (a script file, a Makefile, a local action, a reusable workflow) counts as one
-  that might.
+- **CI:** GitHub workflows that run on a change and never the gate. It reports only when every step of
+  theirs is one it knows: a setup action, an install, `bun test`, `bun lint`, `bun fmt`, `bun check`, or a
+  package.json script made of those. Any other step, any other CI system, or any mention of `am-i-done` in
+  a workflow, and it says nothing.
 - **Tests:** no `am-i-done/tmp/preload`.
 - **Agents:** no `CLAUDE.md`, `AGENTS.md` or other agent instruction file.
 

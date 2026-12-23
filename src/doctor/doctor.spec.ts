@@ -241,6 +241,15 @@ describe("package.json, done.toml and bunfig.toml", () => {
   it("reports a broken bunfig.toml, not the tables it might have", () => {
     expect(ids({ "bunfig.toml": "[[[\n" })).toEqual(["invalid-bunfig"]);
   });
+
+  it("reports a directory in place of a config file, and still finishes the scan", () => {
+    const tree = { "package.json": undefined, "done.toml": undefined, "bunfig.toml": undefined };
+    expect(ids({ ...tree, "package.json/x": "", "done.toml/x": "", "bunfig.toml/x": "" })).toEqual([
+      "invalid-bunfig",
+      "invalid-done-toml",
+      "invalid-package-json",
+    ]);
+  });
 });
 
 describe("the am-i-done dependency", () => {
@@ -294,6 +303,24 @@ describe("the am-i-done dependency", () => {
       overrides: { "am-i-done": "github:example/am-i-done", other: { nested: "1.0.0" } },
     });
     expect(ids({ "package.json": overridden, ...old })).toEqual([]);
+  });
+
+  it("judges an override, not the spec it replaces", () => {
+    const over = (spec: string, table: string, version: string): Tree => ({
+      "package.json": manifest({ devDependencies: { "am-i-done": spec }, [table]: { "am-i-done": version } }),
+    });
+    for (const table of ["overrides", "resolutions"]) {
+      const current = { ...installed(VERSION), ...locked(`am-i-done@${VERSION}`) };
+      expect(ids({ ...over("0.1.0", table, VERSION), ...current })).toEqual([]);
+      const [finding] = findings(over(VERSION, table, "0.1.0"));
+      expect(finding?.id).toBe("outdated-am-i-done");
+      expect(finding?.how).toContain("override");
+    }
+  });
+
+  it("skips a version Bun cannot order, and a path that is a directory", () => {
+    expect(ids({ ...declared("^0.1.0"), ...installed("0.1.0.4") })).toEqual([]);
+    expect(ids({ ...declared("^0.1.0"), "bun.lock/x": "", "node_modules/am-i-done/package.json/x": "" })).toEqual([]);
   });
 
   it("ignores an install or a lockfile it cannot read a version from", () => {
@@ -387,73 +414,109 @@ describe("missing-agent-instructions", () => {
 
 describe("ci-without-gate", () => {
   const ci = (text: string, more: Tree = {}): string[] => ids({ ".github/workflows/ci.yml": text, ...more });
+  const step = (value: object, job: object = {}, top: object = {}): string =>
+    JSON.stringify({ on: "push", jobs: { a: { steps: [{ run: "bun test" }, value], ...job } }, ...top });
 
-  it("reports workflows that run commands on a change and never the gate", () => {
-    const [finding] = findings({
-      ".github/workflows/ci.yml": workflow("bun test\nbun check"),
-      ".github/workflows/release.yaml": JSON.stringify({
-        on: { push: { tags: ["v*"] } },
-        jobs: { a: { steps: [{ run: "bun publish" }] } },
-      }),
+  it("reports the workflows that run on a change, when every step is one it knows", () => {
+    const setup = `on: pull_request
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.5.0 }
+      - run: bun install --frozen-lockfile
+      - name: Check
+        run: |
+          bun lint --max-warnings 0 && bun fmt --check
+          bun run verify
+`;
+    const [finding, ...rest] = findings({
+      "package.json": manifest({ scripts: { ...SCRIPTS, verify: "bun check && bun test", test: "bun test" } }),
+      ".github/workflows/ci.yml": setup,
+      ".github/workflows/release.yaml": JSON.stringify({ on: { push: { tags: ["v*"] } }, jobs: {} }),
     });
+    expect(rest).toEqual([]);
     expect(finding?.id).toBe("ci-without-gate");
     expect(finding?.detected).toEndWith("change: .github/workflows/ci.yml");
+    for (const install of ["npm ci", "npm install", "pnpm install --frozen-lockfile", "yarn install"])
+      expect(ci(workflow(install))).toEqual(["ci-without-gate"]);
   });
 
   it("reads every form of the trigger", () => {
     const on = (event: unknown) => JSON.stringify({ on: event, jobs: { a: { steps: [{ run: "bun test" }] } } });
-    for (const event of ["push", ["push"], ["pull_request"], { merge_group: {} }, { push: null }])
+    for (const event of [
+      "push",
+      ["push"],
+      ["pull_request"],
+      "pull_request_target",
+      { merge_group: {} },
+      { push: null },
+    ])
       expect(ci(on(event))).toEqual(["ci-without-gate"]);
     expect(ci(on({ push: { branches: ["main"], tags: ["v*"] } }))).toEqual(["ci-without-gate"]);
     for (const event of ["schedule", { push: { tags: ["v*"] } }, undefined]) expect(ci(on(event))).toEqual([]);
   });
 
-  it("does not take a comment, a name, doctor or init for the gate", () => {
-    const yaml = `on: pull_request
-jobs:
-  gate:
-    name: am-i-done
-    steps:
-      - name: am-i-done
-        run: bun test # the next line is off
-      # - run: bun run am-i-done
-      - run: bunx am-i-done@latest doctor
-      - run: bunx am-i-done init
-`;
-    expect(ci(yaml)).toEqual(["ci-without-gate"]);
+  it("says nothing when any workflow mentions the gate, wherever it does", () => {
+    expect(ci(step({ run: "bun run am-i-done" }))).toEqual([]);
+    expect(ci(step({ run: "bun check" }, {}, { env: { CHECK: "bun run am-i-done" } }))).toEqual([]);
+    expect(ci(`${workflow("bun test")} # am-i-done runs elsewhere`)).toEqual([]);
+    const nightly = { ".github/workflows/nightly.yml": workflow("bun run am-i-done", "schedule") };
+    expect(ci(workflow("bun test"), nightly)).toEqual([]);
   });
 
-  it("finds the gate in any workflow, a package script, or a matrix", () => {
-    const scripts = { ...SCRIPTS, test: "bun run test", verify: "bun run all", all: "bun run am-i-done" };
-    const over = { "package.json": manifest({ scripts }) };
-    for (const run of ["bunx am-i-done --ci", "CI=1 bun am-i-done", "bun run verify", "npm run all"])
-      expect(ci(workflow(run), over)).toEqual([]);
-    expect(ci(workflow("bun run test"), over)).toEqual(["ci-without-gate"]);
-    expect(ci(workflow("bun test"), { ".github/workflows/gate.yml": workflow("bun run am-i-done") })).toEqual([]);
-    const matrix = {
-      on: "push",
-      jobs: { a: { strategy: { matrix: { run: ["bun run am-i-done"] } }, steps: [{ run: "${{ matrix.run }}" }] } },
-    };
-    expect(ci(JSON.stringify(matrix))).toEqual([]);
+  it("says nothing when a command is not one it knows", () => {
+    for (const run of [
+      ...["bash scripts/ci", "scripts/check", "./ci.sh", "bun scripts/ci.ts", "make ci", "turbo run check", "nx test"],
+      ...["$CHECK", "${{ env.CHECK }}", "${{ vars.CHECK }}", "bun test $ARGS", "bun test ${{ inputs.args }}"],
+      ...[
+        "bun run --filter '*' check",
+        "bun run missing",
+        "cd pkg && bun test",
+        "bun test | tee log",
+        "bun test; ./ci",
+      ],
+      ...["bun test `cat args`", "CI=1 bun test", "bun test || true", "npm test", "bunx tsc", "# later\nbun test"],
+    ])
+      expect(ci(step({ run }))).toEqual([]);
   });
 
-  it("says nothing when a step leads somewhere it does not read", () => {
-    for (const run of ["make ci", "bun test && just check", "bash scripts/ci.sh", "./ci", "bun scripts/ci.ts"])
-      expect(ci(workflow(run))).toEqual([]);
-    const jobs = (job: unknown) =>
-      JSON.stringify({ on: "push", jobs: { a: { steps: [{ run: "bun test" }] }, b: job } });
-    expect(ci(jobs({ uses: "example/ci/.github/workflows/ci.yml@v1" }))).toEqual([]);
-    expect(ci(jobs({ steps: [{ uses: "./.github/actions/gate" }] }))).toEqual([]);
-    for (const path of [".gitlab-ci.yml", ".circleci/config.yml", "packages/a/done.toml"])
+  it("says nothing when a step, job or workflow does more than it knows", () => {
+    for (const uses of ["./.github/actions/ci", "example/ci@v1", "actions/checkout/sub@v1"])
+      expect(ci(step({ uses }))).toEqual([]);
+    expect(ci(step({ run: "bun test", "working-directory": "pkg" }))).toEqual([]);
+    expect(ci(step({ run: "bun test", shell: "bash {0}" }))).toEqual([]);
+    expect(ci(step({}))).toEqual([]);
+    expect(ci(step({ run: "bun test" }, { defaults: { run: { "working-directory": "pkg" } } }))).toEqual([]);
+    expect(ci(step({ run: "bun test" }, {}, { defaults: { run: { shell: "sh" } } }))).toEqual([]);
+    const reusable = { on: "push", jobs: { a: { uses: "example/ci/.github/workflows/ci.yml@v1" } } };
+    expect(ci(JSON.stringify(reusable))).toEqual([]);
+  });
+
+  it("follows package scripts, with the ones that run around them", () => {
+    const scripts = (more: object): Tree => ({ "package.json": manifest({ scripts: { ...SCRIPTS, ...more } }) });
+    const loop = scripts({ check: "bun run all", all: "bun run check" });
+    expect(ci(workflow("bun run all"), loop)).toEqual(["ci-without-gate"]);
+    for (const more of [
+      { all: "bun run am-i-done" },
+      { all: "bun run deeper", deeper: "make" },
+      { all: "bun test", preall: "make" },
+      { all: "bun test", postall: "make" },
+      { all: "bun lint", lint: "make" },
+      { all: "bun install", postinstall: "make" },
+      { all: "npm ci", prepare: "make" },
+    ])
+      expect(ci(workflow("bun run all"), scripts(more))).toEqual([]);
+  });
+
+  it("says nothing when another workflow on a change is unclear, or the gate may run in another system", () => {
+    expect(ci(workflow("bun test"), { ".github/workflows/other.yml": workflow("make") })).toEqual([]);
+    for (const text of ["on: [push\njobs: {", "- a list\n", ""])
+      expect(ci(workflow("bun test"), { ".github/workflows/other.yml": text })).toEqual([]);
+    for (const path of [".gitlab-ci.yml", ".circleci/config.yml"])
       expect(ci(workflow("bun test"), { [path]: "" })).toEqual([]);
-  });
-
-  it("says nothing about a workflow that runs no command, or that it cannot parse", () => {
-    expect(ci(JSON.stringify({ on: "pull_request", jobs: { a: { steps: [{ uses: "example/label@v1" }] } } }))).toEqual(
-      [],
-    );
-    expect(ci("on: [push\njobs: {")).toEqual([]);
-    expect(ci("- a list\n")).toEqual([]);
   });
 
   it("still reads the workflows when there is no package.json", () => {

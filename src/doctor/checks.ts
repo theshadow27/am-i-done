@@ -44,7 +44,14 @@ const EXACT = /^[=v\s]*(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?)\s*$/;
 /** One comparator of a semver range, or an operator standing alone. */
 const COMPARATOR = /^(?:[<>=~^]+|-|[<>=~^]*v?(?:\d+|[xX*])(?:\.(?:\d+|[xX*])){0,2}(?:[-+][0-9A-Za-z.+-]+)?)$/;
 
-const older = (left: string, right: string): boolean => Bun.semver.order(left, right) < 0;
+function older(left: string, right: string): boolean {
+  try {
+    return Bun.semver.order(left, right) < 0;
+  } catch {
+    // Bun throws on some malformed versions. One it cannot order is no evidence of an old one.
+    return false;
+  }
+}
 
 function missingPackageJson({ packageJson }: DoctorSnapshot): DoctorAdvice | undefined {
   if (packageJson.state !== "missing") return undefined;
@@ -131,13 +138,15 @@ function missingDependency({ packageJson }: DoctorSnapshot): DoctorAdvice | unde
 function outdatedPackage(snapshot: DoctorSnapshot): DoctorAdvice | undefined {
   if (snapshot.packageJson.state !== "parsed") return undefined;
   const { dependencies, overrides } = snapshot.packageJson.data;
-  const declared = dependencies.get("am-i-done") ?? [];
+  const override = dependencies.has("am-i-done") ? overrides.get("am-i-done") : undefined;
+  // An override replaces what the dependency tables ask for, so they no longer say what is used.
+  const specs = override ?? dependencies.get("am-i-done") ?? [];
   // A catalog, workspace, tag, alias, git or URL spec picks its version somewhere else, on purpose.
-  if (declared.length === 0 || ![...declared, ...(overrides.get("am-i-done") ?? [])].every(isRange)) return undefined;
+  if (specs.length === 0 || !specs.every(isRange)) return undefined;
   const found: [string, string | undefined][] = [
     ["installed", snapshot.installedVersion],
     ["locked in bun.lock", snapshot.lockedVersion],
-    ...declared.map((spec): [string, string | undefined] => ["pinned in package.json", EXACT.exec(spec)?.[1]]),
+    ...specs.map((spec): [string, string | undefined] => ["pinned in package.json", EXACT.exec(spec)?.[1]]),
   ];
   const behind = found.flatMap(([where, version]) =>
     version !== undefined && older(version, snapshot.packageVersion) ? [`${version} is ${where}`] : [],
@@ -148,7 +157,11 @@ function outdatedPackage(snapshot: DoctorSnapshot): DoctorAdvice | undefined {
     title: "am-i-done is behind this release",
     detected: `${behind.join(", ")}; this is ${snapshot.packageVersion}`,
     why: "An older copy keeps the false positives and missed findings that later releases fixed.",
-    how: `bun add -d am-i-done@${snapshot.packageVersion}\nbun run am-i-done`,
+    how: `${
+      override === undefined
+        ? `bun add -d am-i-done@${snapshot.packageVersion}`
+        : `Set the am-i-done override in package.json to ${snapshot.packageVersion}, then: bun install`
+    }\nbun run am-i-done`,
   };
 }
 
@@ -275,7 +288,7 @@ function ciWithoutGate(snapshot: DoctorSnapshot): DoctorAdvice | undefined {
   return {
     priority: "high",
     title: "CI does not run the gate",
-    detected: `no step in .github/workflows runs am-i-done; these run commands on a change: ${paths.join(", ")}`,
+    detected: `no step in .github/workflows runs am-i-done; these run on a change: ${paths.join(", ")}`,
     why: "A gate that runs only on a laptop is optional. A change nobody ran it on merges with a green check.",
     how: "Add to the job that checks a pull request, after oven-sh/setup-bun:\n- run: bun run am-i-done",
   };

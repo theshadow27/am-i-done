@@ -33,7 +33,7 @@ export function inspect(root: string): DoctorSnapshot {
     packageJson: configFile(root, "package.json", parseManifest),
     doneToml: configFile(root, "done.toml", (text) => parseConfig(text, root)),
     bunfig: configFile(root, "bunfig.toml", (text) => record(Bun.TOML.parse(text))),
-    workflows: files.filter((file) => WORKFLOW.test(file)).flatMap((file) => workflow(root, file)),
+    workflows: files.filter((file) => WORKFLOW.test(file)).map((file) => workflow(root, file)),
     installedVersion: installedVersion(root),
     lockedVersion: lockedVersion(root),
     packageVersion: ownVersion(),
@@ -49,16 +49,12 @@ export function record(value: unknown): Record<string, unknown> {
   return isRecord(value) ? value : {};
 }
 
-function readOptional(root: string, path: string): string | undefined {
-  const full = join(root, path);
-  return existsSync(full) ? readFileSync(full, "utf8") : undefined;
-}
-
 function configFile<T>(root: string, path: string, parse: (text: string) => T): ConfigFile<T> {
-  const text = readOptional(root, path);
-  if (text === undefined) return { state: "missing" };
+  const full = join(root, path);
+  if (!existsSync(full)) return { state: "missing" };
   try {
-    return { state: "parsed", data: parse(text) };
+    // The read is inside too: a directory of this name is a finding, not a scan that could not run.
+    return { state: "parsed", data: parse(readFileSync(full, "utf8")) };
   } catch (error) {
     return { state: "invalid", error: error instanceof Error ? error.message : String(error) };
   }
@@ -90,10 +86,14 @@ function specs(tables: readonly unknown[]): Map<string, string[]> {
   return found;
 }
 
-/** A workflow that is not YAML is left out: GitHub already rejects it, and doctor cannot say what it runs. */
-function workflow(root: string, path: string): Workflow[] {
-  const parsed = configFile(root, path, (text) => Bun.YAML.parse(text));
-  return parsed.state === "parsed" ? [{ path, data: parsed.data }] : [];
+function workflow(root: string, path: string): Workflow {
+  const text = configFile(root, path, (content) => content);
+  const data = configFile(root, path, (content) => Bun.YAML.parse(content));
+  return {
+    path,
+    text: text.state === "parsed" ? text.data : "",
+    data: data.state === "parsed" ? data.data : undefined,
+  };
 }
 
 function installedVersion(root: string): string | undefined {
