@@ -2,17 +2,31 @@ import type { Rule } from "am-i-done";
 
 /** A commit, or an image digest. A tag or a branch is whatever its owner last pointed it at. */
 const PINNED = /@(?:[0-9a-f]{40}|sha256:[0-9a-f]{64})$/;
-const VERSION_COMMENT = /^["']?[\s,}]*\s#\s*v?\d/;
+/** After the value, and any other keys of a flow-style step. */
+const VERSION_COMMENT = /^[^#]*\s#\s*v?\d/;
 
 const MANAGERS = new Set(["npm", "pnpm", "yarn", "bun"]);
 /** `-g`, alone or among other short flags; `--global`, shortened or with a value; `yarn global`. */
 const GLOBAL = /^(?:-[a-z]*g[a-z]*|--glo.*|--location=global|global)$/i;
 /** With a global flag, these install nothing. */
-const HARMLESS = new Set(["ls", "list", "root", "prefix", "bin", "config", "run", "uninstall", "remove", "rm"]);
+const HARMLESS = new Set([
+  "ls",
+  "list",
+  "pm",
+  "root",
+  "prefix",
+  "bin",
+  "dir",
+  "config",
+  "run",
+  "uninstall",
+  "remove",
+  "rm",
+]);
 const INSTALL = new Set(["install", "i", "add"]);
 const EXACT = /^(?:@[^@/]+\/)?[^@/]+@\d+\.\d+\.\d+(?:-[\w.-]+)?$/;
-/** A file already on the runner: the step that fetched it is the one that has to check it. */
-const LOCAL_FILE = /^(?:(?:\.{0,2}|~)\/.*|\$\w+\/.*\.tgz)$/;
+/** A file or directory already on the runner: the step that fetched it is the one that has to check it. */
+const LOCAL_FILE = /^(?:\.|(?:\.{0,2}|~)\/.*|\$(?:\w+|\{\w+\})\/.*\.tgz)$/;
 
 /**
  * A workflow runs with this repository's permissions, and the release one can publish. An action
@@ -94,15 +108,17 @@ function locator(text: string): (value: string) => number {
   };
 }
 
-/** The commands on a line of shell, as words: no comment, quotes or redirections. */
+/**
+ * The commands on a line of shell, as words, without quotes or redirections. A comment counts as one
+ * more command: telling a comment from a quoted `#` takes a parser, and cutting there hides the rest.
+ */
 function commands(line: string): string[][] {
   return line
     .replace(/\$\{\{.*?\}\}/g, "$expression") // one word to the shell, whatever spaces it is written with
-    .replace(/(?:^|\s)#.*$/, "")
     .replace(/\s(?:&>|\d*[<>])>?\s*(?:&\d|[^\s;&|]+)/g, " ")
     .replace(/["'`()]/g, " ")
     .replace(/\s--registry\s+/g, " --registry=")
-    .split(/[;&|]+/)
+    .split(/[;&|]+|(?:^|\s)#/)
     .map((command) => command.split(/\s+/).filter(Boolean));
 }
 

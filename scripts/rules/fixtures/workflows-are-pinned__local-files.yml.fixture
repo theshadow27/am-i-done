@@ -1,0 +1,10 @@
+# @expect 2
+# @path .github/workflows/a.yml
+jobs:
+  a:
+    steps:
+      - run: npm install -g "${RUNNER_TEMP}/npm.tgz"
+      - run: npm install -g "$RUNNER_TEMP/npm.tgz"
+      - run: npm install -g .
+      - run: npm install -g "${SCOPE}/tool"
+      - run: npm install -g .tool

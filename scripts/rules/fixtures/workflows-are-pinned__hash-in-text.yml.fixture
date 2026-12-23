@@ -1,0 +1,8 @@
+# @expect 2
+# @path .github/workflows/a.yml
+jobs:
+  a:
+    steps:
+      - run: 'echo "step #1" && npm install -g tool'
+      - run: 'echo "step #1" && echo " # 2" && npm install -g tool'
+      - run: 'echo "step #1" && npm install -g tool@1.2.3 # pinned'

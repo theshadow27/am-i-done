@@ -7,3 +7,5 @@ jobs:
       - run: cd "$(npm root -g)/npm" && npm install
       - run: npm run build -- -g
       - run: git log -g
+      - run: bun pm ls -g
+      - run: yarn global dir
