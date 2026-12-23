@@ -17,6 +17,7 @@ Nothing is left uncovered or excluded to reach it; if a line cannot be covered, 
 - `src/spawn.ts`: children in their own process groups, output to unlinked files, a watchdog.
 - `src/stage-process.ts`: where a function stage runs, a `bun` process of its own.
 - `src/stages/`: autoload (`load.ts`), derived order (`order.ts`), built-ins (`builtin/*.stage.ts`).
+- `src/fail-first.ts`: the opt-in `fail-first` stage's work; `src/scratch-tree.ts` its base worktree, `src/junit.ts` Bun's report.
 - `src/engine/`: rule DSL (`rule.ts`), dispatch and suppression (`evaluate.ts`, `suppress.ts`),
   lexer (`mask.ts`), syntax trees (`ast.ts`, held to one shape across parsers by `ast.spec.ts` over
   `ast-corpus/`), import graph (`graph.ts`), parsed-import cache (`graph-cache.ts`), fixtures,

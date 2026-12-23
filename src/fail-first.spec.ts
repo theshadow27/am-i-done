@@ -1,0 +1,322 @@
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { amIDone } from "./cli/am-i-done.js";
+import { parseConfig } from "./config.js";
+import { addedCases, changedSpecs, resultOf, runFailFirst, type Verdict } from "./fail-first.js";
+import { gitIn } from "./fingerprint.js";
+import { sweepScratchTrees } from "./scratch-tree.js";
+import { stageArgv } from "./stage-process.js";
+import failFirst from "./stages/builtin/fail-first.stage.js";
+import { recordingLogger } from "./testing.js";
+import { sweepDeadTmpRoots, tmpDir, tmpScope } from "./tmp.js";
+
+type Files = Record<string, string>;
+
+const scope = tmpScope();
+afterAll(() => scope[Symbol.asyncDispose]());
+
+function write(root: string, files: Files): void {
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(join(root, path, ".."), { recursive: true });
+    writeFileSync(join(root, path), content);
+  }
+}
+
+const IDENTITY = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+
+function git(root: string, ...args: string[]): string {
+  const out = gitIn(root).run([...IDENTITY, ...args]);
+  if (out === undefined) throw new Error(`git ${args.join(" ")} failed`);
+  return out;
+}
+
+function commit(root: string, message: string): void {
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "--allow-empty", "-m", message);
+}
+
+/** A repository whose `origin/main` holds `files`. */
+function repo(files: Files): string {
+  const root = scope.dir("repo-");
+  git(root, "init", "-q", "-b", "work");
+  write(root, files);
+  commit(root, "base");
+  git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+  return root;
+}
+
+const worktrees = (root: string) => git(root, "worktree", "list").split("\n").length;
+const options = (root: string, signal = new AbortController().signal) => ({ root, env: process.env, signal });
+const config = (over: Partial<Parameters<typeof runFailFirst>[1]> = {}) => ({
+  ...parseConfig("", "/").stages["fail-first"],
+  enabled: true,
+  ...over,
+});
+
+const BUN = 'import { beforeAll, describe, expect, it } from "bun:test";\n';
+const SUM_SPEC = `${BUN}import { sum } from "./sum";\ndescribe("sum", () => {\n  it("adds zero", () => expect(sum(1, 0)).toBe(1));\n`;
+
+describe("a change with every kind of added test", () => {
+  let root = "";
+  let project = "";
+
+  beforeAll(() => {
+    // The project is a folder of the repository, with a dependency that needs no network.
+    root = repo({
+      ".gitignore": "node_modules/\n.am-i-done/\n",
+      "pkg/done.toml": "[stages]\nload = ['fail-first']\n[stages.fail-first]\nenabled = true\n[run]\nstrip_env = []\n",
+      "pkg/dep/package.json": '{ "name": "dep", "version": "1.0.0", "main": "index.ts" }',
+      "pkg/dep/index.ts": "export const zero = 0;\n",
+      "pkg/package.json": '{ "name": "p", "dependencies": { "dep": "file:./dep" } }',
+      "pkg/src/sum.ts":
+        'import { zero } from "dep";\nexport const sum = (a: number, b: number) => (b === zero ? a : 0);\n',
+      "pkg/src/sum.spec.ts": `${SUM_SPEC}});\n`,
+      "pkg/src/old-name.spec.ts": `${BUN}it("moved with its file", () => {});\n// ${"padding ".repeat(20)}\n`,
+      "pkg/src/broken.spec.ts": `${BUN}import "./not-written-yet";\nit("was broken", () => {});\n`,
+      "pkg/src/type.spec.ts": "export type A = 1;\n",
+    });
+    project = join(root, "pkg");
+    const install = Bun.spawnSync([process.execPath, "install"], { cwd: project, stdout: "ignore", stderr: "ignore" });
+    expect(install.exitCode).toBe(0);
+    commit(root, "lockfile");
+    git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+
+    git(root, "mv", "pkg/src/old-name.spec.ts", "pkg/src/new-name.spec.ts");
+    write(root, {
+      "outside.spec.ts": `${BUN}it("is another project's", () => {});\n`,
+      "pkg/src/sum.ts": "export const sum = (a: number, b: number) => a + b;\n",
+      "pkg/src/sum.spec.ts": `${SUM_SPEC}
+  it("vacuous", () => expect(sum(2, 0)).toBe(2));
+  it("real", () => expect(sum(2, 2)).toBe(4));
+  it("adds zero", () => {});
+  it.skip("skipped", () => {});
+  it.todo("todo");
+  it("dynamic", async () => { await import("./fresh"); });
+  it("snapshot", () => expect(sum(2, 3)).toMatchSnapshot());
+  describe("hooked", () => {
+    beforeAll(() => { if (sum(1, 1) !== 2) throw new Error("no"); });
+    it("behind a hook", () => {});
+  });
+});
+`,
+      "pkg/src/__snapshots__/sum.spec.ts.snap":
+        "// Bun Snapshot v1, https://bun.sh/docs/test/snapshots\n\nexports[`sum snapshot 1`] = `5`;\n",
+      "pkg/src/broken.spec.ts": `${BUN}it("was broken", () => {});\n`,
+      "pkg/src/type.spec.ts": "export type A = 2;\n",
+      "pkg/src/fresh.ts": "export const fresh = 1;\n",
+    });
+    commit(root, "the change");
+    // Not committed, nor added.
+    write(root, {
+      "pkg/src/fresh.spec.ts": `${BUN}import { fresh } from "./fresh";\nit("uses the new module", () => expect(fresh).toBe(1));\n`,
+    });
+  });
+
+  it("finds the specs that changed, following a rename, within the project only", () => {
+    expect(changedSpecs(project, git(root, "rev-parse", "origin/main"))).toEqual([
+      { path: "src/broken.spec.ts", before: "src/broken.spec.ts" },
+      { path: "src/fresh.spec.ts" },
+      { path: "src/new-name.spec.ts", before: "src/old-name.spec.ts" },
+      { path: "src/sum.spec.ts", before: "src/sum.spec.ts" },
+      { path: "src/type.spec.ts", before: "src/type.spec.ts" },
+    ]);
+  });
+
+  it("sorts each added test by what it did on the base, and leaves no worktree", async () => {
+    const result = await runFailFirst(options(project), config());
+    const lines = (result.output ?? "").split("\n");
+    const under = (heading: RegExp) => {
+      const from = lines.findIndex((l) => heading.test(l)) + 1;
+      const rest = lines.slice(from);
+      const end = rest.findIndex((l) => !l.startsWith("  "));
+      return rest.slice(0, end === -1 ? undefined : end).map((l) => l.trim().replace(/ \(.*/, ""));
+    };
+    expect(lines[0]).toStartWith("10 test(s) added since origin/main (");
+    expect(under(/^1 passed there/)).toEqual(["src/sum.spec.ts:6 sum > vacuous"]);
+    expect(under(/^2 failed there/)).toEqual(["src/sum.spec.ts:7 sum > real", "src/sum.spec.ts:12 sum > snapshot"]);
+    expect(under(/^2 did not load there/)).toEqual([
+      "src/fresh.spec.ts:3 uses the new module",
+      "src/sum.spec.ts:11 sum > dynamic",
+    ]);
+    expect(under(/^3 not run there/)).toEqual([
+      "src/sum.spec.ts:9 sum > skipped",
+      "src/sum.spec.ts:10 sum > todo",
+      "src/sum.spec.ts:15 sum > hooked > behind a hook",
+    ]);
+    expect(under(/^2 not judged/)).toEqual(["src/broken.spec.ts:2 was broken", "src/sum.spec.ts:8 sum > adds zero"]);
+    expect(result.output).toMatch(/fresh\.spec\.ts:3 .*Cannot find module/);
+    expect(result.success).toBe(true);
+    expect(result.warnings?.[1]).toBe("passes without the change: src/sum.spec.ts:6 sum > vacuous");
+    expect(result.warnings?.at(-1)).toContain("src/type.spec.ts changed, but lists no tests here");
+    expect(worktrees(root)).toBe(1);
+  });
+
+  it("acts on its own repository when a hook names another, even with nothing stripped from the environment", async () => {
+    const decoy = repo({ "a.txt": "a" });
+    const before = readdirSync(join(decoy, ".git")).sort();
+    const index = readFileSync(join(decoy, ".git/index"));
+    const console = recordingLogger();
+    const env = { PATH: process.env["PATH"], GIT_DIR: join(decoy, ".git"), GIT_INDEX_FILE: join(decoy, ".git/index") };
+    const code = await amIDone(["--ci", "--only", "fail-first"], { cwd: project, env, console, isTTY: false });
+    expect(console.text()).toContain("passes without the change: src/sum.spec.ts:6 sum > vacuous");
+    expect(code).toBe(0);
+    expect(readdirSync(join(decoy, ".git")).sort()).toEqual(before);
+    expect(readFileSync(join(decoy, ".git/index"))).toEqual(index);
+    expect(worktrees(root)).toBe(1);
+  });
+
+  it("fails in mode fail, which the stage reads from done.toml", async () => {
+    using _ = { [Symbol.dispose]: () => void git(root, "checkout", "-q", "--", "pkg/done.toml") };
+    write(project, { "done.toml": '[stages.fail-first]\nenabled = true\nmode = "fail"\n' });
+    const result = await failFirst.command({ ...options(project) } as Parameters<typeof failFirst.command>[0]);
+    expect(result).toMatchObject({ success: false, error: "1 added test(s) pass without the change" });
+    expect(await failFirst.enabled(project)).toBe(true);
+    using off = tmpDir();
+    expect(await failFirst.enabled(off.path)).toBe("opt-in: [stages.fail-first] enabled = true");
+  });
+
+  it("says so when no spec changed", async () => {
+    git(root, "update-ref", "refs/remotes/origin/same", "HEAD");
+    const other = scope.dir("clean-");
+    git(root, "worktree", "add", "-q", "--detach", join(other, "w"));
+    expect(await runFailFirst(options(join(other, "w/pkg")), config({ base: "origin/same" }))).toEqual({
+      success: true,
+      output: expect.stringMatching(/^no specs added or changed since origin\/same \(\w{9}\)$/),
+    });
+    git(root, "worktree", "remove", "--force", join(other, "w"));
+  });
+});
+
+describe("what keeps it from judging fails, in report mode too", () => {
+  const failure = async (root: string, over = {}, signal?: AbortSignal) => {
+    const result = await runFailFirst(options(root, signal), config(over));
+    expect(result.success).toBe(false);
+    return result.error ?? "";
+  };
+
+  it("a base that is not here, or shares no history, names the fix", async () => {
+    using plain = tmpDir();
+    expect(await failure(plain.path)).toContain("is not in a git repository");
+    const root = repo({ "a.txt": "a" });
+    const missing = await failure(root, { base: "origin/release" });
+    expect(missing).toContain('the base "origin/release" is not a commit here');
+    expect(missing).toContain("fetch-depth: 0");
+    git(root, "checkout", "-q", "--orphan", "alone");
+    commit(root, "unrelated");
+    expect(await failure(root)).toMatch(/share no commit here.*fetch-depth: 0/);
+  });
+
+  it("a base whose dependencies do not install, a report sent elsewhere, a spec that ends the listing", async () => {
+    const root = repo({
+      "package.json": '{ "name": "p", "dependencies": { "dep": "file:./nowhere" } }',
+      "bun.lock": '{ "lockfileVersion": 1, "workspaces": { "": { "name": "p" } }, "packages": {} }',
+    });
+    write(root, { "a.spec.ts": `${BUN}it("a", () => {});\n` });
+    expect(await failure(root)).toContain("the base's dependencies could not be installed:\n");
+    expect(worktrees(root)).toBe(1);
+    write(root, { "bunfig.toml": '[test.reporter]\njunit = "mine.xml"\n' });
+    expect(await failure(root)).toContain("bunfig.toml sets [test.reporter] junit");
+    expect(existsSync(join(root, "mine.xml"))).toBe(false);
+    write(root, { "bunfig.toml": "", "a.spec.ts": "process.exit(0);\n" });
+    expect(await failure(root)).toContain("bun test could not list the tests in a.spec.ts");
+  });
+
+  it("an interrupt, a commit git cannot check out, and a git that fails", async () => {
+    const root = repo({ "a.txt": "a" });
+    write(root, { "a.spec.ts": `${BUN}it("a", () => {});\n` });
+    expect(await failure(root, {}, AbortSignal.abort())).toBe("interrupted");
+    expect(() => changedSpecs(root, "nonsense")).toThrow("git diff failed");
+    const blob = git(root, "rev-parse", "HEAD:a.txt");
+    rmSync(join(root, ".git/objects", blob.slice(0, 2), blob.slice(2)), { force: true });
+    expect(await failure(root)).toContain("could not check out");
+    expect(worktrees(root)).toBe(1);
+  });
+});
+
+describe("a stage that is ended", () => {
+  /** Start the stage on a change whose test never finishes on the base, and wait until it runs there. */
+  async function hanging() {
+    const root = repo({ "ready.txt": "" });
+    const marker = join(scope.dir("marker-"), "started");
+    const spec = `${BUN}import { writeFileSync } from "node:fs";
+it("hangs", async () => { writeFileSync(${JSON.stringify(marker)}, ""); await Bun.sleep(60_000); }, 60_000);\n`;
+    write(root, { "a.spec.ts": spec, "done.toml": "[stages.fail-first]\nenabled = true\n" });
+    const result = join(scope.dir("result-"), "result.json");
+    const child = Bun.spawn(
+      stageArgv({
+        module: join(import.meta.dir, "stages/builtin/fail-first.stage.ts"),
+        id: "fail-first",
+        args: [],
+        root,
+        context: "ci",
+        mode: "ci",
+        verbose: false,
+        result,
+      }),
+      { stdout: "ignore", stderr: "ignore" },
+    );
+    while (!existsSync(marker) && child.exitCode === null) await Bun.sleep(10);
+    expect(worktrees(root)).toBe(2);
+    return { root, child, result };
+  }
+
+  it("takes its worktree with it", async () => {
+    const { root, child, result } = await hanging();
+    child.kill("SIGTERM");
+    await child.exited;
+    expect(worktrees(root)).toBe(1);
+    expect(JSON.parse(readFileSync(result, "utf8"))).toEqual({ success: false, error: "interrupted" });
+  });
+
+  it("leaves an entry only when killed outright, which the next run removes", async () => {
+    const { root, child } = await hanging();
+    expect(sweepScratchTrees(root)).toEqual([]);
+    child.kill("SIGKILL");
+    await child.exited;
+    expect(worktrees(root)).toBe(2);
+    sweepDeadTmpRoots();
+    expect(sweepScratchTrees(root)).toHaveLength(1);
+    expect(worktrees(root)).toBe(1);
+  });
+});
+
+describe("resultOf", () => {
+  const verdict = (outcome: Verdict["outcome"], line = 1): Verdict => ({ file: "a.spec.ts", line, name: "n", outcome });
+
+  it("is quiet when every added test failed on the base", () => {
+    expect(resultOf([verdict("failed")], [], "main", "fail")).toEqual({
+      success: true,
+      output: "1 test(s) added since main\n1 failed there, as it should\n  a.spec.ts:1 n",
+      warnings: [],
+    });
+  });
+
+  it("never fails for a test that could not be tried, and names only the first of many that passed", () => {
+    expect(resultOf([verdict("unresolved"), verdict("not-run"), verdict("unknown")], [], "main", "fail")).toMatchObject(
+      {
+        success: true,
+        warnings: ["of 3 test(s) added since main: 1 did not load there; 1 not run there; 1 not judged"],
+      },
+    );
+    const many = resultOf(
+      Array.from({ length: 12 }, (_, i) => verdict("passed", i + 1)),
+      [],
+      "main",
+      "report",
+    );
+    expect(many.warnings).toHaveLength(12);
+    expect(many.warnings?.at(-1)).toBe("and 2 more that pass without the change (--verbose)");
+  });
+});
+
+describe("addedCases", () => {
+  it("does not take an error between a file's cases for a file that did not load", () => {
+    const one = { path: ["one"], line: 1, status: "skipped" as const };
+    const two = { path: ["two"], line: 2, status: "skipped" as const };
+    const { added, unknown } = addedCases("a", { cases: [one, two] }, { cases: [one], loadError: "late" });
+    expect(added).toEqual([two]);
+    expect(unknown).toEqual([]);
+  });
+});

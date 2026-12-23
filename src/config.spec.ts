@@ -17,7 +17,14 @@ describe("parseConfig", () => {
       out_dir: ".am-i-done",
       strip_env: ["NODE_ENV", "GIT_*"],
     });
-    expect(config.stages).toEqual({ recommended: true, load: [], skip: [], dirs: ["scripts/stages"], modes: {} });
+    expect(config.stages).toEqual({
+      recommended: true,
+      load: [],
+      skip: [],
+      dirs: ["scripts/stages"],
+      modes: {},
+      "fail-first": { enabled: false, base: "origin/main", mode: "report" },
+    });
     expect(config.rules.recommended).toBe(true);
     expect(config.rules.slowRuleMs).toBe(5000);
     expect(Object.keys(config.rules.categories)).toContain("architecture");
@@ -50,6 +57,14 @@ describe("parseConfig", () => {
       "/r",
     );
     expect(loose.stages.skip).toEqual([{ id: "lint", reason: "editor" }]);
+  });
+
+  it("reads [stages.fail-first], and rejects an unknown key, mode, or a base git would take for an option", () => {
+    const at = (text: string) => parseConfig(`[stages.fail-first]\n${text}`, "/p").stages["fail-first"];
+    expect(at('enabled = true\nmode = "fail"')).toEqual({ enabled: true, base: "origin/main", mode: "fail" });
+    expect(() => at("typo = 1")).toThrow(/stages\.fail-first: .*typo/);
+    expect(() => at('mode = "off"')).toThrow("stages.fail-first.mode");
+    expect(() => at('base = "--all"')).toThrow("stages.fail-first.base: expected a git ref");
   });
 
   it("rejects text that is not TOML", () => {
