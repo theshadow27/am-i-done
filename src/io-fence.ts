@@ -1,6 +1,7 @@
 import childProcess from "node:child_process";
 import dgram from "node:dgram";
 import http from "node:http";
+import https from "node:https";
 import net from "node:net";
 import workerThreads from "node:worker_threads";
 
@@ -24,7 +25,7 @@ type Target = readonly [holder: object, prefix: string, members: readonly string
 
 const CHILD_PROCESS = ["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"];
 
-/** The lowest layer JavaScript can reach: `node:http`, `https`, `tls` and `http2` all go through these. */
+/** The lowest layer JavaScript can reach: `tls`, `http2` and every client go through `net`. */
 export const TARGETS: readonly Target[] = [
   [Bun, "Bun.", ["spawn", "spawnSync", "$", "connect", "listen", "serve", "udpSocket"]],
   [globalThis, "", ["fetch", "WebSocket", "Worker"]],
@@ -32,6 +33,8 @@ export const TARGETS: readonly Target[] = [
   [net.Socket.prototype, "net.Socket.", ["connect"]],
   [net.Server.prototype, "net.Server.", ["listen"]],
   [http.Server.prototype, "http.Server.", ["listen"]],
+  // Its own copy since Bun 1.5, inherited from the one above before that.
+  [https.Server.prototype, "https.Server.", ["listen"]],
   [dgram.Socket.prototype, "dgram.Socket.", ["bind", "connect", "send"]],
   [workerThreads, "worker_threads.", ["Worker"]],
 ];

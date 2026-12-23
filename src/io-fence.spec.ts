@@ -35,6 +35,10 @@ const PROBES: Array<[probe: string, refused: string]> = [
   ['http.get("http://127.0.0.1:1")', "net.Socket.connect"],
   ['https.get("https://127.0.0.1:1")', "net.Socket.connect"],
   ["http.createServer().listen(0)", "http.Server.listen"],
+  ["https.createServer().listen(0)", "https.Server.listen"],
+  ['http2.connect("http://127.0.0.1:1")', "net.Socket.connect"],
+  ["http2.createServer().listen(0)", "net.Server.listen"],
+  ["http2.createSecureServer({}).listen(0)", "net.Server.listen"],
   ['dgram.createSocket("udp4").bind(0)', "dgram.Socket.bind"],
 ];
 
@@ -45,6 +49,7 @@ import * as cp from "node:child_process";
 import { spawn as cpSpawn } from "node:child_process";
 import dgram from "node:dgram";
 import http from "node:http";
+import http2 from "node:http2";
 import https from "node:https";
 import net, { connect } from "node:net";
 import tls from "node:tls";
