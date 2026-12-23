@@ -20,9 +20,9 @@ import { type Ast, type Rule, type TSESTree, walk } from "am-i-done";
  * A trailing marker does not cover the next line. The reason after the colon is required; a bare
  * `// default-ok:` still flags. Deliberately not caught: a default stored in a variable and used
  * later, a default passed to a call that is not a conversion, `?? []` as what a `flatMap` callback's
- * expression body returns (that is how one drops an item, and an empty list adds nothing), `|| false` / `|| []` / `|| ""`,
- * `?? 1` and other non-listed fallbacks, and test files, where a stand-in zero is usually fixture
- * data rather than a reported number.
+ * expression body returns (that is how one drops an item, and an empty list adds nothing),
+ * `|| false` / `|| []` / `|| ""`, `?? 1` and other non-listed fallbacks, and test files, where a
+ * stand-in zero is usually fixture data rather than a reported number.
  */
 const ARITHMETIC: ReadonlySet<string> = new Set(["+", "-", "*", "/", "%", "**"]);
 const COMPOUND_ARITHMETIC: ReadonlySet<string> = new Set(["+=", "-=", "*=", "/=", "%=", "**="]);

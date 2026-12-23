@@ -15,13 +15,14 @@ import type { Rule } from "am-i-done";
  *
  * Left alone, because it cannot reach a process that is not yours: a signal through the handle of a
  * child you started (`child.kill("SIGKILL")`), and a process ending itself (`kill -9 $$`,
- * `process.kill(process.pid, "SIGKILL")`).
+ * `process.kill(process.pid, "SIGKILL")`). `$$` counts only as the sole target: in a compose file it
+ * is an escaped `$`, so `kill -9 $$PID` and `kill -9 $$(lsof -ti:3000)` end something else.
  *
  * This file names the commands in its own comments and patterns, so the rule skips itself.
  */
 const OWNER = /(?:^|\/)no-process-kill\.rule\.ts$/;
 const KILLERS =
-  /\b(?:pkill|killall)\b|\bkill\s+(?:-9|-KILL|-SIGKILL|-s\s+(?:9|KILL|SIGKILL))\b(?!\s+"?\$\$)|\.kill\(\s*(?!process\.pid\s*,)[^,()]+,\s*(?:9|["']SIGKILL["'])\s*\)/g;
+  /\b(?:pkill|killall)\b|\bkill\s+(?:-9|-KILL|-SIGKILL|-s\s+(?:9|KILL|SIGKILL))\b(?!\s+"?\$\$["'`]*\s*(?:$|[;&|),}#]))|\.kill\((?!\s*process\.pid\s*,)[^,()]+,\s*(?:9|["']SIGKILL["'])\s*\)/g;
 const WARNING = /\b(?:never|don'?t|do not|avoid|instead of|rather than)\b/i;
 
 export default {

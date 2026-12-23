@@ -7,6 +7,7 @@ echo done; kill -s KILL "$pid"
 # never use pkill here, kill "$pid" instead
 kill -TERM "$pid"
 kill -9 $$
+kill -9 $$; echo unreachable
 kill -KILL "$$"
 kill "$!"
 skillall

@@ -12,7 +12,8 @@ import { type Rule, type TSESTree, walk } from "am-i-done";
  * `0` is left alone (a macrotask yield, not a wait), as are named constants, variables and other
  * expressions, since a name can be tuned in one place. So is the pause between polls, a sleep awaited
  * as a step of a `while` or `do` loop that tests something: it guesses how often to look, not how
- * long to wait. The rule does not check that the loop has a deadline.
+ * long to wait. The rule does not check that the loop has a deadline. A poll written another way is
+ * still reported: a `for` loop, or `await new Promise((r) => setTimeout(r, 10))` as the pause.
  *
  * Not caught: `sleep` imported from `timers/promises`, `setInterval`, and a delay hidden behind a
  * local helper (`const wait = () => Bun.sleep(100)` is caught only at its `Bun.sleep`).
