@@ -99,7 +99,9 @@ export function buildGraph(root: string): Graph {
   for (const file of files) {
     let specifiers: string[];
     try {
-      specifiers = transpiler.scanImports(readFileSync(join(root, file), "utf8")).map((i) => i.path);
+      // The scanner refuses a `#!` line, which a command's entry point starts with.
+      const code = readFileSync(join(root, file), "utf8").replace(/^#!.*/, "");
+      specifiers = transpiler.scanImports(code).map((i) => i.path);
     } catch {
       unscannable.push(file);
       continue;
