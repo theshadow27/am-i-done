@@ -28,7 +28,8 @@ Nothing is left uncovered or excluded to reach it; if a line cannot be covered, 
   `ast-corpus/`), what names are bound to (`bindings.ts`), import graph (`graph.ts`), parsed-import
   cache (`graph-cache.ts`), fixtures, liveness and the run (`engine.ts`), report.
 - `src/rules/`: built-in rules; `src/rules/fixtures/` their fixtures.
-- `src/fingerprint.ts`: hashing and git, shared by the caches. `src/cache.ts`: the local skip. `src/spec-cache.ts`: the per-spec cache the `test` stage uses. `src/tmp.ts`, `src/tmp-preload.ts`: the temp-file helper. `src/io-fence.ts`,
+- `src/fingerprint.ts`: hashing and git, shared by the caches. `src/cache.ts`: the local skip. `src/spec-cache.ts`: the per-spec cache the `test` stage uses, and
+  `src/spec-inputs.ts` the files a spec loads. `src/tmp.ts`, `src/tmp-preload.ts`: the temp-file helper. `src/io-fence.ts`,
   `src/io-fence-preload.ts`: the unit class's I/O fence.
 - `src/cli/`: the commands; `bin/` the two-line entry points.
 - `src/review/`: the merge gate behind `am-i-done review-status`: what a review comment looks like

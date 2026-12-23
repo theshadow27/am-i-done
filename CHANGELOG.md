@@ -52,10 +52,10 @@ behaviour.
   counted for another in the repository. And in a folder that git ignores, no edit was seen. All of the
   repository now counts, an install above the project too; a project in an ignored folder is not skipped.
   `--no-cache` and CI were not affected.
-- Fixed: with `[cache] specs = true` and done.toml below the repository's top, a change to a file beside the
-  project (another package, the lockfile) did not run the specs that depend on it.
-- Fixed: with `[cache] specs = true`, a change to a file that a spec imports through a link did not run that spec.
-  Where such a link leads to a directory outside the repository, or to an ignored one, every spec now runs.
+- Fixed: with `[cache] specs = true`, in every version that has it, an import of a file the cache does not
+  watch was passed over, so a change there did not run the spec: a file git ignores, one behind a link, in a
+  submodule, or beside a project below its repository's top. Such a spec now runs every time, or, where a link
+  leads to a file of the project, when that file changes. A lockfile above the project counts too.
 - Fixed: a local run could also say "this exact state passed" after an edit in a repository inside this one that
   is no submodule, in a submodule whose changes git is told to ignore, or behind a link. A repository with a link
   to a directory outside it, or to an ignored one, is not skipped any more.

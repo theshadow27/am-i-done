@@ -1,11 +1,12 @@
 import { describe, expect, it } from "bun:test";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 
+import { sha } from "./fingerprint.js";
 import { PLAIN } from "./log.js";
 import { REACT_ACT } from "./output-guard.js";
 import { runStages } from "./runner.js";
-import { localPreloads, measuresCoverage, planSpecs, specHashes } from "./spec-cache.js";
+import { measuresCoverage, planSpecs, preloads, specHashes } from "./spec-cache.js";
 import test from "./stages/builtin/test.stage.js";
 import { BUILTIN_DIR } from "./stages/load.js";
 import { recordingLogger } from "./testing.js";
@@ -34,14 +35,14 @@ function project(files: Record<string, string | null>) {
 
 const env = { PATH: process.env["PATH"] };
 
-describe("localPreloads", () => {
-  it("reads project-local preloads from bunfig.toml, as a string or a list", () => {
+describe("preloads", () => {
+  it("reads bunfig.toml's, as a string or a list", () => {
     using none = project({});
-    expect(localPreloads(none.path)).toEqual([]);
+    expect(preloads(none.path)).toEqual([]);
     using one = project({ "bunfig.toml": '[test]\npreload = "./setup.ts"\n' });
-    expect(localPreloads(one.path)).toEqual(["setup.ts"]);
+    expect(preloads(one.path)).toEqual(["./setup.ts"]);
     using many = project({ "bunfig.toml": '[test]\npreload = ["./a/s.ts", "am-i-done/tmp/preload", 3]\n' });
-    expect(localPreloads(many.path)).toEqual(["a/s.ts"]);
+    expect(preloads(many.path)).toEqual(["./a/s.ts", "am-i-done/tmp/preload"]);
   });
 });
 
@@ -55,43 +56,141 @@ describe("measuresCoverage", () => {
 });
 
 describe("specHashes", () => {
-  it("counts what lies beside a project below the repository's top", () => {
-    using dir = project({ "packages/app/src/a.spec.ts": 'import "../../lib/b";\n', "packages/lib/b.ts": "1;\n" });
-    Bun.spawnSync(["git", "init", "-q"], { cwd: dir.path });
-    const root = join(dir.path, "packages/app");
-    const hash = () => specHashes(root, env).get("src/a.spec.ts");
-    const before = hash();
-    writeFileSync(join(root, "src/other.ts"), "1;\n");
-    expect(hash()).toBe(before);
-    writeFileSync(join(dir.path, "packages/lib/b.ts"), "2;\n");
-    expect(hash()).not.toBe(before);
-    // A repository beside it that git cannot read: no two states are the same.
-    Bun.spawnSync(["git", "init", "-q", "inner"], { cwd: dir.path });
-    writeFileSync(join(dir.path, "inner/.git/config"), "[broken");
-    expect(hash()).not.toBe(hash());
+  it("sees every edit to what a spec loads, or has no hash for it, and leaves the other specs alone", () => {
+    using outside = tmpDir();
+    writeFileSync(join(outside.path, "o.ts"), "1;\n");
+    using dir = project({
+      ".gitignore": "gen/\nnode_modules/\n.am-i-done/\n",
+      "tsconfig.json": '{ "compilerOptions": { "paths": { "@/*": ["./lib/*"], "#gen/*": ["./gen/*"] } } }',
+      "packages/w/package.json": '{ "name": "@w/w", "exports": { "import": "./i.ts", "require": "./r.ts" } }',
+    });
+    const at = (path: string) => join(dir.path, path);
+    type Outcome = "seen" | "always run" | "installed";
+    /** What the spec imports, the file behind it, and what an edit there does to the spec's hash. */
+    const cases: Array<[imported: string, file: string, outcome: Outcome]> = [
+      ['import "../gen/g";', "gen/g.ts", "always run"],
+      ['import "../inner/i";', "inner/i.ts", "always run"],
+      ['import "../sub/s";', "sub/s.ts", "always run"],
+      ['import "./to-gen/g";', "gen/g.ts", "always run"],
+      ['import "./to-inner/i";', "inner/i.ts", "always run"],
+      ['import "./to-sub/s";', "sub/s.ts", "always run"],
+      ['import "./to-outside/o";', join(outside.path, "o.ts"), "always run"],
+      ['import "./to-lib/linked";', "lib/linked.ts", "seen"],
+      ['import "./to-file";', "lib/file.ts", "seen"],
+      ['import "dep";', "node_modules/dep/index.ts", "installed"],
+      ['import "@w/w";', "packages/w/i.ts", "seen"],
+      ['require("@w/w");', "packages/w/r.ts", "seen"],
+      ['import "@/aliased";', "lib/aliased.ts", "seen"],
+      ['import "#gen/g";', "gen/g.ts", "always run"],
+      [`import ${JSON.stringify(at("lib/absolute.ts"))};`, "lib/absolute.ts", "seen"],
+      [`import ${JSON.stringify(at("gen/g.ts"))};`, "gen/g.ts", "always run"],
+      ['await import("../lib/dynamic?fresh");', "lib/dynamic.ts", "seen"],
+      ['await import("../gen/g");', "gen/g.ts", "always run"],
+      ['import "../lib/indirect";', "gen/g.ts", "always run"],
+      ['import "../lib/data.json"; import "node:fs"; import "bun:test";', "lib/data.json", "seen"],
+      // What Bun loads through these, nobody here has read: JSX in a `.js` file stops the scanner.
+      ['import "../lib/jsx.js";', "lib/hidden.ts", "always run"],
+      ['import "../lib/page.html";', "lib/hidden.ts", "always run"],
+      ['import "./gone";', "lib/hidden.ts", "always run"],
+    ];
+    const put = (path: string, text: string) => {
+      mkdirSync(join(isAbsolute(path) ? path : at(path), ".."), { recursive: true });
+      writeFileSync(isAbsolute(path) ? path : at(path), text);
+    };
+    const git = (cwd: string, ...args: string[]) =>
+      Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: at(cwd), env });
+    for (const [, file] of cases) put(file, "1;\n");
+    put("lib/indirect.ts", 'import "../gen/g";\n');
+    put("lib/jsx.js", 'import "./hidden"; export default <a />;\n');
+    put("lib/page.html", '<script src="./hidden.ts"></script>\n');
+    put("node_modules/dep/package.json", '{ "name": "dep", "main": "index.ts" }');
+    mkdirSync(at("node_modules/@w"));
+    for (const [target, link] of [
+      ["../../packages/w", "node_modules/@w/w"],
+      ["../lib", "src/to-lib"],
+      ["../lib/file.ts", "src/to-file.ts"],
+      ["../gen", "src/to-gen"],
+      ["../inner", "src/to-inner"],
+      ["../sub", "src/to-sub"],
+      [outside.path, "src/to-outside"],
+    ] as const)
+      symlinkSync(target, at(link));
+    const specOf = (i: number) => `src/case-${i}.spec.ts`;
+    for (const [i, [imported]] of cases.entries()) put(specOf(i), `${imported}\n`);
+    for (const inner of ["inner", "sub"]) {
+      git(inner, "init", "-q");
+      git(inner, "add", ".");
+      git(inner, "commit", "-qm", "x");
+    }
+    git(".", "init", "-q");
+    git(".", "add", "sub");
+
+    const hashes = () => specHashes(dir.path, env);
+    let before = hashes();
+    expect(hashes()).toEqual(before);
+    // The files no spec may be vouched for change together: that is one read, and touches no other spec.
+    const unseen = cases.filter(([, , outcome]) => outcome === "always run");
+    for (const [, file] of unseen) put(file, "2;\n");
+    const all = cases.map((_, i) => specOf(i));
+    const vouched = all.filter((_, i) => cases[i]?.[2] !== "always run");
+    for (const read of [before, hashes()]) expect(all.filter((spec) => read.has(spec))).toEqual(vouched);
+    expect(hashes()).toEqual(before);
+    for (const [imported, file, outcome] of cases.filter((c) => !unseen.includes(c))) {
+      put(file, "3;\n");
+      const after = hashes();
+      // A package that has one file for `import` and one for `require` counts with both.
+      const source = (path: string) => path.replace(/^packages\/w\/.*/, "@w/w");
+      const loading = all.filter((_, i) => source(cases[i]?.[1] ?? "") === source(file));
+      const changed = [...after.keys()].filter((spec) => after.get(spec) !== before.get(spec));
+      expect([imported, changed.sort()]).toEqual([imported, outcome === "seen" ? loading.sort() : []]);
+      before = after;
+    }
+
+    // A preload is an input of every spec, so one that cannot be seen leaves none with a hash.
+    put("bunfig.toml", '[test]\npreload = ["@w/w"]\n');
+    before = hashes();
+    put("packages/w/i.ts", "2;\n");
+    expect([...hashes()].filter(([spec, hash]) => before.get(spec) === hash)).toEqual([]);
+    put("bunfig.toml", '[test]\npreload = ["./gen/g.ts"]\n');
+    expect(hashes().size).toBe(0);
   });
 
-  it("counts what an import through a link leads to, and vouches for no spec where git cannot see it", () => {
-    using dir = project({ "packages/app/src/a.spec.ts": 'import "../../vendor/b";\n', "lib/b.ts": "1;\n" });
-    using outside = tmpDir();
-    writeFileSync(join(outside.path, "b.ts"), "1;\n");
-    const link = (target: string, path: string) => symlinkSync(target, join(dir.path, path));
-    Bun.spawnSync(["git", "init", "-q"], { cwd: dir.path });
-    link("../lib", "src/inside");
-    const top = () => specHashes(dir.path, env).get("src/a.spec.ts");
-    const below = () => specHashes(join(dir.path, "packages/app"), env).get("src/a.spec.ts");
-    for (const hash of [top, below]) {
-      const before = hash();
-      expect(hash()).toBe(before);
-      writeFileSync(join(dir.path, "lib/b.ts"), `${before};\n`);
-      expect(hash()).not.toBe(before);
-    }
-    link(outside.path, "packages/vendor");
-    for (const hash of [top, below]) {
-      const before = hash();
-      writeFileSync(join(outside.path, "b.ts"), `${before};\n`);
-      expect(hash()).not.toBe(before);
-    }
+  it("does not take a scan an older version wrote for a file without imports", () => {
+    const js = 'import "./gone";\nexport default <a />;\n';
+    using dir = project({ "src/a.ts": null, "src/a.js": js });
+    const files = { "src/a.js": { hash: sha(js), imports: [] } };
+    mkdirSync(join(dir.path, ".am-i-done"));
+    writeFileSync(
+      join(dir.path, ".am-i-done/import-graph.json"),
+      JSON.stringify({ version: 5, bun: Bun.version, files }),
+    );
+    for (const _ of [1, 2]) expect([...specHashes(dir.path, env).keys()]).toEqual(["src/b.spec.ts"]);
+  });
+
+  it("below the repository's top, shares the lockfile above, and has no hash for what lies beside", () => {
+    using dir = project({
+      "bun.lock": "1",
+      "tsconfig.base.json": "{}",
+      "lib/b.ts": "1;\n",
+      "packages/app/src/a.spec.ts": 'import "./own";\n',
+      "packages/app/src/own.ts": "1;\n",
+      "packages/app/src/beside.spec.ts": 'import "../../../lib/b";\n',
+    });
+    const git = (...args: string[]) =>
+      Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: dir.path, env });
+    git("init", "-q");
+    const hashes = () => specHashes(join(dir.path, "packages/app"), env);
+    const before = hashes();
+    expect([...before.keys()]).toEqual(["src/a.spec.ts"]);
+    writeFileSync(join(dir.path, "lib/b.ts"), "2;\n");
+    git("add", ".");
+    git("commit", "-qm", "x");
+    expect(hashes()).toEqual(before);
+    const seen = ["bun.lock", "tsconfig.base.json"].map((name) => {
+      writeFileSync(join(dir.path, name), "2");
+      return hashes().get("src/a.spec.ts");
+    });
+    expect(new Set([before.get("src/a.spec.ts"), ...seen]).size).toBe(3);
   });
 
   it("changes a spec's hash when anything it imports changes, and every spec's when shared inputs do", () => {

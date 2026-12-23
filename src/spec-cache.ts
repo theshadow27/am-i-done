@@ -1,33 +1,33 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { extname, join, relative } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { extname, join } from "node:path";
 
 import { bunfigTest } from "./bunfig-test.js";
-import { linkedState, worktreeState } from "./cache.js";
+import { withParents } from "./cache.js";
 import { discoverSpecs } from "./discover-specs.js";
 import { listFiles } from "./engine/files.js";
 import { openGraphCache } from "./engine/graph-cache.js";
 import { SCRIPT_EXTENSIONS } from "./engine/rule.js";
 import { dotenvLines, envLines, fileHash, gitIn, placeInRepository, sha } from "./fingerprint.js";
+import { specInputs } from "./spec-inputs.js";
 
 /**
  * The per-spec cache: a spec whose inputs are unchanged since it last passed is not run again.
  *
- * A spec's inputs are every project file it imports, transitively (the import graph; data such as
- * `./data.json` included), the same for each project-local test preload, and what every spec
- * shares: Bun's version, the lockfile, `bunfig.toml`, `package.json`, `tsconfig.json`, `done.toml`,
- * every root `.env*` file (Bun loads `.env.test` for tests), the environment, what the repository's
- * links lead to, and what lies beside a project below its repository's top. Where git cannot tell, as
- * for a link to a directory outside the repository, every spec runs.
+ * A spec's inputs are every project file it imports, transitively (data such as `./data.json`
+ * included), the same for each test preload, and what every spec shares: Bun's version, the
+ * lockfile, `bunfig.toml`, `package.json`, `tsconfig*.json` and `done.toml`, here and above the
+ * project in its repository, every root `.env*` file (Bun loads `.env.test` for tests), and the
+ * environment. A spec that imports anything else but a builtin or an installed package has inputs
+ * the cache does not see change, so it is run every time.
  *
- * What it cannot see is a file a spec reads without importing it (a fixture opened with `fs`, a
- * directory it lists), and, without git or inside a submodule, one it imports through a link: change
- * one and the spec is not rerun. That is why the cache is opt-in (`[cache] specs = true`), never used
- * in CI, off for a run given its own arguments, and off when `bunfig.toml` measures coverage, which a
- * subset of the specs cannot meet.
+ * What goes unnoticed is a file a spec loads by other means than an import or `require` of a
+ * literal path: a fixture opened with `fs`, a script it spawns, a path worked out at run time. That
+ * is why the cache is opt-in (`[cache] specs = true`), never used in CI, off for a run given its own
+ * arguments, and off when `bunfig.toml` measures coverage, which a subset of the specs cannot meet.
  */
 
 export const SPEC_CACHE_FILE = "spec-cache.json";
-const SHARED = ["bun.lock", "bunfig.toml", "package.json", "tsconfig.json", "done.toml"];
+const SHARED = ["bun.lock", "bunfig.toml", "package.json", "done.toml"];
 
 const read = (path: string) => (existsSync(path) ? readFileSync(path, "utf8") : "");
 
@@ -37,32 +37,24 @@ export const measuresCoverage = (root: string): boolean => {
   return test.coverage === true || test.coverageThreshold !== undefined;
 };
 
-/** `bunfig.toml`'s `[test] preload` entries that are project files, as relative paths. */
-export function localPreloads(root: string): string[] {
+/** `bunfig.toml`'s `[test] preload` entries, as written. */
+export function preloads(root: string): string[] {
   const preload = bunfigTest(root).preload;
-  const entries = typeof preload === "string" ? [preload] : Array.isArray(preload) ? preload : [];
-  return entries
-    .filter((p): p is string => typeof p === "string" && p.startsWith("."))
-    .map((p) => relative(root, join(root, p)));
+  return [preload].flat().filter((p): p is string => typeof p === "string");
+}
+
+/** What applies to every spec, by content: these files of the project, and of the directories above it that its repository holds. */
+function sharedFiles(root: string): string[] {
+  const place = placeInRepository(gitIn(root));
+  return (place === undefined ? [root] : withParents(place)).flatMap((directory) => {
+    const tsconfigs = readdirSync(directory).filter((name) => /^tsconfig.*\.json$/.test(name));
+    return [...SHARED, ...tsconfigs.sort()].map((name) => `${name}=${fileHash(join(directory, name))}`);
+  });
 }
 
 /**
- * What a spec may import that is not in the import graph, which ends at the project and follows no
- * link: whatever the repository's links lead to and, for a project below the top, the packages beside
- * it and a lockfile above it. All of that, HEAD included, so there a commit runs every spec again.
- */
-function outsideGraph(root: string): string {
-  const git = gitIn(root);
-  const place = placeInRepository(git);
-  if (place === undefined) return "no repository";
-  const states = [linkedState(git, place.top), place.prefix === "" ? "" : worktreeState(git, place.prefix)];
-  // A state git cannot tell matches no other, so every spec runs.
-  return states.includes(undefined) ? crypto.randomUUID() : states.join(" ");
-}
-
-/**
- * Each spec's input hash. A spec git ignores has none: its imports may be ignored too, where a change
- * to them would go unseen, so it is run every time.
+ * Each spec's input hash. A spec has none, and is run every time, if a change to something it loads
+ * could go unseen: git ignores the spec itself, or {@link specInputs} cannot vouch for an import.
  */
 export function specHashes(
   root: string,
@@ -70,39 +62,27 @@ export function specHashes(
   outDir = ".am-i-done",
 ): Map<string, string> {
   const listed = listFiles(root);
-  const specs = new Set(discoverSpecs(root));
-  const paths = listed.filter((p) => SCRIPT_EXTENSIONS.has(extname(p).slice(1)));
-  const cache = openGraphCache(root, outDir, listed);
-  const files = new Map(paths.map((p) => [p, cache.file(p, read(join(root, p)))]));
   const known = new Set(listed);
-  const graph = cache.graph(files, known);
-  cache.save(files);
-  const shared = sha(
-    [
-      `bun=${Bun.version}`,
-      `outside=${outsideGraph(root)}`,
-      ...SHARED.map((name) => `${name}=${fileHash(join(root, name))}`),
-      ...dotenvLines(root),
-      ...envLines(env),
-    ].join("\n"),
-  );
-  const preloads = localPreloads(root).flatMap((p) => [...graph.closure(p)]);
-  const hashes = new Map<string, string>();
-  const hashOf = (p: string): string => {
-    const known = hashes.get(p);
-    if (known !== undefined) return known;
-    const hash = fileHash(join(root, p));
-    hashes.set(p, hash);
+  const cache = openGraphCache(root, outDir, listed);
+  const scripts = listed.filter((p) => SCRIPT_EXTENSIONS.has(extname(p).slice(1)));
+  const files = new Map(scripts.map((p) => [p, cache.file(p, read(join(root, p)))]));
+  const inputs = specInputs(root, files, known);
+  const preloaded = inputs.resolve(preloads(root), root);
+  const shared = [`bun=${Bun.version}`, ...sharedFiles(root), ...dotenvLines(root), ...envLines(env)].join("\n");
+  const contents = new Map<string, string>();
+  const hashOf = (path: string): string => {
+    const hash = contents.get(path) ?? fileHash(join(root, path));
+    contents.set(path, hash);
     return hash;
   };
-  return new Map(
-    paths
-      .filter((p) => specs.has(p))
-      .map((spec) => {
-        const inputs = [...new Set([...graph.closure(spec), ...preloads])].sort();
-        return [spec, sha([shared, ...inputs.map((p) => `${p}=${hashOf(p)}`)].join("\n"))];
-      }),
-  );
+  const hashes = new Map<string, string>();
+  for (const spec of preloaded === undefined ? [] : discoverSpecs(root).filter((s) => files.has(s))) {
+    const closure = inputs.closure([spec, ...(preloaded ?? [])]);
+    if (closure !== undefined)
+      hashes.set(spec, sha([shared, ...[...closure].sort().map((p) => `${p}=${hashOf(p)}`)].join("\n")));
+  }
+  cache.save(files);
+  return hashes;
 }
 
 export interface SpecPlan {
