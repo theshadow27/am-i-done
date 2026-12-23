@@ -7,6 +7,10 @@ behaviour.
 
 - The `am-i-done` script that `init` adds uses `--no-summary`, not `--silent`, so a stale `bun.lock`
   says why it failed.
+- New command `am-i-done review-status <pr>`: whether a pull request may merge. It needs a passing review of
+  the head, the checks in `[review] checks`, no open threads and an up-to-date branch. A review recorded as
+  `NO_VERDICT`, because the reviewer failed, allows nothing and is not a change request.
+- `init --review-gate` installs a workflow that sets the verdict as the `review-status` commit status.
 
 ## 0.12.1 - 2026-12-21
 

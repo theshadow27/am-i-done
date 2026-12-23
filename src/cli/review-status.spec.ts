@@ -218,7 +218,11 @@ describe("the review-status workflow", () => {
   const gate = workflow.parse(Bun.YAML.parse(text));
 
   it("is the one this repository runs, wired to its CI and required checks", async () => {
-    expect(read(".github/workflows/review-status.yml")).toBe(text);
+    // Dependabot updates the actions in .github/workflows/ and not in templates/, so its pull request stops here.
+    const fix = "run: cp .github/workflows/review-status.yml templates/workflows/review-status.yml, and commit it";
+    expect(read(".github/workflows/review-status.yml"), `the template differs; if Dependabot moved a pin, ${fix}`).toBe(
+      text,
+    );
     const own = ci.parse(Bun.YAML.parse(read(".github/workflows/ci.yml")));
     expect(gate.on.workflow_run.workflows).toContain(own.name);
     // One required job, which runs even when the matrix failed and then fails too.
