@@ -352,7 +352,7 @@ describe("a base with symlinks", () => {
     write(root, {
       "a.spec.ts": spec,
       "__snapshots__/a.spec.ts.snap": snapshot,
-      // It passes, so it runs a second time, in a tree checked out again.
+      // It passes, so it runs a second time, in a second tree.
       "linked/b.spec.ts": `${BUN}import { existsSync, writeFileSync } from "node:fs";
 it("b", () => { if (existsSync("loose")) writeFileSync("loose/x", "written"); });\n`,
       "folder/c.spec.ts": `${BUN}it("c", () => {});\n`,
@@ -385,6 +385,34 @@ it("b", () => { if (existsSync("loose")) writeFileSync("loose/x", "written"); })
     const env = { PATH: process.env["PATH"], TMPDIR: link };
     await amIDone(["--ci", "--only", "fail-first"], { cwd: root, env, console: logger, isTTY: false });
     expect(logger.text()).toContain("passes without the change: a.spec.ts:4 a");
+  });
+});
+
+describe("a base test that takes the scratch tree from its repository", () => {
+  it.each([
+    ["removes .git", 'rmSync(".git")'],
+    ["points .git at the developer's repository", 'writeFileSync(".git", `gitdir: ${process.env["VICTIM"]}/.git`)'],
+  ])("leaves the developer's work alone when it %s, with the temp root inside the project", async (_, act) => {
+    const root = repo({ ".gitignore": ".tmp/\n.am-i-done/\n", "work.txt": "committed\n" });
+    write(root, {
+      ".tmp/keep": "",
+      "work.txt": "not committed\n",
+      "notes.txt": "not added\n",
+      // It passes, so it is about to be accused, and that takes a clean tree.
+      "a.spec.ts": `${BUN}import { rmSync, writeFileSync } from "node:fs";\nit("a", () => { ${act}; });\nvoid [rmSync, writeFileSync];\n`,
+      "done.toml": "[stages.fail-first]\nenabled = true\n",
+    });
+    const state = () => [
+      ...["work.txt", "notes.txt", "a.spec.ts", ".git/HEAD"].map((path) => readFileSync(join(root, path), "utf8")),
+      git(root, "status", "--porcelain"),
+      worktrees(root),
+    ];
+    const before = state();
+    const logger = recordingLogger();
+    const env = { PATH: process.env["PATH"], TMPDIR: join(root, ".tmp"), VICTIM: root };
+    await amIDone(["--ci", "--only", "fail-first"], { cwd: root, env, console: logger, isTTY: false });
+    expect(state()).toEqual(before);
+    expect(logger.text()).toContain("passes without the change: a.spec.ts:3 a");
   });
 });
 

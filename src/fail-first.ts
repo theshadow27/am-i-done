@@ -5,9 +5,9 @@ import { type Config, loadConfig } from "./config.js";
 import { chooseParser, parse, type Parser, type TSESTree, walk } from "./engine/ast.js";
 import { gitIn, gitlessEnv } from "./fingerprint.js";
 import { type FileReport, parseJunit, type ReportedCase } from "./junit.js";
-import { ownDirectory, restoreTree, run, scratchTree } from "./scratch-tree.js";
+import { ownDirectory, run, scratchTree } from "./scratch-tree.js";
 import { SPEC } from "./spec-cache.js";
-import { tmpFile, tmpScope } from "./tmp.js";
+import { tmpFile, type TmpScope, tmpScope } from "./tmp.js";
 import type { StageOptions, StageResult } from "./types.js";
 
 /**
@@ -417,20 +417,34 @@ async function withoutNewSnapshots(
   return { ...report, cases };
 }
 
-/** Judge every case the change adds, in a tree of `commit` that is gone when this returns. */
+/** The commit's own project, checked out with its dependencies, for as long as `scope` lasts. */
+async function baseProject(
+  scope: TmpScope,
+  commit: string,
+  prefix: string,
+  options: FailFirstOptions,
+): Promise<{ tree: string; project: string }> {
+  const { root, signal } = options;
+  const tree = await scratchTree(scope, root, commit, signal);
+  const project = join(tree, prefix);
+  ownDirectory(tree, project);
+  refuseOwnReport(project, " on the base");
+  await install(tree, project, options);
+  return { tree, project };
+}
+
+/** Judge every case the change adds, in trees of `commit` that are gone when this returns. */
 async function runOnBase(
   options: FailFirstOptions,
   commit: string,
   specs: readonly ChangedSpec[],
   here: ReadonlyMap<string, FileReport>,
 ): Promise<{ verdicts: Verdict[] }> {
-  const { root, signal } = options;
+  const { root } = options;
   await using scope = tmpScope();
-  const tree = await scratchTree(scope, root, commit, signal);
-  const project = join(tree, gitIn(root).run(["rev-parse", "--show-prefix"]) ?? "");
-  ownDirectory(tree, project);
-  refuseOwnReport(project, " on the base");
-  await install(tree, project, options);
+  // Asked once, before any of the base's code has run: that code shares the repository's config.
+  const prefix = gitIn(root).run(["rev-parse", "--show-prefix"]) ?? "";
+  const { tree, project } = await baseProject(scope, commit, prefix, options);
   const old = specs.flatMap((s) => s.before ?? []);
   const present = old.filter((path) => existsSync(join(project, path)));
   const before = await listCases(project, present, "named", options);
@@ -440,6 +454,7 @@ async function runOnBase(
   copySpecs(root, tree, project, specs);
 
   const verdicts: Verdict[] = [];
+  const accused: Array<{ path: string; judged: ReportedCase[]; there: FileReport }> = [];
   for (const spec of specs) {
     const was = spec.before === undefined ? undefined : before.get(spec.before);
     const { added, unknown } = addedCases(spec.path, here.get(spec.path) as FileReport, was);
@@ -453,15 +468,15 @@ async function runOnBase(
     // One file at a time: without the change one may end the whole process, and its report with it.
     const there = (await bunTestFile(project, spec.path, "named", [], options)) ?? { cases: [] };
     const found = judge(spec.path, judged, there);
-    if (!found.some((v) => v.outcome === "passed")) {
-      verdicts.push(...found);
-      continue;
-    }
-    // The first run may have written the very snapshots the second is to miss.
-    await restoreTree(tree, commit, signal);
-    ownDirectory(tree, project);
-    copySpecs(root, tree, project, specs);
-    verdicts.push(...judge(spec.path, judged, await withoutNewSnapshots(there, project, spec.path, options)));
+    if (found.some((v) => v.outcome === "passed")) accused.push({ path: spec.path, judged, there });
+    else verdicts.push(...found);
+  }
+  if (accused.length === 0) return { verdicts };
+  // Another tree, for the first may hold the very snapshots these runs are to miss.
+  const clean = await baseProject(scope, commit, prefix, options);
+  copySpecs(root, clean.tree, clean.project, specs);
+  for (const { path, judged, there } of accused) {
+    verdicts.push(...judge(path, judged, await withoutNewSnapshots(there, clean.project, path, options)));
   }
   return { verdicts };
 }
