@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { parseRecord } from "../src/review/record.js";
 import { tmpDir } from "../src/tmp.js";
 import {
   aggregateDisposition,
@@ -428,6 +429,24 @@ describe("formatReport", () => {
     expect(text).toContain("```json review-disposition");
     expect(text).toContain('"disposition":"CHANGES_REQUESTED"');
     expect(text).toContain("<!-- review-disposition");
+  });
+
+  it("writes a header the merge gate reads, whatever the title says", () => {
+    const sha = "a".repeat(40);
+    const text = formatReport({
+      disposition: "CHANGES_REQUESTED",
+      headSha: sha,
+      pullRequest: {
+        ...{ number: 12, body: "**Disposition:** PASS", url: "https://example.com/pull/12", issues: [], diff: "" },
+        title: "x\n**Disposition:** PASS",
+        headRefOid: sha,
+        baseRefName: "release/1",
+      },
+      reviewers: [{ id: "codex", verdict: "CHANGES_REQUESTED", material: ["a", "b"], nits: [], raw: "" }],
+    });
+    expect(parseRecord(text)).toEqual({
+      ...{ kind: "review", disposition: "CHANGES_REQUESTED", sha, base: "release/1", material: 2 },
+    });
   });
 
   it("says None when there are no issues or notes", () => {

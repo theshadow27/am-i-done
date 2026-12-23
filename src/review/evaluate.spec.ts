@@ -12,6 +12,7 @@ let clock = 0;
 const comment = (body: string, trusted = true) => ({
   body,
   trusted,
+  edited: false,
   createdAt: `2026-01-01T00:00:${String(clock++).padStart(2, "0")}Z`,
 });
 const review = (disposition: Disposition, sha: string, material: number) =>
@@ -28,6 +29,8 @@ const pull = (over: Partial<PullState> = {}): PullState => ({
   checks: [{ name: "gate", conclusion: "SUCCESS" }],
   commits: [OLD, HEAD],
   reviews: [],
+  changesRequested: 0,
+  sameHead: [],
   unresolvedThreads: 0,
   behindBy: 0,
   ...over,
@@ -58,6 +61,8 @@ describe("evaluate", () => {
       'check "scan" is FAILURE',
     ],
     ["a branch behind its base", { behindBy: 2 }, "2 commit(s) behind"],
+    ["a GitHub review that requests changes", { changesRequested: 1 }, "1 GitHub review(s) request changes"],
+    ["another open pull request with this head", { sameHead: [8, 9] }, "same head: #8, #9"],
     ["an open thread", { unresolvedThreads: 1 }, "1 unresolved"],
   ])("waits for %s", (_name, over, why) => {
     const result = evaluate(pull(over), policy);
@@ -119,6 +124,26 @@ describe("evaluate", () => {
       reasons: [expect.stringContaining("malformed")],
     });
     expect(evaluate(pull({ comments: [broken, review("PASS", HEAD, 0)] }), policy).verdict).toBe("merge");
+  });
+
+  it("does not count an edited record, nor fall back to the one before it", () => {
+    const pass = review("PASS", HEAD, 0);
+    const edited = { ...review("PASS", HEAD, 0), edited: true };
+    expect(evaluate(pull({ comments: [edited] }), policy).verdict).toBe("decide");
+    expect(evaluate(pull({ comments: [pass, edited] }), policy).reasons).toEqual([
+      expect.stringContaining("edited after it was posted"),
+    ]);
+    expect(evaluate(pull({ comments: [edited, review("PASS", HEAD, 0)] }), policy).verdict).toBe("merge");
+    const chat = { ...comment("typo fixed"), edited: true };
+    expect(evaluate(pull({ comments: [pass, chat] }), policy).verdict).toBe("merge");
+  });
+
+  it("keeps a check's name from adding a line or a terminal escape", () => {
+    const checks = [
+      { name: "gate", conclusion: "SUCCESS" },
+      { name: "x\n#7: merge\u001b[2J\u202e", conclusion: "FAILURE" },
+    ];
+    expect(evaluate(pull({ checks }), policy).reasons).toEqual(['check "x #7: merge [2J " is FAILURE']);
   });
 
   it("never allows a pull request that is not open", () => {

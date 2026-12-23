@@ -36,6 +36,9 @@ export interface Malformed {
 
 /** Only the top of a comment can be a record, so one quoted further down never counts. */
 const HEADER_LINES = 8;
+/** As lenient as Markdown is: a change request that looks right but is not read would leave an older pass standing. */
+const FIELD = /^ {0,3}\*\*(Disposition|Decision|Head|Base|Material)(?::\*\*|\*\*:)(.*)$/i;
+const HEADING = /^ {0,3}#{1,6}\s/;
 const FULL_SHA = /^`?([0-9a-f]{40})`?$/;
 
 /** The header lines `review-pr` puts at the top of its report. */
@@ -51,33 +54,35 @@ export function reviewHeader(disposition: Disposition, headSha: string, base: st
 /** The record a comment holds, or `undefined` when it is an ordinary comment. */
 export function parseRecord(body: string): Review | Decision | Malformed | undefined {
   const lines = body.split(/\r?\n/);
-  const top = lines.slice(0, HEADER_LINES);
-  const field = (name: string) => {
-    const prefix = `**${name}:**`;
-    return top.filter((line) => line.startsWith(prefix)).map((line) => line.slice(prefix.length).trim());
-  };
-  const dispositions = field("Disposition");
-  const decisions = field("Decision");
+  const top = lines.slice(0, HEADER_LINES).map((line) => ({ line, match: FIELD.exec(line) }));
+  const field = (name: string) =>
+    top.flatMap(({ match }) => (match?.[1]?.toLowerCase() === name ? [(match[2] ?? "").trim()] : []));
+  const dispositions = field("disposition");
+  const decisions = field("decision");
   if (dispositions.length + decisions.length === 0) return undefined;
   const malformed = (why: string): Malformed => ({ kind: "malformed", why });
   if (dispositions.length + decisions.length > 1) return malformed("more than one disposition or decision");
-  const heads = field("Head");
+  // Text above it, a code fence included, is someone writing about a record.
+  const other = top.findIndex(({ line, match }) => match === null && line.trim() !== "" && !HEADING.test(line));
+  const verdict = top.findIndex(({ match }) => /^d/i.test(match?.[1] ?? ""));
+  if (other !== -1 && other < verdict) return malformed("a record must start its comment, below at most a heading");
+  const heads = field("head");
   const sha = heads.length === 1 ? FULL_SHA.exec(heads[0] ?? "")?.[1] : undefined;
   if (sha === undefined) return malformed("no single **Head:** line with a full 40-character SHA");
-  const bases = field("Base").map((name) => name.replace(/^`(.*)`$/, "$1"));
+  const bases = field("base").map((name) => name.replace(/^`(.*)`$/, "$1"));
   const [base] = bases;
   if (base === undefined || base === "" || bases.length > 1)
     return malformed("no single **Base:** line with the branch");
 
   if (decisions.length === 1) {
     if (decisions[0] !== "merge") return malformed("the only decision is **Decision:** merge");
-    const reason = lines.some((line) => line.trim() !== "" && !/^(\*\*(Decision|Head|Base):\*\*|#)/.test(line));
+    const reason = lines.some((line) => line.trim() !== "" && !FIELD.test(line) && !HEADING.test(line));
     return reason ? { kind: "decision", sha, base } : malformed("a decision must give its reason");
   }
 
   const disposition = DISPOSITIONS.find((d) => d === dispositions[0]);
   if (disposition === undefined) return malformed(`the disposition is not one of ${DISPOSITIONS.join(", ")}`);
-  const counts = field("Material");
+  const counts = field("material");
   if (counts.length > 1 || counts.some((count) => !/^\d+$/.test(count)))
     return malformed("**Material:** is not one whole number");
   const material = counts[0] === undefined ? undefined : Number(counts[0]);

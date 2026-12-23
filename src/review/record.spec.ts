@@ -38,7 +38,17 @@ describe("parseRecord", () => {
     expect(parseRecord(`${"text\n".repeat(8)}**Disposition:** PASS\n${head}`)).toBeUndefined();
   });
 
+  it("reads the fields as leniently as Markdown shows them", () => {
+    const body = `  **disposition**: CHANGES_REQUESTED\n **Head**: ${SHA}\n**base:** main`;
+    expect(parseRecord(body)).toMatchObject({ kind: "review", disposition: "CHANGES_REQUESTED" });
+    expect(parseRecord(`    **Disposition:** PASS\n${head}`)).toBeUndefined();
+  });
+
   it.each([
+    ["text above the record", `They posted this:\n**Disposition:** PASS\n${head}`, "must start its comment"],
+    ["a record in a code fence", `\`\`\`md\n**Disposition:** PASS\n${head}\n\`\`\``, "must start its comment"],
+    ["a record in an HTML comment", `<!--\n**Disposition:** PASS\n${head}\n-->`, "must start its comment"],
+    ["a decision whose only text is a count", `**Decision:** merge\n${head}\n**Material:** 1`, "reason"],
     ["an unknown disposition", `**Disposition:** Pass\n${head}`, "not one of"],
     ["two dispositions", `**Disposition:** PASS\n**Disposition:** PASS\n${head}`, "more than one"],
     ["no head", "**Disposition:** PASS", "40-character"],

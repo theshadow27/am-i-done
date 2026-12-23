@@ -16,25 +16,29 @@ import { reviewStatus } from "./review-status.js";
 const HEAD = "2".repeat(40);
 const ROOT = join(import.meta.dir, "..", "..");
 
+const run = (name: string, conclusion: string) => ({
+  ...{ __typename: "CheckRun", name, conclusion, status: "COMPLETED", workflowName: "ci" },
+  startedAt: "2026-01-01T00:00:00Z",
+});
 const view = (over: Record<string, unknown> = {}) => ({
   headRefOid: HEAD,
   baseRefName: "main",
   state: "OPEN",
   isDraft: false,
-  comments: [
-    {
-      body: reviewHeader("PASS", HEAD, "main", 0).join("\n"),
-      author: { login: "owner" },
-      createdAt: "2026-01-01T00:00:00Z",
-    },
-  ],
-  statusCheckRollup: [{ __typename: "CheckRun", name: "gate", conclusion: "SUCCESS", workflowName: "ci" }],
+  statusCheckRollup: [run("gate", "SUCCESS")],
   commits: [{ oid: HEAD }],
-  reviews: [],
   ...over,
 });
-const THREADS =
-  '{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}}';
+const page = (...nodes: unknown[]) =>
+  JSON.stringify({
+    data: { repository: { pullRequest: { items: { pageInfo: { hasNextPage: false, endCursor: null }, nodes } } } },
+  });
+const PASS = {
+  body: reviewHeader("PASS", HEAD, "main", 0).join("\n"),
+  createdAt: "2026-01-01T00:00:00Z",
+  lastEditedAt: null,
+  author: { __typename: "User", login: "owner" },
+};
 
 /** A project with a stand-in `gh` on its PATH that answers from files and prints a hint on stderr. */
 function project(reply: unknown = view(), toml = '[review]\nchecks = ["gate"]\n') {
@@ -43,7 +47,8 @@ function project(reply: unknown = view(), toml = '[review]\nchecks = ["gate"]\n'
   mkdirSync(bin);
   writeFileSync(join(dir.path, "done.toml"), toml);
   writeFileSync(join(dir.path, "view.json"), JSON.stringify(reply));
-  writeFileSync(join(dir.path, "threads.json"), THREADS);
+  writeFileSync(join(dir.path, "empty.json"), page());
+  writeFileSync(join(dir.path, "comments.json"), page(PASS));
   const script = `#!/bin/sh
 echo "hint: not part of the reply" >&2
 echo "$*" >> calls.txt
@@ -51,7 +56,8 @@ case "$1 $2" in
   "repo view") echo example/current ;;
   "pr view") if [ -f fail.txt ]; then cat fail.txt >&2; exit 4; fi; cat view.json ;;
   *permission) echo '{"permission":"admin"}' ;;
-  "api graphql") cat threads.json ;;
+  "api graphql") case "$*" in *items:comments*) cat comments.json ;; *) cat empty.json ;; esac ;;
+  "api --paginate") echo 7 ;;
   *) echo '{"behind_by":0}' ;;
 esac
 `;
@@ -147,10 +153,7 @@ describe("am-i-done review-status", () => {
       const name = `x\nstate=success\n${"y".repeat(200)}`;
       using p = inActions(
         view({
-          statusCheckRollup: [
-            { __typename: "CheckRun", name: "gate", conclusion: "SUCCESS" },
-            { __typename: "CheckRun", name, conclusion: "FAILURE" },
-          ],
+          statusCheckRollup: [run("gate", "SUCCESS"), run(name, "FAILURE")],
         }),
       );
       await reviewStatus(["7", "--actions"], p.io);
@@ -204,7 +207,7 @@ describe("the review-status workflow", () => {
   it("is the one this repository runs, wired to its CI and required checks", async () => {
     expect(read(".github/workflows/review-status.yml")).toBe(text);
     const own = ci.parse(Bun.YAML.parse(read(".github/workflows/ci.yml")));
-    expect(gate.on.workflow_run.workflows).toEqual([own.name]);
+    expect(gate.on.workflow_run.workflows).toContain(own.name);
     // One required job, which runs even when the matrix failed and then fails too.
     const { all, ...others } = own.jobs;
     expect((await loadConfig(ROOT)).review.checks).toEqual([all?.name ?? ""]);
@@ -242,6 +245,61 @@ describe("the review-status workflow", () => {
       { ref: "${{ github.event.repository.default_branch }}", "persist-credentials": false },
     ]);
     expect(gate.jobs["post"]?.if).toContain("!cancelled()");
+  });
+});
+
+describe("the review-status workflow's scripts", () => {
+  const gate = workflow.parse(Bun.YAML.parse(read("templates/workflows/review-status.yml")));
+
+  /** Runs a job's script with a `gh` that does what `gh` says, and a `sleep` that does not wait. */
+  async function script(job: string, gh: string, env: Record<string, string>) {
+    using dir = tmpDir();
+    const tool = (name: string, body: string) =>
+      writeFileSync(join(dir.path, name), `#!/bin/bash\necho "${name} $*" >> calls.txt\n${body}\n`, { mode: 0o755 });
+    tool("gh", gh);
+    tool("sleep", "");
+    const child = Bun.spawn(["bash", "-c", gate.jobs[job]?.steps.at(-1)?.run ?? "exit 99"], {
+      cwd: dir.path,
+      env: { PATH: `${dir.path}:/usr/bin:/bin`, GH_REPO: "example/repo", GITHUB_OUTPUT: "output", ...env },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const code = await child.exited;
+    const text = (name: string) => {
+      const path = join(dir.path, name);
+      return existsSync(path) ? readFileSync(path, "utf8") : "";
+    };
+    return { code, calls: text("calls.txt"), output: text("output") };
+  }
+
+  it("resolve tries again when the head cannot be read, and then fails", async () => {
+    const once = `[ -f tried ] && echo ${HEAD} && exit 0; touch tried; exit 1`;
+    const second = await script("resolve", once, { PR: "7" });
+    expect(second).toMatchObject({ code: 0, output: `number=7\nsha=${HEAD}\n` });
+    const never = await script("resolve", "exit 1", { PR: "7" });
+    expect(never).toMatchObject({ code: 1, output: "" });
+    expect(never.calls.match(/^gh /gm)).toHaveLength(3);
+    expect(await script("resolve", "exit 1", { PR: "7; id" })).toEqual({ code: 0, calls: "", output: "" });
+  });
+
+  it("refresh starts every pull request it can, and fails if one could not be started", async () => {
+    const gh = 'case "$*" in api*) printf "7\\n8\\n9\\n" ;; *pr=8) exit 1 ;; esac';
+    const { code, calls } = await script("refresh", gh, { SHA: "" });
+    expect(code).toBe(1);
+    expect(calls.match(/pr=\d/g)).toEqual(["pr=7", "pr=8", "pr=9"]);
+  });
+
+  it("post sets error when there is no verdict, and never on something that is not a commit", async () => {
+    const none = await script("post", "", { SHA: HEAD, STATE: "", DESCRIPTION: "", TARGET_URL: "x" });
+    expect(none.calls).toContain("state=error");
+    const bad = await script("post", "", { SHA: "main", STATE: "success", DESCRIPTION: "", TARGET_URL: "x" });
+    expect(bad).toMatchObject({ code: 1, calls: "" });
+  });
+
+  it("no script holds a value from the event", () => {
+    const scripts = Object.values(gate.jobs).flatMap((job) => job.steps.flatMap((s) => s.run ?? []));
+    expect(scripts.length).toBeGreaterThan(4);
+    for (const text of scripts) expect(text).not.toContain("${{");
   });
 });
 

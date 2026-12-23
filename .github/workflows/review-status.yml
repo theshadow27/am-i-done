@@ -9,7 +9,8 @@ name: Review status
 # It fails closed: `mark` sets the head to pending first, so an earlier success does not stand while it is
 # re-evaluated, or when that fails.
 #
-# No workflow event fires when a review thread is resolved. The next event below re-evaluates, or:
+# No workflow event fires when a review thread is resolved or reopened, and a fork's review events cannot set a status:
+# also require conversation resolution on the branch. The next event below re-evaluates, or:
 #   gh workflow run review-status.yml -f pr=<number>
 
 on:
@@ -28,7 +29,9 @@ on:
     types: [created, edited, deleted]
   # A CI run starting (a rerun included) makes the head pending; its completion is evaluated.
   workflow_run:
-    workflows: [ci] # the name of the workflow whose checks done.toml requires
+    # The workflow whose checks done.toml requires, and any other that reports on pull requests: the verdict waits for
+    # every check, and one that finishes after the last event here leaves it pending. A name you do not have is ignored.
+    workflows: [ci, CodeQL]
     types: [requested, in_progress, completed] # a rerun starts at in_progress
   # Every open pull request is behind once this branch moves.
   push:
@@ -81,7 +84,12 @@ jobs:
             echo "::notice::This event names no pull request of this repository; nothing to evaluate."
             exit 0
           fi
-          sha=$(gh api "repos/$GH_REPO/pulls/$PR" --jq .head.sha)
+          # Without the head nothing can be marked, and an earlier success would stand: try again before giving up.
+          for wait in 2 10 0; do
+            sha=$(gh api "repos/$GH_REPO/pulls/$PR" --jq .head.sha) && break
+            sha=""
+            sleep "$wait"
+          done
           if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::Could not read the head SHA of PR $PR."
             exit 1
@@ -108,7 +116,10 @@ jobs:
           set -euo pipefail
           prs=$(gh api --paginate "repos/$GH_REPO/pulls?state=open&per_page=100" \
             --jq '.[] | select(env.SHA == "" or .head.sha == env.SHA) | .number')
-          for pr in $prs; do gh workflow run review-status.yml -f pr="$pr"; done
+          # One that cannot be started must not keep the rest on a stale verdict.
+          failed=0
+          for pr in $prs; do gh workflow run review-status.yml -f pr="$pr" || failed=1; done
+          exit "$failed"
 
   mark:
     needs: resolve

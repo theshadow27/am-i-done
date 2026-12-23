@@ -15,9 +15,10 @@ const check = z
     z.object({
       __typename: z.literal("CheckRun"),
       name: z.string(),
+      status: z.string(),
       conclusion: z.string(),
       workflowName: z.string().optional(),
-      completedAt: z.string().optional(),
+      startedAt: z.string(),
     }),
     z.object({ __typename: z.literal("StatusContext"), context: z.string(), state: z.string() }),
   ])
@@ -25,10 +26,10 @@ const check = z
     c.__typename === "CheckRun"
       ? {
           name: c.name,
-          conclusion: c.conclusion,
+          conclusion: c.status === "COMPLETED" ? c.conclusion : "",
           own: c.workflowName === WORKFLOW,
           workflow: c.workflowName ?? "",
-          at: c.completedAt ?? "",
+          at: c.startedAt,
         }
       : {
           name: c.context,
@@ -44,53 +45,42 @@ const view = z.object({
   baseRefName: z.string().min(1),
   state: z.string(),
   isDraft: z.boolean(),
-  comments: z.array(
-    z.object({ body: z.string(), author: z.object({ login: z.string() }).nullable(), createdAt: z.string() }),
-  ),
   statusCheckRollup: z.array(check).nullable(),
   commits: z.array(z.object({ oid: z.string() })),
-  reviews: z.array(
-    z.object({ author: z.object({ login: z.string() }).nullable(), commit: z.object({ oid: z.string() }).nullable() }),
-  ),
 });
 
-const threads = z.object({
-  data: z.object({
-    repository: z.object({
-      pullRequest: z.object({
-        reviewThreads: z.object({
-          pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }),
-          nodes: z.array(z.object({ isResolved: z.boolean() })),
-        }),
-      }),
-    }),
-  }),
-});
-
-const THREADS =
-  "query($owner:String!,$name:String!,$pr:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$pr){reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{isResolved}}}}}";
+/** `gh pr view` leaves out whether an author is an app, whose name a person may have too, and edits. */
+const author = z.object({ __typename: z.string(), login: z.string() }).nullable();
+const thread = z.object({ isResolved: z.boolean() });
+const comment = z.object({ body: z.string(), createdAt: z.string(), lastEditedAt: z.string().nullable(), author });
+const review = z.object({ state: z.string(), author, commit: z.object({ oid: z.string() }).nullable() });
 
 /** Everything the verdict needs. Throws when any of it cannot be read: unread is never a pass. */
 export async function readPull(gh: Gh, repo: string, pr: number): Promise<PullState> {
   const fields = Object.keys(view.shape).join(",");
-  const [pull, unresolvedThreads] = await Promise.all([
+  const [pull, threads, comments, reviews] = await Promise.all([
     gh(["pr", "view", String(pr), "--repo", repo, "--json", fields]).then((text) => parse("gh pr view", view, text)),
-    unresolved(gh, repo, pr),
+    connection(gh, repo, pr, "reviewThreads", "isResolved", thread),
+    connection(gh, repo, pr, "comments", "body createdAt lastEditedAt author{__typename login}", comment),
+    connection(gh, repo, pr, "reviews", "state author{__typename login} commit{oid}", review),
   ]);
-  const compare = await gh([
-    "api",
-    `repos/${repo}/compare/${encodeURIComponent(pull.baseRefName)}...${pull.headRefOid}`,
+  const [compare, sameHead] = await Promise.all([
+    // refs/heads: a tag may have the branch's name.
+    gh(["api", `repos/${repo}/compare/${encodeURIComponent(`refs/heads/${pull.baseRefName}`)}...${pull.headRefOid}`]),
+    othersWithHead(gh, repo, pr, pull.headRefOid),
   ]);
-  const records = pull.comments.filter((c) => parseRecord(c.body) !== undefined);
-  const writers = await canWrite(gh, repo, new Set(records.flatMap((c) => c.author?.login || [])));
+  const requesters = requestingChanges(reviews);
+  const records = comments.filter((c) => parseRecord(c.body) !== undefined);
+  const writers = await canWrite(gh, repo, new Set([...records.flatMap((c) => person(c.author)), ...requesters]));
   return {
     headSha: pull.headRefOid,
     base: pull.baseRefName,
     open: pull.state === "OPEN",
     draft: pull.isDraft,
-    comments: pull.comments.map((c) => ({
+    comments: comments.map((c) => ({
       body: c.body,
-      trusted: writers.has(c.author?.login ?? ""),
+      trusted: person(c.author).some((login) => writers.has(login)),
+      edited: c.lastEditedAt !== null,
       createdAt: c.createdAt,
     })),
     checks: latest((pull.statusCheckRollup ?? []).filter((c) => !c.own)).map(({ name, conclusion }) => ({
@@ -98,15 +88,42 @@ export async function readPull(gh: Gh, repo: string, pr: number): Promise<PullSt
       conclusion,
     })),
     commits: pull.commits.map((c) => c.oid),
-    reviews: pull.reviews.map((r) => ({ login: r.author?.login ?? "", sha: r.commit?.oid ?? "" })),
-    unresolvedThreads,
+    reviews: reviews.flatMap((r) =>
+      r.author?.__typename === "Bot" && r.state !== "DISMISSED"
+        ? [{ login: r.author.login, sha: r.commit?.oid ?? "" }]
+        : [],
+    ),
+    changesRequested: requesters.filter((login) => writers.has(login)).length,
+    sameHead,
+    unresolvedThreads: threads.filter((t) => !t.isResolved).length,
     behindBy: parse("gh api compare", z.object({ behind_by: z.number() }), compare).behind_by,
   };
 }
 
+const person = (who: z.infer<typeof author>) => (who?.__typename === "User" ? [who.login] : []);
+
+/** People whose last review that took a side requests changes. A later plain comment does not withdraw it. */
+function requestingChanges(reviews: readonly z.infer<typeof review>[]): string[] {
+  const stands = new Map<string, string>();
+  for (const r of reviews)
+    for (const login of person(r.author))
+      if (["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(r.state)) stands.set(login, r.state);
+  return [...stands].flatMap(([login, state]) => (state === "CHANGES_REQUESTED" ? [login] : []));
+}
+
+async function othersWithHead(gh: Gh, repo: string, pr: number, sha: string): Promise<number[]> {
+  const text = await gh([
+    ...["api", "--paginate", `repos/${repo}/pulls?state=open&per_page=100`],
+    ...["--jq", `.[] | select(.head.sha == "${sha}") | .number`],
+  ]);
+  const numbers = text.split("\n").filter((line) => line !== "");
+  if (numbers.some((n) => !/^\d+$/.test(n))) throw new Error("open pull requests: unexpected reply");
+  return numbers.map(Number).filter((n) => n !== pr);
+}
+
 /**
- * The newest run of each check: a commit keeps the failed run that a later one replaced. One still
- * running is newer than any that finished.
+ * The newest run of each check: a commit keeps the failed run that a later one replaced. By
+ * start, not finish: an old run may finish last. One still running is newer than any that finished.
  */
 function latest<T extends { name: string; workflow: string; conclusion: string; at: string }>(checks: T[]): T[] {
   const newest = new Map<string, T>();
@@ -128,7 +145,7 @@ async function canWrite(gh: Gh, repo: string, logins: ReadonlySet<string>): Prom
     [...logins].map(async (login) => {
       const text = await gh(["api", `repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`]).catch(
         (error: Error) => {
-          if (error.message.includes("HTTP 404")) return '{"permission":"none"}'; // an app, not a person
+          if (error.message.includes("HTTP 404")) return '{"permission":"none"}'; // the account is gone
           throw error;
         },
       );
@@ -139,21 +156,38 @@ async function canWrite(gh: Gh, repo: string, logins: ReadonlySet<string>): Prom
   return new Set(found.flat());
 }
 
-async function unresolved(gh: Gh, repo: string, pr: number): Promise<number> {
+/** Every node of one of the pull request's lists, over all its pages. */
+async function connection<T extends z.ZodType>(
+  gh: Gh,
+  repo: string,
+  pr: number,
+  field: string,
+  selection: string,
+  node: T,
+): Promise<z.output<T>[]> {
+  const list = z.object({
+    pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }),
+    nodes: z.array(node),
+  });
+  const shape = z.object({
+    data: z.object({ repository: z.object({ pullRequest: z.object({ items: list }) }) }),
+  });
+  const query = `query($owner:String!,$name:String!,$pr:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$pr){items:${field}(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{${selection}}}}}}`;
   const [owner, name] = repo.split("/");
-  let count = 0;
+  const all: z.output<T>[] = [];
   let after: string | null = null;
   do {
     const page: string[] = after === null ? [] : ["-f", `after=${after}`];
     const text = await gh([
-      ...["api", "graphql", "-f", `query=${THREADS}`],
+      ...["api", "graphql", "-f", `query=${query}`],
       ...["-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `pr=${pr}`, ...page],
     ]);
-    const { nodes, pageInfo } = parse("review threads", threads, text).data.repository.pullRequest.reviewThreads;
-    count += nodes.filter((n) => !n.isResolved).length;
+    const { nodes, pageInfo } = parse(field, shape, text).data.repository.pullRequest.items;
+    all.push(...nodes);
+    if (pageInfo.hasNextPage && pageInfo.endCursor === null) throw new Error(`${field}: a page is missing`);
     after = pageInfo.hasNextPage ? pageInfo.endCursor : null;
   } while (after !== null);
-  return count;
+  return all;
 }
 
 /** Names the fields that did not fit, never their values: this ends up in a public log. */

@@ -7,12 +7,17 @@ export interface PullState {
   open: boolean;
   draft: boolean;
   /** `trusted`: written by someone who can write to the repository. Anyone can comment on a public one. */
-  comments: { body: string; trusted: boolean; createdAt: string }[];
+  comments: { body: string; trusted: boolean; edited: boolean; createdAt: string }[];
   /** Checks on the head, without the gate's own. `conclusion` is empty while one is running. */
   checks: { name: string; conclusion: string }[];
   /** Oldest first. GitHub may leave out the newest of a very long list. */
   commits: string[];
+  /** By bots. */
   reviews: { login: string; sha: string }[];
+  /** People who can write and whose own GitHub review still requests changes. */
+  changesRequested: number;
+  /** Other open pull requests with this head. */
+  sameHead: number[];
   unresolvedThreads: number;
   behindBy: number;
 }
@@ -35,6 +40,8 @@ export interface Evaluation {
 }
 
 const PASSING = new Set(["SUCCESS", "SKIPPED", "NEUTRAL"]);
+/** A pull request can choose a check's name: it must not add a line, or a terminal escape, to the reasons. */
+const quote = (name: string) => `"${name.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ")}"`;
 const short = (sha: string) => sha.slice(0, 7);
 
 export function evaluate(pull: PullState, policy: ReviewPolicy): Evaluation {
@@ -64,9 +71,14 @@ function records(pull: PullState) {
   const malformed: string[] = [];
   let last: Review | Decision | undefined;
   const trusted = pull.comments.filter((c) => c.trusted).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  for (const { body } of trusted) {
+  for (const { body, edited } of trusted) {
     const record = parseRecord(body);
     if (record === undefined) continue;
+    // Others can edit a comment, an app among them, and it still shows its author's name.
+    if (edited) {
+      malformed.push("it was edited after it was posted; post a new one");
+      continue;
+    }
     if (record.kind === "malformed") {
       malformed.push(record.why);
       continue;
@@ -94,16 +106,21 @@ function conditions(pull: PullState, policy: ReviewPolicy): string[] {
   if (pull.draft) reasons.push("the pull request is a draft");
   for (const name of policy.checks) {
     const runs = pull.checks.filter((c) => c.name === name);
-    if (runs.length === 0) reasons.push(`check "${name}" has not reported`);
+    if (runs.length === 0) reasons.push(`check ${quote(name)} has not reported`);
     else if (runs.some((c) => c.conclusion === "SKIPPED" || c.conclusion === "NEUTRAL"))
-      reasons.push(`check "${name}" did not run`);
+      reasons.push(`check ${quote(name)} did not run`);
   }
   for (const { name, conclusion } of pull.checks) {
-    if (conclusion === "") reasons.push(`check "${name}" is running`);
-    else if (!PASSING.has(conclusion)) reasons.push(`check "${name}" is ${conclusion}`);
+    if (conclusion === "") reasons.push(`check ${quote(name)} is running`);
+    else if (!PASSING.has(conclusion)) reasons.push(`check ${quote(name)} is ${conclusion}`);
   }
   if (pull.behindBy > 0) reasons.push(`the branch is ${pull.behindBy} commit(s) behind its base`);
   if (pull.unresolvedThreads > 0) reasons.push(`${pull.unresolvedThreads} unresolved review thread(s)`);
+  if (pull.changesRequested > 0)
+    reasons.push(`${pull.changesRequested} GitHub review(s) request changes: approve or dismiss them`);
+  // A commit status belongs to the commit: a verdict for one of them would be shown on all.
+  if (pull.sameHead.length > 0)
+    reasons.push(`another open pull request has the same head: ${pull.sameHead.map((n) => `#${n}`).join(", ")}`);
   return reasons;
 }
 
