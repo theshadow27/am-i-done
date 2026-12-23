@@ -115,16 +115,18 @@ describe("buildGraph", () => {
     expect(graph.files.size).toBe(4);
   });
 
-  it("reads a generic arrow function in a .ts file, and JSX in a .tsx file", () => {
+  it("reads a generic arrow function in .ts, .mts and .cts files, and JSX in a .tsx file", () => {
     using dir = tmpDir();
     write(dir.path, {
       "src/a.ts": 'import "./c"; export const same = <T>() => (x: T) => x;',
+      "src/a.mts": 'import "./c"; export const same = <T>() => (x: T) => x;',
+      "src/a.cts": 'import "./c"; export const same = <T>() => (x: T) => x;',
       "src/b.tsx": 'import "./c"; export const view = <p>text</p>;',
       "src/c.ts": "export {};",
     });
     const graph = buildGraph(dir.path);
     expect(graph.unscannable).toEqual([]);
-    expect(graph.importers.get("src/c.ts")).toEqual(new Set(["src/a.ts", "src/b.tsx"]));
+    expect(graph.importers.get("src/c.ts")).toEqual(new Set(["src/a.ts", "src/a.mts", "src/a.cts", "src/b.tsx"]));
   });
 
   it("warns about an unscannable file from the stage", async () => {
