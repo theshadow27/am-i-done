@@ -1,4 +1,4 @@
-// @expect 11
+// @expect 14
 import { execFile as run } from "node:child_process";
 import * as cp from "child_process";
 import bun, { $, spawn as start } from "bun";
@@ -9,3 +9,6 @@ export { spawn, file, "$" as shell } from "bun";
 
 const viaRequire = require("node:child_process");
 const viaImport = async () => (await import(`node:child_process`)).exec("ls");
+const viaBuiltin = process.getBuiltinModule("node:child_process");
+const viaCreated = createRequire(import.meta.url)("child_process");
+const viaMeta = import.meta.require("child_process");

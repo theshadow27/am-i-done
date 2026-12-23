@@ -37,24 +37,31 @@ const own = <T>(table: Record<string, T> | undefined, key: string): T | undefine
 const member = (of: Meaning | undefined, key: string | undefined): Meaning | undefined =>
   of === undefined || key === undefined ? undefined : own(MEMBERS[of], key);
 
-/** The module `node` loads, for `import()`, `require()` and `import.meta.require()`. */
+const LOADERS = new Set(["require", "getBuiltinModule"]);
+
+/** The name a call is made by: `f` of `f()`, `a.f()` and `f()()`. */
+function calledAs(callee: TSESTree.Node): string | undefined {
+  if (callee.type === "MemberExpression") return staticKey(callee.property, callee.computed);
+  return callee.type === "Identifier" ? callee.name : undefined;
+}
+
+/** The module `node` loads: `import()`, `require()`, `process.getBuiltinModule()`, `createRequire(…)()`. */
 function loaded(node: TSESTree.Node): string | undefined {
   if (node.type === "ImportExpression") return staticString(node.source);
   if (node.type !== "CallExpression") return undefined;
   const { callee } = node;
-  const name = callee.type === "MemberExpression" ? staticKey(callee.property, callee.computed) : undefined;
-  const isRequire = name === "require" || (callee.type === "Identifier" && callee.name === "require");
-  return isRequire ? staticString(node.arguments[0]) : undefined;
+  const loads =
+    callee.type === "CallExpression"
+      ? calledAs(callee.callee) === "createRequire"
+      : LOADERS.has(calledAs(callee) ?? "");
+  return loads ? staticString(node.arguments[0]) : undefined;
 }
 
 /** Follows expressions back to the global or module they come from. */
 function meanings(names: Bindings) {
   const ofBinding = (binding: Binding, depth: number): Meaning | undefined => {
     if (binding.kind === "other") return undefined;
-    if (binding.kind === "value") {
-      const from = of(binding.init, depth + 1);
-      return binding.key === undefined ? from : member(from, binding.key);
-    }
+    if (binding.kind === "value") return binding.keys.reduce<Meaning | undefined>(member, of(binding.init, depth + 1));
     const module = own(MODULES, binding.source);
     return binding.name === "*" ? module : member(module, binding.name);
   };
@@ -143,6 +150,30 @@ function replacesOrAsserts(node: TSESTree.Node): boolean {
   return parent?.type === "CallExpression" && parent.callee.type === "Identifier" && parent.callee.name === "expect";
 }
 
+const REPLACES = /^mock(?:Implementation|ReturnValue|ResolvedValue|RejectedValue)(?:Once)?$/;
+
+/** Names on which the file calls `mockImplementation` or its kin: `const s = spyOn(…); s.mockReturnValue(…)`. */
+function replacedSpies(program: TSESTree.Program): Set<string> {
+  const names = new Set<string>();
+  walk(program, (node) => {
+    if (node.type === "MemberExpression" && node.object.type === "Identifier" && givesBehaviour(node))
+      names.add(node.object.name);
+  });
+  return names;
+}
+
+const givesBehaviour = (node: TSESTree.Node | undefined): boolean =>
+  node?.type === "MemberExpression" &&
+  node.parent.type === "CallExpression" &&
+  REPLACES.test(staticKey(node.property, node.computed) ?? "");
+
+/** What a `spyOn(object, "name")` call watches, when both are written out. */
+function spiedOn(node: TSESTree.CallExpression): { object: TSESTree.Node; key: string } | undefined {
+  const [object, name] = node.arguments;
+  const key = calledAs(node.callee) === "spyOn" ? staticString(name) : undefined;
+  return object === undefined || key === undefined ? undefined : { object, key };
+}
+
 /**
  * A unit spec checks one module's contract. One that starts processes is slow, is starved by
  * whatever else the machine runs, and leaves processes behind when it fails, and it slows the gate
@@ -163,7 +194,7 @@ export default {
   guidance: [
     "Move the spec to the class for it: rename or move the file so [tests.integration] or [tests.e2e] in done.toml claims it.",
     "Or test the pure function behind the helper: what builds the argv, or what reads the output, needs no process.",
-    'A spec that only needs to see spawn called replaces it: `spyOn(Bun, "spawn")`.',
+    'A spec that only needs to see spawn called replaces it: `spyOn(Bun, "spawn").mockImplementation(…)`. A bare `spyOn` still starts the process.',
   ],
   check(ctx) {
     const { program } = ctx.ast();
@@ -171,6 +202,16 @@ export default {
     const banned = startsProcesses(ctx);
     const flag = (node: TSESTree.Node) =>
       ctx.violated(node.loc.start.line, node.loc.start.column + 1, snippetAt(ctx.file.content, node.range[0]));
+    /** Each property a destructuring takes that starts a process, however deep. */
+    const flagTaken = (pattern: TSESTree.Node, from: Meaning | undefined) => {
+      if (pattern.type !== "ObjectPattern" || from === undefined) return;
+      for (const p of pattern.properties) {
+        if (p.type !== "Property") continue;
+        const taken = member(from, staticKey(p.key, p.computed));
+        if (taken === "spawn") flag(p);
+        else flagTaken(p.value.type === "AssignmentPattern" ? p.value.left : p.value, taken);
+      }
+    };
     walk(program, (node) => {
       const module = declared(node);
       if (module !== undefined && banned(module)) flag(node);
@@ -179,10 +220,16 @@ export default {
         for (const s of node.specifiers) if (!isType(s) && member(from, sourceName(s)) === "spawn") flag(s);
       } else if (node.type === "MemberExpression") {
         if (meaning(node) === "spawn" && !replacesOrAsserts(node)) flag(node);
-      } else if (node.type === "VariableDeclarator" && node.id.type === "ObjectPattern" && node.init !== null) {
-        const from = meaning(node.init);
-        for (const p of node.id.properties)
-          if (p.type === "Property" && member(from, staticKey(p.key, p.computed)) === "spawn") flag(p);
+      } else if (node.type === "VariableDeclarator" && node.init !== null) {
+        flagTaken(node.id, meaning(node.init));
+      } else if (node.type === "AssignmentExpression") {
+        flagTaken(node.left, meaning(node.right));
+      } else if (node.type === "CallExpression") {
+        const spied = spiedOn(node);
+        const kept = node.parent.type === "VariableDeclarator" ? node.parent.id : undefined;
+        const replaced =
+          givesBehaviour(node.parent) || (kept?.type === "Identifier" && replacedSpies(program).has(kept.name));
+        if (spied !== undefined && !replaced && member(meaning(spied.object), spied.key) === "spawn") flag(node);
       } else if (node.type === "NewExpression" && meaning(node.callee) === "worker") flag(node);
     });
     return ctx.checked();

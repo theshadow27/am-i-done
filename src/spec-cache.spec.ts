@@ -143,6 +143,18 @@ describe("the test stage", () => {
     expect(plain.output).not.toContain("spec cache");
   });
 
+  it("runs a spec git ignores every time, as bun test would", async () => {
+    using dir = project({
+      ".gitignore": "ignored/\n.am-i-done/\n",
+      "ignored/i.spec.ts": 'import { expect, it } from "bun:test";\nit("i", () => expect(1).toBe(2));\n',
+    });
+    Bun.spawnSync(["git", "init", "-q"], { cwd: dir.path, env });
+    expect(await run(dir.path)).toMatchObject({ success: false, error: "exit code 1" });
+    writeFileSync(join(dir.path, "ignored/i.spec.ts"), 'import { it } from "bun:test";\nit("i", () => {});\n');
+    expect(await run(dir.path)).toMatchObject({ success: true });
+    expect((await run(dir.path)).output).toContain("ran 1 changed spec(s); 2 unchanged");
+  });
+
   it("fails when there are no specs at all", async () => {
     using dir = project({ "src/a.spec.ts": null, "src/b.spec.ts": null });
     expect(await run(dir.path)).toEqual({ success: false, error: "no specs found" });

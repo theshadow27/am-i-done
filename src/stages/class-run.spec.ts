@@ -14,6 +14,7 @@ const env = { PATH: process.env["PATH"] };
 const spec = (body: string, imports = "") =>
   `import { expect, test } from "bun:test";\n${imports}\ntest("t", async () => {\n  ${body}\n});\n`;
 const PASS = spec("expect(1).toBe(1);");
+const FAIL = spec("expect(1).toBe(2);");
 
 const TOML = '[tests]\nunit.files = ["src/**"]\nintegration.files = ["it/**"]\ne2e.files = ["e2e/**"]\n';
 
@@ -63,6 +64,29 @@ describe("a test class's stage", () => {
     const result = await run(unit, dir.path);
     expect(result.success).toBe(false);
     expect(result.error).toStartWith("test classes in done.toml:\n  lost/d.spec.ts is in no test class");
+  });
+
+  it("runs a spec git ignores, as bun test does, and leaves alone a tracked one Bun does not find", async () => {
+    using dir = project({
+      ".gitignore": "ignored/\n.am-i-done/\n",
+      ".hidden/h.spec.ts": FAIL,
+      "ignored/i.spec.ts": FAIL,
+      "src/x.spec.mtsx": FAIL,
+      "done.toml": `[cache]\nspecs = true\n${TOML.replace("src/**", "{src,ignored}/**")}`,
+    });
+    for (const args of [
+      ["init", "-q"],
+      ["add", "-f", ".hidden"],
+    ])
+      Bun.spawnSync(["git", ...args], { cwd: dir.path, env });
+    const failed = await run(unit, dir.path);
+    expect(failed).toMatchObject({ success: false, error: "exit code 1" });
+    expect(failed.output).toContain("ignored/i.spec.ts:");
+    expect(failed.output).toContain("across 2 files.");
+    writeFileSync(join(dir.path, "ignored/i.spec.ts"), PASS);
+    expect(await run(unit, dir.path)).toMatchObject({ success: true });
+    // The cache cannot vouch for what git ignores, so that spec runs every time.
+    expect((await run(unit, dir.path)).output).toContain("ran 1 changed spec(s); 1 unchanged");
   });
 
   it("holds each test to the class's timeout", async () => {

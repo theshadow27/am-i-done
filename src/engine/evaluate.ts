@@ -1,4 +1,4 @@
-import { type ClassConfig, inClass, type TestsConfig } from "../test-classes.js";
+import type { TestClass, TestsConfig } from "../test-classes.js";
 import { type Ast, parseLoaded, type Parser } from "./ast.js";
 import { buildGraph, type ImportGraph } from "./graph.js";
 import { jsxIn, maskComments, maskNonCode, maskNonComments } from "./mask.js";
@@ -20,16 +20,16 @@ import { covers, type Suppression, suppressions } from "./suppress.js";
 
 /**
  * Whether `rule` looks at `file` at all, by its `tests` and `testClass` settings. Path globs are the
- * caller's concern. Without `classes` (a fixture, which no project's globs describe) every file counts
- * as one of the rule's class.
+ * caller's concern. `classes` is each class's specs, as its stage runs them. Without it (a fixture,
+ * which no project's globs describe) every file counts as one of the rule's class.
  */
-export function wantsTests(rule: Rule, file: FileMeta, classes?: TestsConfig): boolean {
-  if (rule.testClass !== undefined && classes !== undefined) {
-    if (!inClass(classes[rule.testClass] as ClassConfig, file.relativePath)) return false;
-  }
+export function wantsTests(rule: Rule, file: FileMeta, classes?: ClassSpecs): boolean {
+  if (rule.testClass !== undefined && classes?.get(rule.testClass)?.includes(file.relativePath) === false) return false;
   const tests = rule.tests ?? "include";
   return tests === "include" || (tests === "only") === file.isTest;
 }
+
+export type ClassSpecs = ReadonlyMap<TestClass, readonly string[]>;
 
 type SuppressionProblem = "reason" | "issue" | "unused";
 

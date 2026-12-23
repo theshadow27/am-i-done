@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { parseConfig } from "./config.js";
-import { assignSpecs, configuredClasses, specFiles } from "./test-classes.js";
+import { assignSpecs, configuredClasses } from "./test-classes.js";
 import { tmpDir } from "./tmp.js";
 
 function project(paths: string[]) {
@@ -51,31 +51,6 @@ describe("[tests] in done.toml", () => {
   });
 });
 
-describe("specFiles", () => {
-  it("follows Bun's names, and bunfig.toml's root and ignore patterns", () => {
-    const listed = ["src/a.spec.ts", "src/b_test.js", "src/spec.ts", "src/browser/c.test.ts", "tools/d.test.tsx"];
-    using dir = project([]);
-    expect(specFiles(listed, dir.path)).toEqual([
-      "src/a.spec.ts",
-      "src/b_test.js",
-      "src/browser/c.test.ts",
-      "tools/d.test.tsx",
-    ]);
-    writeFileSync(join(dir.path, "bunfig.toml"), '[test]\nroot = "./src/"\npathIgnorePatterns = ["src/browser"]\n');
-    expect(specFiles(listed, dir.path)).toEqual(["src/a.spec.ts", "src/b_test.js"]);
-    const hidden = [".specs/e.spec.ts", "specs/f.spec.ts"];
-    for (const [scanned, found] of [
-      [".specs", hidden.slice(0, 1)],
-      ["./.specs/", hidden.slice(0, 1)],
-      [".", hidden],
-      ["./", hidden],
-    ] as const) {
-      writeFileSync(join(dir.path, "bunfig.toml"), `[test]\nroot = "${scanned}"\n`);
-      expect(specFiles(hidden, dir.path)).toEqual([...found]);
-    }
-  });
-});
-
 describe("assignSpecs", () => {
   const SPLIT =
     '[tests.unit]\nfiles = ["src/**"]\nexclude = ["**/*.int.spec.ts"]\n[tests.integration]\nfiles = ["**/*.int.spec.ts"]\n';
@@ -102,12 +77,28 @@ describe("assignSpecs", () => {
   });
 
   it("names a helper that is no file, no declared dependency and no built-in module", () => {
-    using dir = project(["src/a.spec.ts", "src/run.ts", "packages/x/package.json", "fixtures/package.json"]);
+    using dir = project([
+      "src/a.spec.ts",
+      "src/run.ts",
+      "packages/x/package.json",
+      "fixtures/package.json",
+      "gen/run.ts",
+    ]);
+    writeFileSync(join(dir.path, ".gitignore"), "gen/\n");
     writeFileSync(
       join(dir.path, "packages/x/package.json"),
       '{ "name": "@example/x", "dependencies": { "decimal.js": "1" }, "devDependencies": { "execa": "1" } }',
     );
-    const known = ["./src/run.ts", "src/*.ts", "execa/node", "decimal.js", "@example/x/cli", "node:cluster", "bun:ffi"];
+    const known = [
+      "./src/run.ts",
+      "gen/run.ts",
+      "src/*.ts",
+      "execa/node",
+      "decimal.js",
+      "@example/x/cli",
+      "node:cluster",
+      "bun:ffi",
+    ];
     const unknown = ["src/gone.ts", "src/run", "exceca", "@example/y"];
     const toml = `[tests.unit]\nfiles = ["src/**"]\nrules.no-spawn-in-unit-tests.helpers = ${JSON.stringify([...known, ...unknown])}\n`;
     const { problems } = assignSpecs(dir.path, tests(toml));

@@ -1,5 +1,6 @@
 import { DEFAULT_INCLUDE } from "../config.js";
-import type { TestsConfig } from "../test-classes.js";
+import { isSpecName } from "../discover-specs.js";
+import { byClass, type TestsConfig } from "../test-classes.js";
 import { loadParser, type Parser } from "./ast.js";
 import { evaluate, wantsTests, workspace } from "./evaluate.js";
 import { fileMeta, matchesAny } from "./files.js";
@@ -40,6 +41,7 @@ export async function testRule(
   await loadParser(parser);
   const metas = new Map(Object.entries(files).map(([path, content]) => [path, fileMeta("/project", path, content)]));
   const { testClasses } = options;
+  const classes = testClasses && byClass([...metas.keys()].filter(isSpecName), testClasses);
   const ws = workspace("/project", metas, {
     requireIssue: options.requireIssue ?? true,
     parser,
@@ -47,7 +49,7 @@ export async function testRule(
   });
   const globs = rule.files ?? options.include ?? DEFAULT_INCLUDE;
   return [...metas.values()]
-    .filter((file) => matchesAny(globs, file.relativePath) && wantsTests(rule, file, testClasses))
+    .filter((file) => matchesAny(globs, file.relativePath) && wantsTests(rule, file, classes))
     .flatMap((file) => {
       const { violations, error } = evaluate(rule, file, ws);
       if (error !== undefined) throw new Error(`rule "${rule.id}" failed on ${file.relativePath}: ${error}`);
