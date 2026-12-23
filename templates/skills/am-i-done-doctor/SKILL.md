@@ -38,7 +38,8 @@ copies on GitHub may describe options that version rejects.
 2. **Verify.** A name is not evidence, and neither is a missing name. Before you write that something
    is absent, look for the other ways it could be there. Open every file the conclusion rests on.
 3. **Judge.** Recommend a practice only if you can name the failure it prevents, and show that this
-   repository is exposed to it. If the evidence is only "the guide mentions it", drop it.
+   repository is exposed to it. If the evidence is only "the guide mentions it", drop it. This is not a
+   code review: a defect you come across counts as evidence for a check that would have caught it.
 4. **Rank** by what goes wrong without it. Something that looks green and checks nothing comes first.
    Keep at most five. Drop the weak ones; do not list them as optional extras.
 5. **Report** in the format at the end, then offer to make the changes.
@@ -48,7 +49,8 @@ copies on GitHub may describe options that version rejects.
 ### The gate
 
 Is there one command that decides whether work is done, and do people, hooks and CI all run it? The
-guide's `## 9. Checking an existing setup` says how to follow it by hand. Common wrong conclusions:
+guide's `## 9. Checking an existing setup` says how to follow it by hand. (A copy without that section
+is older than this skill: go by the points below.) Common wrong conclusions:
 
 - **"CI does not run the gate."** Follow every step to its end first: package scripts, script files
   with or without an extension, task runners, reusable workflows, variables, other CI systems. If one
@@ -84,7 +86,8 @@ The `fail-first` stage runs the tests a change adds on the base ref, where they 
   on the base, so the stage cannot judge them. Do not recommend it there, nor where there are few tests.
 - **Check first** that the installed README has `### Fail first (opt-in)`; an older version rejects the
   setting. The CI checkout must fetch the base (`fetch-depth: 0`). It adds an install and a test run.
-  Specs for another runner that end in `.spec.ts` or `.test.ts` can make the stage fail.
+  Specs for another runner that end in `.spec.ts` or `.test.ts` can make the stage fail. It runs plain
+  `bun test`, without the arguments of the project's own test stage, such as a longer per-test timeout.
 
 Recommend starting with a report, and with the repository's own base branch:
 

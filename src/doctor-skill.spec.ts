@@ -35,6 +35,7 @@ const PENDING = {
 /** Spans that name something outside this package: other tools' commands, files and settings. */
 const OTHER = [
   "--no-install",
+  "bun test",
   "git log",
   "git ls-files",
   "git config --get",
