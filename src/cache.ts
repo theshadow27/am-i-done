@@ -1,5 +1,14 @@
-import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, join } from "node:path";
 
 import { discoverSpecs, reading, unreadable } from "./discover-specs.js";
 import { dotenvLines, envLines, fileHash, type Git, gitIn, placeInRepository, sha } from "./fingerprint.js";
@@ -17,7 +26,8 @@ import { dotenvLines, envLines, fileHash, type Git, gitIn, placeInRepository, sh
  *
  * Not covered, by design: a hand-edited file inside node_modules (names and links are read, not
  * contents), and any other gitignored file, such as build output a stage regenerates or a helper
- * only an ignored spec imports.
+ * only an ignored spec imports. A repository with a link to a directory git knows nothing of has no
+ * state, so nothing is skipped there.
  */
 
 export const PASSES_FILE = "am-i-done-passes";
@@ -31,17 +41,21 @@ const entry = (dir: string, name: string): string => {
   return lstatSync(path).isSymbolicLink() ? `${name}->${readlinkSync(path)}` : name;
 };
 
+/** `statSync` alone would throw on a link to itself. */
+const isDirectory = (path: string): boolean => existsSync(path) && statSync(path).isDirectory();
+const isLink = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+
 /** A changed path's content. git lists a link to a directory, and a repository inside this one, as one path. */
 function onDisk(root: string, path: string): string {
   const full = join(root, path);
-  // `statSync` alone would throw on a link to itself.
-  if (existsSync(full) && statSync(full).isDirectory()) return entry(root, path);
+  if (isDirectory(full)) return isLink(full) ? entry(root, path) : innerRepository(full);
   return reading(() => fileHash(full), unreadable("unreadable"));
 }
 
 /**
  * The working tree's difference from HEAD: every changed, deleted or untracked file git does not
- * ignore, with a hash of what is on disk now, and the same for each changed submodule. Read from
+ * ignore, with a hash of what is on disk now, and the same for each changed submodule and each
+ * repository inside this one that is no submodule. Read from
  * `git status`, which writes nothing (a scratch-index `git add` would put every untracked file into
  * the object store on every run).
  *
@@ -51,9 +65,12 @@ function onDisk(root: string, path: string): string {
  */
 export function worktreeState(git: Git, beside?: string): string | undefined {
   const top = placeInRepository(git)?.top;
-  const status = git.run(["status", "--porcelain=v2", "-z", "--untracked-files=all", "--no-renames"], {
-    GIT_OPTIONAL_LOCKS: "0",
-  });
+  const status = git.run(
+    ["status", "--porcelain=v2", "-z", "--untracked-files=all", "--ignore-submodules=none", "--no-renames"],
+    {
+      GIT_OPTIONAL_LOCKS: "0",
+    },
+  );
   if (top === undefined || status === undefined) return undefined;
   const lines = status
     .split("\0")
@@ -67,25 +84,58 @@ export function worktreeState(git: Git, beside?: string): string | undefined {
     .filter(({ path }) => beside === undefined || !path.startsWith(beside))
     .map(
       ({ path, submodule, change }) =>
-        `${change} ${path}=${submodule ? submoduleState(join(top, path)) : onDisk(top, path)}`,
+        `${change} ${path}=${submodule ? innerRepository(join(top, path)) : onDisk(top, path)}`,
     );
   return sha([`head=${git.run(["rev-parse", "--verify", "-q", "HEAD"]) ?? "none"}`, ...lines.sort()].join("\n"));
 }
 
-/** In a submodule that is not checked out, git would answer for the repository around it. */
-const submoduleState = (path: string): string =>
-  (existsSync(join(path, ".git")) ? worktreeState(gitIn(path)) : undefined) ?? "unreadable";
+/** The state of a submodule, or of another repository inside this one. */
+function innerRepository(path: string): string {
+  // Where it is not checked out, git would answer for the repository around it, without end.
+  if (!isDirectory(path) || placeInRepository(gitIn(path))?.prefix !== "") return "not checked out";
+  return worktreeState(gitIn(path)) ?? "unreadable";
+}
+
+/** Every path of the repository that git does not ignore, from its top, and those of them that are links. */
+function listed(top: string): { paths: Set<string>; links: string[] } {
+  const paths = new Set<string>();
+  const links: string[] = [];
+  const listing = gitIn(top).run(["ls-files", "-s", "-z", "--cached", "--others", "--exclude-standard"]) ?? "";
+  for (const line of listing.split("\0").filter(Boolean)) {
+    // `<mode> <object> <stage><tab><path>`, and the path alone for an untracked file.
+    const [, mode, tracked] = /^(\d{6}) [0-9a-f]+ \d\t(.*)$/s.exec(line) ?? [];
+    const path = tracked ?? line;
+    paths.add(path);
+    if ((mode === undefined || mode === "120000") && isLink(join(top, path))) links.push(path);
+  }
+  return { paths, links };
+}
 
 /**
- * The specs `bun test` runs whose content {@link worktreeState} does not hold, as `path=hash`: one
- * git ignores, and one behind a link, of which git records only where it points.
+ * What the links lead to, of which git records only the path: a file's content as `path=hash`. A
+ * directory needs none where git reports its files anyway. `undefined` for one it knows nothing of,
+ * outside the repository or ignored: a change there cannot be seen without reading all of it.
  */
-function unseenSpecs(git: Git, root: string): string[] {
-  const listed = new Set(git.run(["ls-files", "-z", "--cached", "--others", "--exclude-standard"])?.split("\0"));
-  return discoverSpecs(root)
-    .filter((spec) => !listed.has(spec) || lstatSync(join(root, spec)).isSymbolicLink())
-    .map((spec) => `${spec}=${onDisk(root, spec)}`);
+function behindLinks(top: string, links: readonly string[]): string[] | undefined {
+  const files: string[] = [];
+  for (const link of links) {
+    const full = join(top, link);
+    if (!isDirectory(full)) files.push(`${link}=${onDisk(top, link)}`);
+    // Installed packages count by name, as everywhere: a worktree may borrow another's node_modules.
+    else if (basename(link) !== "node_modules") {
+      const target = reading(() => realpathSync(full), unreadable(full));
+      const inside = `${target}/`.startsWith(`${top}/`);
+      if (!inside || gitIn(top).run(["check-ignore", "-q", "--", target]) !== undefined) return undefined;
+    }
+  }
+  return files;
 }
+
+/** The specs `bun test` runs that git does not list, as `path=hash`: ignored, or found through a linked directory. */
+const unlistedSpecs = (root: string, prefix: string, paths: ReadonlySet<string>): string[] =>
+  discoverSpecs(root)
+    .filter((spec) => !paths.has(prefix + spec))
+    .map((spec) => `${spec}=${onDisk(root, spec)}`);
 
 const listing = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir).sort() : []);
 
@@ -118,18 +168,22 @@ export interface StateInput {
   today: string;
 }
 
-/** The key a pass is recorded under, or `undefined` when the tree cannot be read (so the run goes ahead). */
+/** The key a pass is recorded under, or `undefined` when the state cannot be told (so the run goes ahead). */
 export function stateKey(root: string, git: Git, input: StateInput): string | undefined {
   const place = placeInRepository(git);
   const tree = worktreeState(git);
   if (place === undefined || tree === undefined) return undefined;
   // A project in a folder the repository around it ignores: git reports no change to any of it.
   if (place.prefix !== "" && git.run(["check-ignore", "-q", "."]) !== undefined) return undefined;
+  const { paths, links } = listed(place.top);
+  const linked = behindLinks(place.top, links);
+  if (linked === undefined) return undefined;
   const parts = [
     // Several projects may share a repository, and with it the file the passes are in.
     `project=${place.prefix}`,
     `tree=${tree}`,
-    `specs=${sha(unseenSpecs(git, root).join("\n"))}`,
+    `links=${sha(linked.join("\n"))}`,
+    `specs=${sha(unlistedSpecs(root, place.prefix, paths).join("\n"))}`,
     `bun=${Bun.version}`,
     `os=${process.platform}`,
     `tz=${Intl.DateTimeFormat().resolvedOptions().timeZone}`,

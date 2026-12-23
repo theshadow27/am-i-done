@@ -495,19 +495,22 @@ describe("am-i-done's local skip", () => {
     git("init", "-q");
     git("add", ".");
     git("commit", "-qm", "all");
+    git("init", "-q", "nested"); // A repository of its own, which this one lists as `nested/`.
     const gate = async () => {
       const run = io(root);
       const code = await amIDone([], run);
       return run.console.text().includes("exact state passed") ? "skipped" : code;
     };
-    for (const path of [...files, "packages/app/src/new ü.ts", "packages/lib/new.ts"]) {
-      // The first edit makes it a changed file; the second changes nothing git status prints.
-      put(path, "good");
-      expect([path, await gate(), await gate()]).toEqual([path, 0, "skipped"]);
+    // The first edit makes each a changed file; the second changes nothing git status prints.
+    const edited = [...files, "packages/app/src/new ü.ts", "packages/lib/new.ts", "nested/src/a.ts"];
+    for (const path of edited) put(path, "good");
+    expect([await gate(), await gate()]).toEqual([0, "skipped"]);
+    for (const path of edited) {
       put(path, "BAD");
       expect([path, await gate()]).toEqual([path, 1]);
-      put(path, "good again");
+      put(path, "good");
     }
+    expect(await gate()).toBe("skipped");
   });
 
   it("does not record a pass whose stages changed the tree", async () => {

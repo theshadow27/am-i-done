@@ -80,7 +80,9 @@ describe("worktreeState", () => {
     const before = worktreeState(git);
     rmSync(join(dir.path, "link"));
     symlinkSync(".git", join(dir.path, "link"));
-    expect(new Set([undefined, before, worktreeState(git)]).size).toBe(3);
+    const relinked = worktreeState(git);
+    writeFileSync(join(dir.path, "nested", "a.ts"), "2");
+    expect(new Set([undefined, before, relinked, worktreeState(git)]).size).toBe(4);
   });
 
   it("is undefined outside a repository", () => {
@@ -124,13 +126,10 @@ describe("stateKey", () => {
   it("changes with a spec git does not see: ignored, or behind a link", () => {
     const { dir, git } = repo();
     using _ = dir;
-    using outside = tmpDir();
     const write = (path: string, text: string) => writeFileSync(join(dir.path, path), text);
     write(".gitignore", "*.local.spec.ts\n*.out\n");
     write("linked.out", "1");
     symlinkSync("linked.out", join(dir.path, "link.spec.ts"));
-    writeFileSync(join(outside.path, "far.spec.ts"), "1");
-    symlinkSync(outside.path, join(dir.path, "far"));
     const key = () => stateKey(dir.path, git, input);
     const keys = [key()];
     write("a.local.spec.ts", "1");
@@ -139,14 +138,42 @@ describe("stateKey", () => {
     keys.push(key());
     write("linked.out", "2");
     keys.push(key());
-    writeFileSync(join(outside.path, "far.spec.ts"), "2");
-    keys.push(key());
-    expect(new Set(keys).size).toBe(5);
+    expect(new Set(keys).size).toBe(4);
     write("build.out", "1");
     expect(key()).toBe(keys.at(-1));
     // Bun fails on a spec it may not read, so the state must be readable for that run to happen.
     chmodSync(join(dir.path, "a.local.spec.ts"), 0);
     expect(key()).toBeDefined();
+  });
+
+  it("sees a linked file change, and gives up on a linked directory git knows nothing of", () => {
+    const { dir, git } = repo();
+    using _ = dir;
+    using outside = tmpDir();
+    writeFileSync(join(outside.path, "data.json"), "1");
+    mkdirSync(join(dir.path, "src"));
+    writeFileSync(join(dir.path, ".gitignore"), "dist\n");
+    const link = (target: string, name: string) => symlinkSync(target, join(dir.path, name));
+    link(join(outside.path, "data.json"), "data.json");
+    link("src", "inside");
+    link("nowhere", "broken");
+    // git lists it where .gitignore says `node_modules/`, which matches no link.
+    link(outside.path, "node_modules");
+    git.run(["add", "."]);
+    const key = () => stateKey(dir.path, git, input);
+    const before = key();
+    expect(before).toBeDefined();
+    writeFileSync(join(outside.path, "data.json"), "2");
+    expect(key()).not.toBe(before);
+    mkdirSync(join(dir.path, "dist"));
+    for (const target of [outside.path, "dist"]) {
+      link(target, "far");
+      expect(key()).toBeUndefined();
+      git.run(["add", "far"]);
+      expect(key()).toBeUndefined();
+      git.run(["rm", "-qf", "far"]);
+      expect(key()).toBeDefined();
+    }
   });
 
   it("tells projects of one repository apart, and sees an install above one", () => {

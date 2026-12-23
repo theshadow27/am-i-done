@@ -123,8 +123,9 @@ nothing is written to it), also where done.toml is in a folder of it; every spec
 although git ignores it, Bun's version, the OS and time zone, what `bun install` resolved, every
 `.env*` file, the environment and the date, so any change runs the gate again. Other ignored files
 are not part of it: after changing one a stage reads, use `--no-cache`. A project in a folder that
-its repository ignores is never skipped, nor is a run in CI. `--no-cache` runs anyway;
-`[cache] skip = false` turns it off.
+its repository ignores is never skipped, nor is a repository with a link to a directory outside it
+or to an ignored one, nor a run in CI. `--no-cache` runs anyway; `[cache] skip = false` turns it
+off.
 
 ### The spec cache (opt-in)
 
