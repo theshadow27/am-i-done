@@ -40,6 +40,8 @@ behaviour.
 - With `[cache] specs = true`, `test` fails if Bun ran fewer spec files than it was given.
 - Fixed: with `[cache] specs = true`, the `test` stage never ran a spec that git ignores, though
   `bun test` does, so one that failed was not reported. Such a spec now runs every time.
+- With `[cache] specs = true`, the `test` stage no longer runs a spec that `bun test` does not find by itself: one
+  in a dot directory, outside `[test] root`, or in `pathIgnorePatterns`.
 
 ## 0.12.1 - 2026-12-21
 
