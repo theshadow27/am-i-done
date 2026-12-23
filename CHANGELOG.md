@@ -11,6 +11,8 @@ behaviour.
   the head, the checks in `[review] checks`, no open threads and an up-to-date branch. A review recorded as
   `NO_VERDICT`, because the reviewer failed, allows nothing and is not a change request.
 - `init --review-gate` installs a workflow that sets the verdict as the `review-status` commit status.
+- A gate killed with SIGKILL as it starts its first stage command is much less likely to leave that
+  command running.
 
 ## 0.12.1 - 2026-12-21
 
