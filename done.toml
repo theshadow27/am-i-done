@@ -24,7 +24,7 @@ skip = [
   { id = "no-cross-package-relative-imports", reason = "this is one package, not a workspace (#29)" },
   { id = "package-graph", reason = "this is one package, not a workspace (#29)" },
   { id = "workspace-dependencies", reason = "this is one package, not a workspace (#29)" },
-  { id = "no-local-time-getters", reason = "for servers; a command line's local zone is its user's, and only src/today.ts reads it (#29)" },
+  { id = "no-local-time-getters", reason = "it reads server code only, and there is none here (#29)" },
   { id = "no-org-names", reason = "it needs a list of the names, which this public repository would publish (#29)" },
 ]
 # slowRuleMs = 5000 # warn when a rule takes longer than this; 0 turns the warning off
@@ -43,12 +43,6 @@ rule = "no-process-kill"
 file = "src/spawn.ts"
 match = "kill -KILL"
 reason = "the groups are ones this process started, and have had SIGTERM and a grace period (#29)"
-
-[[suppression.waive]]
-rule = "no-silent-default"
-file = "src/fail-first.ts"
-match = "cases.length ?? 0) > 0"
-reason = "a spec the report does not name ran no cases; becomes a default-ok comment once the open change to this file is in (#36)"
 
 [review] # am-i-done review-status, the merge gate
 checks = ["gate"] # the job in ci.yml that needs every other

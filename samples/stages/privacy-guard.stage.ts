@@ -63,8 +63,11 @@ function terms(env: StageOptions["env"]): string[] {
 const committing = ({ env, indexFile }: StageOptions): StageOptions["env"] =>
   indexFile === undefined ? env : { ...env, GIT_INDEX_FILE: indexFile };
 
-/** Without it git writes `é.txt` as `"\303\251.txt"`. */
-const PLAIN_NAMES = ["-c", "core.quotePath=false"];
+/**
+ * What a person may have set for their own reading, and would change what is parsed here: names from the
+ * top of the repository, a column after the line number, and `é.txt` written as `"\303\251.txt"`.
+ */
+const PLAIN = ["core.quotePath=false", "grep.fullName=false", "grep.column=false"].flatMap((set) => ["-c", set]);
 
 async function git(root: string, env: StageOptions["env"], args: string[]): Promise<{ code: number; out: string }> {
   const child = Bun.spawn(["git", ...args], { cwd: root, env, stdout: "pipe", stderr: "pipe" });
@@ -112,13 +115,15 @@ async function candidates(
 ): Promise<{ lines: ReturnType<typeof grepLines>; error?: string }> {
   if (mode === "pre-commit") {
     const diff = await git(root, env, [
-      ...PLAIN_NAMES,
+      ...PLAIN,
       "diff",
       "--cached",
       "--no-relative",
       "-U0",
+      "--inter-hunk-context=0",
       "--no-color",
       "--no-ext-diff",
+      "--no-textconv",
       "--src-prefix=a/",
       "--dst-prefix=b/",
       "--diff-filter=d",
@@ -129,8 +134,9 @@ async function candidates(
     return { lines: addedLines(diff.out).map((l) => ({ ...l, file: posix.relative(prefix, l.file) })) };
   }
   const grep = await git(root, env, [
-    ...PLAIN_NAMES,
+    ...PLAIN,
     "grep",
+    "--no-color", // `color.ui=always` colours a pipe too, and no line would be recognised
     "-n",
     "-I",
     "-F",

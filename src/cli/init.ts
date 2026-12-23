@@ -18,13 +18,17 @@ export const SCRIPTS = {
   "doing-it-wrong": "doing-it-wrong",
 };
 
-export const USAGE = `Usage: am-i-done init [--hooks] [--review-gate]
+/** The agent skill: where the package keeps it, and where `--skill` puts it. */
+export const SKILL = "skills/am-i-done-doctor/SKILL.md";
+
+export const USAGE = `Usage: am-i-done init [--hooks] [--review-gate] [--skill]
 
 Sets up the current directory: done.toml, an example rule and its fixtures, the stages folder,
 the package.json scripts, and .gitignore. Never overwrites a file that exists.
 
   --hooks         Also install git hooks (pre-commit, pre-push) in .githooks/ and point git at them
-  --review-gate   Also install the workflow that sets the review-status commit status on pull requests`;
+  --review-gate   Also install the workflow that sets the review-status commit status on pull requests
+  --skill         Also install the am-i-done-doctor agent skill in .claude/skills/`;
 
 const REVIEW_WORKFLOW = ".github/workflows/review-status.yml";
 
@@ -36,6 +40,7 @@ export async function init(argv: string[], io: Io): Promise<number> {
     options: {
       hooks: { type: "boolean" },
       "review-gate": { type: "boolean" },
+      skill: { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -89,6 +94,7 @@ export async function init(argv: string[], io: Io): Promise<number> {
       "  to do    once it is on the default branch, require the review-status status there, and nowhere else",
     );
   }
+  if (values.skill) place(SKILL, `.claude/${SKILL}`);
 
   io.console.info(
     ["am-i-done init:", ...report, "", "Next: bun run am-i-done --list, then bun run am-i-done"].join("\n"),

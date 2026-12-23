@@ -37,8 +37,8 @@ bun run am-i-done
 ```
 
 `init` writes `done.toml`, an example rule with its fixtures, a `scripts/stages/` folder, two
-package.json scripts, a `.gitignore` entry and (with `--hooks`) git hooks. It never overwrites a file
-that exists.
+package.json scripts, a `.gitignore` entry and (with `--hooks`) git hooks. `--skill` adds
+[an agent skill](#the-doctor-skill). It never overwrites a file that exists.
 
 The `am-i-done` script it adds is `bun install --frozen-lockfile --no-summary && am-i-done`. A fresh
 checkout or worktree has no `node_modules`, so it has no `am-i-done` binary until it installs. With
@@ -85,10 +85,11 @@ A built-in whose tool is missing is left out, and every run says so (`left out: 
 tsconfig.json)`); one named in `[stages] load` must have its tool. `bun lint` is Bun 1.5; a job
 still on 1.4.5 skips `bun-lint`. `lint` stays for a project that still has a `biome.json`.
 `bun run am-i-done --list` prints the plan. Modes pick stages: `--pre-commit`, `--pre-push`,
-`--ci` (the default under CI), or `--mode <name>` for your own. `--only <stage>` and `--from <stage>`
-rerun part of it; the failure message prints the exact command. `--skip <stage>` (repeatable) leaves
-a stage out where it cannot run (a CI job without the data it needs): such a run is never cached,
-and says what it left out.
+`--ci` (the default under CI), or `--mode <name>` for your own. `--ci` does not make the fixers check
+only; `CI` or `GITHUB_ACTIONS` in the environment does. A CI system that sets neither needs `CI=true`.
+`--only <stage>` and `--from <stage>` rerun part of it; the failure message prints the exact command.
+`--skip <stage>` (repeatable) leaves a stage out where it cannot run (a CI job without the data it
+needs): such a run is never cached, and says what it left out.
 
 ### What makes it strict
 
@@ -448,7 +449,7 @@ without testing anything, workspace import boundaries, leaked home paths, a cove
 modules, specs that registered no tests, and more. [docs/ideas.md](docs/ideas.md) lists more that
 are not written yet. [docs/bootstrap.md](docs/bootstrap.md) is the guide to setting a project up:
 which rules and stages to pick, how to move a gate of your own onto the package, Zod schemas in a
-`types` package, and the agent workflow around the gate.
+`types` package, checking by hand that CI runs the gate, and the agent workflow around it.
 
 ## Temp files: `am-i-done/tmp`
 
@@ -551,7 +552,8 @@ the worktree you commit or push from, where an absolute path runs one checkout's
 The built-in stages read the working tree, not the commit. After `git add -p`, or with anything else left
 unstaged, a pre-commit run checks files as they are on disk: a commit whose fix is not staged passes, and can
 fail in CI. Before a push it is the same with uncommitted work. The samples `no-large-files` and `privacy-guard` do
-read what is being committed.
+read what is being committed: with `--amend` that is only what is new compared with the commit being amended, not what
+that one already holds. `git merge` does not run the pre-commit hook, so a merge is first checked before the push.
 
 **CLAUDE.md** (or AGENTS.md). Tell agents the one command, and what not to do with it:
 
@@ -637,8 +639,23 @@ against a maintainer.
 - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
   with: { bun-version-file: package.json }
 - run: bun install --frozen-lockfile
-- run: bun run am-i-done # --ci is implied when CI is set
+- run: bun run am-i-done # CI is set here: the CI stages run, and fixers only check
 ```
+
+## The doctor skill
+
+`am-i-done-doctor` is an agent skill. An agent that follows it reads the repository's gate, CI, hooks,
+tests and agent instructions, and recommends the few practices worth adopting there, each with its
+evidence. It never runs as part of `am-i-done`, and it changes nothing until you ask.
+
+`bunx am-i-done init --skill` does what `init` does, and also writes the skill to
+`.claude/skills/am-i-done-doctor/SKILL.md`, where Claude Code finds it. For the skill alone, or for a
+newer copy after an upgrade, copy the file from
+`node_modules/am-i-done/templates/skills/am-i-done-doctor/` yourself.
+
+It is plain markdown, so other agents use the same file. Copy the `am-i-done-doctor` directory to where
+your agent looks for skills, or tell it: "Follow
+node_modules/am-i-done/templates/skills/am-i-done-doctor/SKILL.md and report."
 
 ## Working on this repository
 

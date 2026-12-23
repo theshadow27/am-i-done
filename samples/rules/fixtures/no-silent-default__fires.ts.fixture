@@ -1,4 +1,4 @@
-// @expect 44
+// @expect 46
 declare const subtotal: number;
 declare const discount: number | undefined;
 declare const flag: boolean | undefined;
@@ -155,3 +155,5 @@ export const blocked = boxes.flatMap((box) => {
 });
 export const second = boxes.flatMap(pick, (box) => box.tags ?? []);
 export const loose = flatMap((box) => box.tags ?? []);
+export const listedAs = boxes.map((box) => (box.tags ?? []) as string[]);
+export const sizesAs = boxes.flatMap((box) => (box.size ?? 0) as number);

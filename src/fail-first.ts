@@ -1,7 +1,7 @@
-import { copyFileSync, existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
-import { bunfigTest } from "./bunfig-test.js";
+import { bunfigTest, bunfigWithoutCoverage } from "./bunfig-test.js";
 import { type Config, loadConfig } from "./config.js";
 import { discoverSpecs, isSpecName, runsWhenNamed } from "./discover-specs.js";
 import { chooseParser, parse, type Parser, type TSESTree, walk } from "./engine/ast.js";
@@ -190,8 +190,12 @@ async function bunTest(
   const argv = [process.execPath, "test", ...args, "--reporter=junit", `--reporter-outfile=${report.path}`];
   // bunfig.toml can ask for flat suites, on one side only. Bun 1.4 has nested ones alone, and ignores the flag.
   argv.push("--reporter-junit-suites=nested");
-  // Where bunfig.toml turns coverage on, its report must not replace the test stage's.
-  argv.push(`--coverage-dir=${report.dir.join("coverage")}`);
+  // Where bunfig.toml turns coverage on, this run's report would replace the test stage's.
+  const config = bunfigWithoutCoverage(cwd);
+  if (config !== undefined) {
+    writeFileSync(report.dir.join("bunfig.toml"), config);
+    argv.push(`--config=${report.dir.join("bunfig.toml")}`);
+  }
   argv.push("--path-ignore-patterns=", ...files.map((f) => `./${f}`));
   const { output } = await run(argv, cwd, gitlessEnv(options.env), options.signal);
   // Bun's messages name the file in full, and nobody can open one in a tree that is about to go.
@@ -377,6 +381,7 @@ async function check(options: FailFirstOptions, { base, mode }: FailFirstConfig)
     return why === undefined ? [] : [`  ${path}: ${why}`];
   });
   if (failed.length > 0) throw new Error(`bun test could not list the tests in\n${failed.join("\n")}`);
+  // default-ok: a spec with no report has no tests to judge, and `unchecked` below names it
   const specs = changed.filter((s) => (here.get(s.path)?.cases.length ?? 0) > 0);
   const unchecked = changed.flatMap(({ path }) => {
     if (all.includes(path) && !runsWhenNamed(path))
