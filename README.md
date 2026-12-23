@@ -446,17 +446,29 @@ app reports under one name, the newest counts, as it does for GitHub's own requi
 Exit codes: 0 may merge, 1 not yet, 2 usage or configuration, 3 could not be read, 4 a person decides.
 
 `am-i-done init --review-gate` installs a workflow that puts the verdict on each pull request as the
-`review-status` commit status. Set `[review] checks`, put your CI workflow's name under `workflow_run`
-and your default branch under `push` (`init` fills it in when the clone knows it), merge it, then require that status on the default branch, from GitHub Actions only, with branches up to date
-and conversations resolved before merging: the status is re-evaluated when the base moves, but not in the same
-instant, and not at all when a thread is reopened. List under `workflow_run` every workflow that reports on pull
-requests: the verdict waits for all checks, and one that finishes last without being listed leaves it pending. Require one CI job that needs
-all the others, not each by name: the names come from the default branch, so a pull request that renames
-a required check cannot pass. It runs the default branch's code, never the
-pull request's. Resolving a thread, a review (not a comment) on a fork's pull request, a check
-reported from outside GitHub Actions, or closing another pull request with the same head triggers nothing: run `gh workflow run review-status.yml -f pr=<n>`. Anyone who can push
-a branch can also write a workflow that sets the status, so it guards against mistakes, not against a
-maintainer.
+`review-status` commit status. To turn it on:
+
+1. Set `[review] checks`. Require one CI job that needs all the others, not each by name: the names come from
+   the default branch, so a pull request that renames a required check cannot pass.
+2. Under `workflow_run`, list your CI workflow and any other that reports on pull requests. The verdict waits
+   for all checks, and one that finishes last without being listed leaves it pending.
+3. Put your default branch under `push`. `init` fills it in when the clone knows it.
+4. Merge it, then require that status on the default branch, from GitHub Actions only, with branches up to date
+   and conversations resolved before merging. The status is re-evaluated when the base moves, but not in the
+   same instant, and not at all when a thread is reopened.
+
+It runs the default branch's code, never the pull request's, and works in a public repository, where GitHub
+blocks `pull_request_target` by default. So nothing tells it that a pull request was pointed at another branch or
+became ready. A status stays on its commit, so only a pull request into the default branch can get a
+success: do not require the status on any other. A draft can get one, and GitHub still does not merge a draft.
+
+A pull request from a fork has no status, and is blocked, until its CI runs. A first-time contributor's needs your
+approval for that. These trigger nothing: pointing a pull request at the default branch, resolving a thread, a
+review (not a comment) on a fork's pull request, a check reported from outside GitHub Actions, and closing another
+pull request with the same head. After one, run `gh workflow run review-status.yml -f pr=<n>`.
+
+Anyone who can push a branch can also write a workflow that sets the status, so it guards against mistakes, not
+against a maintainer.
 
 **CI.**
 
