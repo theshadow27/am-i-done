@@ -9,6 +9,8 @@ A definition-of-done gate for Bun projects: a stage runner (`am-i-done`) and a r
 `bun check`, and `bun test --coverage` with a 100% line and function threshold (`bunfig.toml`).
 The Biome `lint` stage stays for consumers that still have a `biome.json`; this tree has none.
 Nothing is left uncovered or excluded to reach it; if a line cannot be covered, restructure it.
+`.githooks/` runs it before a commit (without the tests) and before a push, once someone has run
+`git config core.hooksPath .githooks` in the clone. Its files are the ones in `templates/hooks/`.
 
 ## Layout
 
