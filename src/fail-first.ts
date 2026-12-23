@@ -118,7 +118,9 @@ const FAILING = /(?:\b(?:it|test)(?:\.\w+)*|^\s*)\.failing\b/;
  */
 export function expectsFailure(source: readonly string[], line: number): boolean {
   const at = source[line - 1] ?? "";
-  return FAILING.test(at) || (/^\s*["'`]/.test(at) && FAILING.test(source[line - 2] ?? ""));
+  // Without strings and comments: a title may mention it.failing, and that test is to be judged.
+  const calls = (text = "") => FAILING.test(text.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, "").replace(/\/\/.*/, ""));
+  return calls(at) || (/^\s*["'`]/.test(at) && calls(source[line - 2]));
 }
 
 /** What each added case did on the base, given what the base reported for its file. */

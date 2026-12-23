@@ -484,17 +484,27 @@ describe("resultOf", () => {
 });
 
 describe("expectsFailure", () => {
-  it("reads it.failing where Bun puts the case, on the line of its first argument", () => {
+  it("reads it.failing where Bun puts the case, on the line of its first argument, and not in a title or comment", () => {
     const source = [
       'it.failing("a", f);',
       "test.failing.each([1])(",
       '  "b", f);',
       "it",
       '  .failing("c", f);',
-      'it("about .failing", f);',
-      'it("d", f);',
+      'it("about it.failing", f);',
+      'it("d", f); // was it.failing',
+      'describe("e", () => { it.failing("f", f); });',
     ];
-    expect(source.map((_, i) => expectsFailure(source, i + 1))).toEqual([true, true, true, false, true, false, false]);
+    expect(source.map((_, i) => expectsFailure(source, i + 1))).toEqual([
+      true,
+      true,
+      true,
+      false,
+      true,
+      false,
+      false,
+      true,
+    ]);
     expect(expectsFailure([], 1)).toBe(false);
   });
 });
