@@ -119,7 +119,7 @@ fails. A passing run costs a few lines of context.
 
 A local rerun of a state that passed in the last hour is skipped. The state is HEAD and every
 changed or untracked file git does not ignore (read from `git status`, so nothing is written to the
-repository), plus Bun's version, the OS and time zone, what `bun install` resolved, every `.env*` file, the environment and the date, so any change runs the gate again. It
+repository), what is staged, plus Bun's version, the OS and time zone, what `bun install` resolved, every `.env*` file, the environment and the date, so any change runs the gate again. It
 never applies in CI. `--no-cache` runs anyway; `[cache] skip = false` turns it off.
 
 ### The spec cache (opt-in)
@@ -287,13 +287,19 @@ uses `ci`, `ai` and `sh`: `false` skips the stage there, and a function can rewr
 
 A function stage is an `async` function that returns `true`, `false`, or
 `{ success, error?, warnings?, output? }`; anything else fails. It receives `{ root, args, env,
-logger, signal, context, mode, verbose, failOnOutput }`. It runs in a `bun` process of its own, which
+logger, signal, context, mode, indexFile, verbose, failOnOutput }`. It runs in a `bun` process of its own, which
 imports its module, so its deadline ends it like any command and a `process.exit` in it ends only
 it (and fails it). Its log is shown when it fails. A stage that remembers a pass of its own (a
 cache) checks `failOnOutput` first. `spawnCaptured` (exported) runs a command with the same care.
 Every stage's environment carries `AM_I_DONE_RUN_ID` (the same for every stage of one run) and
 `AM_I_DONE_WHOLE` (`1` when every stage of the mode runs, `0` under `--only`, `--from` or `--skip`),
 for a stage that records something about the run as a whole.
+
+A stage that checks what is being committed must read git's index, and before `git commit -a`, `-p` or
+`-- <path>` that is a temporary one. `indexFile` is its path when a git hook started the run. Give it to the git
+commands of that stage only: `env: indexFile ? { ...env, GIT_INDEX_FILE: indexFile } : env`. A stage whose
+`command` is not a function can get it from `sh` and `ai`, which take a function of the options:
+`(o) => ({ ...o, env: { ...o.env, GIT_INDEX_FILE: o.indexFile } })`.
 
 ## Rules
 
@@ -529,7 +535,7 @@ specs = false                      # run only specs whose imports changed since 
 `strip_env` exists because Bun loads `.env` into the gate's own process, so a `NODE_ENV=development`
 there would reach `bun test`, which sets `test` only when the variable is unset. It also strips a git
 hook's `GIT_DIR` and `GIT_INDEX_FILE`, which would otherwise point any git command a spec runs at the
-hook's repository.
+hook's repository. A stage that needs the hook's index takes `indexFile` from its options (see Stages).
 
 ## Wiring it in
 
@@ -541,6 +547,11 @@ fails and says how to fix and restage. Teammates run that
 same `git config` once after cloning, or add `"prepare": "git config core.hooksPath .githooks"` to
 package.json. Linked worktrees share that setting. Keep the path relative: git then runs the hooks of
 the worktree you commit or push from, where an absolute path runs one checkout's hooks for all of them.
+
+The built-in stages read the working tree, not the commit. After `git add -p`, or with anything else left
+unstaged, a pre-commit run checks files as they are on disk: a commit whose fix is not staged passes, and can
+fail in CI. Before a push it is the same with uncommitted work. The samples `no-large-files` and `privacy-guard` do
+read what is being committed.
 
 **CLAUDE.md** (or AGENTS.md). Tell agents the one command, and what not to do with it:
 

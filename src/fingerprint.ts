@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 /** What the two caches (the local skip and the spec cache) both hash, and how they ask git. */
 
@@ -51,4 +51,17 @@ export function gitIn(root: string): Git {
       return r.exitCode === 0 ? r.stdout.toString().trim() : undefined;
     },
   };
+}
+
+/**
+ * The index a git hook's commit is made from, or `undefined` outside a hook. Git names it from the top of the
+ * working tree, which may be above `root`; the hook's GIT_DIR has no say in where that is.
+ */
+export function hookIndex(root: string, env: Record<string, string | undefined>): string | undefined {
+  const given = env["GIT_INDEX_FILE"];
+  const top = given ? gitIn(root).run(["rev-parse", "--show-toplevel"]) : undefined;
+  if (!given || top === undefined) return undefined;
+  const path = resolve(top, given);
+  // Git reads an index that is not there as an empty one, in which nothing is staged.
+  return existsSync(path) ? path : undefined;
 }

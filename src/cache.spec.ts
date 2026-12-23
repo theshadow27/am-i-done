@@ -102,6 +102,25 @@ describe("stateKey", () => {
     expect(new Set([key, ...others]).size).toBe(6);
   });
 
+  it("changes with what is staged, in the index the hook names, while the working tree stays the same", () => {
+    const { dir, git } = repo();
+    using _ = dir;
+    const file = join(dir.path, "a.ts");
+    const stage = (text: string, env = {}) => {
+      writeFileSync(file, text);
+      git.run(["add", "a.ts"], env);
+      writeFileSync(file, "1");
+    };
+    stage("2");
+    const first = stateKey(dir.path, git, input);
+    stage("3");
+    const second = stateKey(dir.path, git, input);
+    const index = join(dir.path, ".git/other");
+    stage("4", { GIT_INDEX_FILE: index });
+    expect(stateKey(dir.path, git, input)).toBe(second);
+    expect(new Set([first, second, stateKey(dir.path, git, { ...input, index })]).size).toBe(3);
+  });
+
   it("is undefined when the tree cannot be read", () => {
     using dir = tmpDir();
     expect(stateKey(dir.path, gitIn(dir.path), input)).toBeUndefined();

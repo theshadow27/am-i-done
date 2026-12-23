@@ -42,6 +42,10 @@ async function git(root: string, env: StageOptions["env"], args: string[], stdin
   return out;
 }
 
+/** What git needs to read the index the commit is made from: before `git commit -a` or `-- <path>` it is a temporary one. */
+const committing = ({ env, indexFile }: StageOptions): StageOptions["env"] =>
+  indexFile === undefined ? env : { ...env, GIT_INDEX_FILE: indexFile };
+
 const extension = (path: string): string => path.slice(path.lastIndexOf(".") + 1).toLowerCase();
 
 /** The reason a file is too much for plain git, or `undefined` when it is fine. */
@@ -76,10 +80,12 @@ async function entries({ root, env, mode }: Pick<StageOptions, "root" | "env" | 
   return listed.map(({ oid, path }) => ({ path, size: sizes.get(oid) ?? 0 }));
 }
 
-/** Paths whose `filter` attribute is `lfs`. */
+/** Paths whose `filter` attribute is `lfs`, by the `.gitattributes` in the index: an unstaged one is not committed. */
 async function lfsPaths(root: string, env: StageOptions["env"], paths: string[]): Promise<Set<string>> {
   if (paths.length === 0) return new Set();
-  const fields = (await git(root, env, ["check-attr", "filter", "--stdin", "-z"], paths.join("\0"))).split("\0");
+  const fields = (await git(root, env, ["check-attr", "--cached", "filter", "--stdin", "-z"], paths.join("\0"))).split(
+    "\0",
+  );
   const lfs = new Set<string>();
   for (let i = 0; i + 2 < fields.length; i += 3) if (fields[i + 2] === "lfs") lfs.add(fields[i] ?? "");
   return lfs;
@@ -91,8 +97,9 @@ export default {
   phase: "check",
   reads: ["*"],
   command: async (options: StageOptions): Promise<StageResult> => {
-    const { root, env } = options;
-    const suspects = (await entries(options)).flatMap((entry) => {
+    const { root, mode } = options;
+    const env = committing(options);
+    const suspects = (await entries({ root, env, mode })).flatMap((entry) => {
       const why = reason(entry);
       return why === undefined ? [] : [{ ...entry, reason: why }];
     });
