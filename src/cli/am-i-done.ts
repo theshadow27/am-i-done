@@ -29,7 +29,7 @@ Runs every stage of the project's definition of done, and says whether the work 
   -v, --verbose                    Show passing stages' output too
   -h, --help                       Show this help
 
-Configuration: done.toml. Set up a project: am-i-done init`;
+Configuration: done.toml. Set up a project: am-i-done init. May a pull request merge: am-i-done review-status`;
 
 export interface Io {
   cwd: string;
