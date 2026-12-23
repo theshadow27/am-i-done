@@ -1,0 +1,150 @@
+// @expect 28
+async function fromUsing() {
+  using dir = tmp();
+  return work(dir);
+}
+async function fromAwaitUsing() {
+  await using dir = tmp();
+  return work(dir);
+}
+async function fromOuterBlock() {
+  using dir = tmp();
+  {
+    return work(dir);
+  }
+}
+async function fromEarlierInBlock() {
+  using dir = tmp();
+  const n = 1;
+  return work(dir);
+}
+const fromArrow = async () => {
+  using dir = tmp();
+  return work(dir);
+};
+class Holder {
+  async fromMethod() {
+    using dir = tmp();
+    return work(dir);
+  }
+}
+async function fromForOf() {
+  for (using dir of dirs) {
+    return work(dir);
+  }
+}
+async function fromCast() {
+  using dir = tmp();
+  return work(dir) as Promise<number>;
+}
+async function fromForInit() {
+  for (using resource = acquire(); ready; ) {
+    return work(resource);
+  }
+}
+async function fromForAwaitInit() {
+  for (await using resource = acquire(); ready; ) {
+    return work(resource);
+  }
+}
+async function fromForAwaitOf() {
+  for await (using dir of dirs) {
+    return work(dir);
+  }
+}
+const holder = {
+  async fromObjectMethod() {
+    using dir = tmp();
+    return work(dir);
+  },
+};
+async function fromThenable() {
+  using dir = tmp();
+  return {
+    then(resolve) {
+      resolve(work(dir));
+    },
+  };
+}
+async function fromComputedThenable() {
+  using dir = tmp();
+  return {
+    ["then"](resolve) {
+      resolve(work(dir));
+    },
+  };
+}
+async function fromThenProperty() {
+  using dir = tmp();
+  return { then: handler, dir };
+}
+async function fromTemplateThenable() {
+  using dir = tmp();
+  return {
+    [`then`](resolve) {
+      resolve(work(dir));
+    },
+  };
+}
+async function fromUnknownComputed() {
+  using dir = tmp();
+  return { [key]: work(dir) };
+}
+async function fromSpread() {
+  using dir = tmp();
+  return { ...maybeThenable, dir };
+}
+async function fromProto() {
+  using dir = tmp();
+  return {
+    __proto__: {
+      then(resolve) {
+        resolve(work(dir));
+      },
+    },
+  };
+}
+async function fromClassThen() {
+  using dir = tmp();
+  return class {
+    static then(resolve) {
+      resolve(work(dir));
+    }
+  };
+}
+async function fromClassExtends() {
+  using dir = tmp();
+  return class extends Base {};
+}
+async function fromClassAccessorThen() {
+  using dir = tmp();
+  return class {
+    static accessor then = (resolve) => resolve(work(dir));
+  };
+}
+async function fromClassComputedAccessor() {
+  using dir = tmp();
+  return class {
+    static accessor [key] = (resolve) => resolve(work(dir));
+  };
+}
+async function fromProtoString() {
+  using dir = tmp();
+  return { "__proto__": proto, dir };
+}
+async function fromProtoTemplate() {
+  using dir = tmp();
+  return { [`__proto__`]: proto, dir };
+}
+async function fromProtoShorthand() {
+  using dir = tmp();
+  return { __proto__ };
+}
+async function fromTernary() {
+  using dir = tmp();
+  return cond ? work(dir) : other(dir);
+}
+async function fromNullish() {
+  using dir = tmp();
+  return pending ?? work(dir);
+}

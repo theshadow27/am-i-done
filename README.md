@@ -50,9 +50,10 @@ bunx am-i-done doctor
 bunx am-i-done doctor --json
 ```
 
-The `am-i-done` script it adds is `bun install --frozen-lockfile --silent && am-i-done`. A fresh
+The `am-i-done` script it adds is `bun install --frozen-lockfile --no-summary && am-i-done`. A fresh
 checkout or worktree has no `node_modules`, so it has no `am-i-done` binary until it installs. With
-nothing to install, that install returns in milliseconds.
+nothing to install, that install returns in milliseconds. When package.json and `bun.lock` disagree it
+fails there, and names the dependency that changed.
 
 ## Reviewing a pull request
 
@@ -307,7 +308,7 @@ for another rule is not blocked by it.
 
 `no-as-any`, `no-ts-ignore`, `no-ts-expect-error` (outside tests), `no-empty-catch`,
 `shell-injection`, `no-import-cycles`, `no-focused-tests`, `no-skipped-tests`, `test-uses-bun-test`,
-`no-raw-temp`.
+`no-raw-temp`, `no-return-before-cleanup`.
 Turn them all off with `[rules] recommended = false`, or one with
 `skip = [{ id = "no-as-any", reason = "… (#123)" }]`.
 

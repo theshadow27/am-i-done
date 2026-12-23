@@ -698,8 +698,8 @@ async function runCodexReviewer(prompt: string, io: ReviewIo, cwd: string): Prom
   }
   // Parse only the last assistant message. stdout/stderr may echo the brief, including the diff.
   const raw = io.readFile(lastMessage.path);
-  if (raw === undefined || raw.trim() === "") return unparseable("codex", result.output);
-  return parseReviewerOutput("codex", raw);
+  if (raw === undefined || raw.trim() === "") return await unparseable("codex", result.output);
+  return await parseReviewerOutput("codex", raw);
 }
 
 function reportFromRun(id: ReviewerId, result: CommandResult, io: ReviewIo): ReviewerReport {
@@ -866,14 +866,14 @@ async function spawnWithStdin(
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      return fromStdinSpawn(null, "", false, "", message);
+      return await fromStdinSpawn(null, "", false, "", message);
     }
     const aborted = await Promise.race([child.exited.then(() => false), abortPromise(signal)]);
     if (aborted) {
       await endGroups([child.pid]);
       await child.exited;
     }
-    return fromStdinSpawn(
+    return await fromStdinSpawn(
       child.exitCode,
       readFileSync(capture.path, "utf8"),
       aborted,

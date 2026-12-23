@@ -378,7 +378,7 @@ function missingScript(snapshot: DoctorSnapshot): DoctorFinding[] {
       "package.json has no am-i-done script",
       'package.json scripts do not include "am-i-done"',
       "A fresh checkout has no node_modules, so the documented command is `bun run am-i-done`, which installs first.",
-      'Add `"am-i-done": "bun install --frozen-lockfile --silent && am-i-done"` to package.json scripts.',
+      'Add `"am-i-done": "bun install --frozen-lockfile --no-summary && am-i-done"` to package.json scripts.',
     ),
   ];
 }
