@@ -77,14 +77,18 @@ function withoutFences(lines: readonly string[]): string[] {
 /**
  * Whether a line gives a verdict, however it is written: `- __Disposition:__ PASS` does. Looser than what is
  * read as a record, so that a change request in another form is asked about and not skipped. Quotes and
- * inline code only show one.
+ * inline code only show one. A list may be lettered or roman, but one such marker is all a line has: "e.g." is
+ * two, and "Note." is none.
  */
 function givesVerdict(line: string): boolean {
   if (/^\s*>/.test(line)) return false;
   const text = line.replace(/`[^`]*`|[*_~]/g, "");
-  return /^(?:[\s+#|-]|\(?(?:\d+|[a-z]{1,4})[.)]|\[[ x]\]|<[^<>]*>)*(?:Disposition|Decision)(?:\s|<[^<>]*>)*:/i.test(
-    text,
-  );
+  const start = /^(?:[\s+#|-]|\(?\d+[.)]|\[[ x]\]|<[^<>]*>)*/;
+  const rest = text
+    .replace(start, "")
+    .replace(/^\(?(?:[a-z]|[ivx]{2,5})[.)]/i, "")
+    .replace(start, "");
+  return /^(?:Disposition|Decision)(?:\s|<[^<>]*>)*:/i.test(rest);
 }
 
 /** The record a comment holds, or `undefined` when it is an ordinary comment. */

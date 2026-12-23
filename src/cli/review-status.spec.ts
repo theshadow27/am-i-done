@@ -316,9 +316,13 @@ describe("the review-status workflow's scripts", () => {
   it("resolve leaves a closed pull request alone when an open one has the same head", async () => {
     const closed = (open: string) => `case "$*" in *state=open*) ${open} ;; *) echo "${HEAD} closed" ;; esac`;
     expect(await script("resolve", closed("echo 8"), { PR: "7" })).toMatchObject({ code: 0, output: "" });
-    // Alone on its head, or when that cannot be known, it is judged: not open, so never a success.
-    for (const open of ["true", "exit 1"])
-      expect((await script("resolve", closed(open), { PR: "7" })).output).toBe(`number=7\nsha=${HEAD}\n`);
+    // When that cannot be known, its failure could land on the open one's commit.
+    expect(await script("resolve", closed("exit 1"), { PR: "7", EVENT_SHA: HEAD })).toMatchObject({
+      code: 1,
+      output: "",
+    });
+    // Alone on its head it is judged: not open, so never a success.
+    expect((await script("resolve", closed("true"), { PR: "7" })).output).toBe(`number=7\nsha=${HEAD}\n`);
   });
 
   /** A `gh` that runs `last` for the last status and `atLimit` for how many there are there, and takes a new one. */

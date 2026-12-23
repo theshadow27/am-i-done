@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
+import { evaluate } from "./evaluate.js";
 import { type Gh, readPull, STATUS_CONTEXT, WORKFLOW_FILE } from "./github.js";
 import { reviewHeader } from "./record.js";
 
@@ -188,6 +189,16 @@ describe("readPull", () => {
     const pull = await readPull(gh, "example/repo", 7);
     expect(pull.comments.map((c) => c.trusted)).toEqual([true, true, true, false, false, false]);
     expect(asked()).toEqual(["writer", "owner", "reader"]);
+  });
+
+  it("takes a listed bot's formal review, and never its comment", async () => {
+    const reasons = async (replies: Replies) =>
+      evaluate(await readPull(fakeGh(replies).gh, "example/repo", 7), { checks: [], bots: ["review-bot"] }).reasons;
+    const record = reviewHeader("PASS", HEAD, "release/1", 0).join("\n");
+    const missing = "review-bot has not reviewed";
+    expect(await reasons({ comments: [note(record, bot("review-bot"))] })).toContain(missing);
+    const formal = { state: "COMMENTED", author: bot("review-bot"), commit: { oid: HEAD } };
+    expect(await reasons({ reviews: [formal] })).not.toContain(missing);
   });
 
   it("does not trust an account that is gone, and throws when a permission cannot be read", async () => {

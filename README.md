@@ -491,7 +491,7 @@ every commit. It runs typecheck, lint, the architecture rules and the tests.
 - every check in `[review] checks` succeeded, and no other check failed or still running
 - no open review threads, not a draft, and not behind the base branch
 - no GitHub review by someone who can write still requesting changes, and no other open pull request with
-  the same head
+  the same head, whichever branch it is into: a status belongs to the commit, so both would show it
 - each bot in `[review] bots`, if any, has reviewed, and has reviewed the head once changes were requested
 
 A review is a comment that starts like this. `review-pr --post` in this repository writes it:
@@ -534,10 +534,12 @@ blocks `pull_request_target` by default. So nothing tells it that a pull request
 became ready. A status stays on its commit, so only a pull request into the default branch can get a
 success: do not require the status on any other. A draft can get one, and GitHub still does not merge a draft.
 
-A pull request from a fork has no status, and is blocked, until its CI runs. A first-time contributor's needs your
-approval for that. These trigger nothing: pointing a pull request at the default branch, resolving a thread, a
-review (not a comment) on a fork's pull request, a check reported from outside GitHub Actions, and closing another
-pull request with the same head. After one, run `gh workflow run review-status.yml -f pr=<n>`.
+A pull request from a fork has no status, and is blocked, until its CI runs. For a first-time contributor,
+CI needs your approval to run. These trigger nothing: pointing a pull request at the default branch, reopening
+one, resolving a thread, a review (not a comment) on a fork's pull request, a check reported from outside GitHub
+Actions, and closing another pull request with the same head. After one, run
+`gh workflow run review-status.yml -f pr=<n>`. After pointing one at the default branch, rerun its CI too: those
+checks ran against the old base.
 
 Anyone who can push a branch can also write a workflow that sets the status, so it guards against mistakes, not
 against a maintainer.

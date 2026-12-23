@@ -108,7 +108,11 @@ jobs:
           fi
           # A closed pull request must not set the status of a commit that an open one shares.
           if [ "$head" != "$sha open" ]; then
-            open=$(gh api --paginate "repos/$GH_REPO/pulls?state=open&per_page=100" --jq ".[] | select(.head.sha == \"$sha\") | .number") || open=""
+            open=$(gh api --paginate "repos/$GH_REPO/pulls?state=open&per_page=100" --jq ".[] | select(.head.sha == \"$sha\") | .number") || {
+              # Unread is not alone: ending here leaves the commit to the open one's runs.
+              echo "::error::PR $PR is closed, and the open pull requests could not be read: run this again."
+              exit 1
+            }
             if [ -n "$open" ]; then echo "::notice::PR $PR is closed, and its head is an open one's too."; exit 0; fi
           fi
           echo "number=$PR" >> "$GITHUB_OUTPUT"
@@ -142,6 +146,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -n "$COMMENTED" ]; then
+            # Nor is it the review that `[review] bots` asks for: only a formal review is, and that has its own event.
             if [ "$AUTHOR_TYPE" = Bot ]; then echo "An app's comment is never a record."; exit 0; fi
             # What cannot be read counts as able to write.
             permission=unknown

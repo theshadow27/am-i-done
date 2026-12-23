@@ -38,6 +38,8 @@ describe("parseRecord", () => {
     expect(parseRecord(`${"text\n".repeat(8)}> **Disposition:** PASS\n> ${head}`)).toBeUndefined();
     expect(parseRecord("The disposition: unclear. My decision is to wait.")).toBeUndefined();
     expect(parseRecord("> __Disposition:__ PASS\n\n`Decision: merge` is the form.")).toBeUndefined();
+    for (const word of ["e.g.", "i.e.", "Note.", "OK.", "mix)"])
+      expect(parseRecord(`${word} Disposition: PASS`)).toBeUndefined();
     expect(parseRecord(`Start it with \`**Disposition:** PASS\`.`)).toBeUndefined();
     for (const fence of ["```", "~~~~"])
       expect(parseRecord(`Like this:\n${fence}md\n**Disposition:** PASS\n${head}\n${fence}\nthanks`)).toBeUndefined();
@@ -60,6 +62,7 @@ describe("parseRecord", () => {
     ["a record in a numbered list", `1. **Disposition:** CHANGES_REQUESTED\n2. **Head:** ${SHA}`, "must start"],
     ["a number in parentheses", "(1) Disposition: CHANGES_REQUESTED", "must start"],
     ["a lettered list", "a. **Disposition:** CHANGES_REQUESTED", "must start"],
+    ["a lettered list in a numbered one", "1. (b) [x] Disposition: CHANGES_REQUESTED", "must start"],
     ["a roman list", "iii) Decision: merge", "must start"],
     ["other emphasis", `__Disposition:__ CHANGES_REQUESTED\n__Head:__ ${SHA}`, "must start"],
     ["no emphasis", "Disposition: CHANGES_REQUESTED", "must start"],
