@@ -25,7 +25,7 @@ export const isSpecName = (path: string): boolean => SPEC.test(path);
 export const runsWhenNamed = (path: string): boolean => !/[A-Z]/.test(extname(path));
 
 /** What `read` returns, or `instead` for the error codes it names. Any other error is thrown. */
-function reading<T>(read: () => T, instead: Partial<Record<"EACCES" | "ELOOP", T>>): T {
+export function reading<T>(read: () => T, instead: Partial<Record<"EACCES" | "EPERM" | "ELOOP", T>>): T {
   try {
     return read();
   } catch (error) {
@@ -35,22 +35,25 @@ function reading<T>(read: () => T, instead: Partial<Record<"EACCES" | "ELOOP", T
   }
 }
 
+/** `value` for what may not be read: `EACCES` by its mode, `EPERM` by the system (macOS guards some folders). */
+export const unreadable = <T>(value: T): { EACCES: T; EPERM: T } => ({ EACCES: value, EPERM: value });
+
 /** What `path` leads to: `undefined` for a link to nothing or to itself, `locked` where permissions hide it. */
 const look = (path: string): Stats | "locked" | undefined =>
   reading<Stats | "locked" | undefined>(() => statSync(path, { throwIfNoEntry: false }), {
+    ...unreadable("locked" as const),
     ELOOP: undefined,
-    EACCES: "locked",
   });
 
 /**
  * `path` with its links resolved, or as it is where it may not be read: Bun 1.4 opens a file to
  * resolve it. `bun test` too reports such a spec by each path that leads to it.
  */
-const resolved = (path: string): string => reading(() => realpathSync(path), { EACCES: path });
+const resolved = (path: string): string => reading(() => realpathSync(path), unreadable(path));
 
 /** A directory's entries, none if it may not be read: Bun passes over one too, and does not say so. */
 const entries = (directory: string): Dirent[] =>
-  reading(() => readdirSync(directory, { withFileTypes: true }), { EACCES: [] });
+  reading(() => readdirSync(directory, { withFileTypes: true }), unreadable([]));
 
 /**
  * Paths relative to `root`, sorted. Links are followed, as Bun follows them, but each file is listed

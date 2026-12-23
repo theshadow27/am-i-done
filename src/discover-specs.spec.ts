@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { chmodSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { discoverSpecs, runsWhenNamed } from "./discover-specs.js";
+import { discoverSpecs, reading, runsWhenNamed, unreadable } from "./discover-specs.js";
 import { tmpDir } from "./tmp.js";
 
 /** Says which file it is, links resolved, so what ran can be read from the output. */
@@ -127,6 +127,14 @@ describe("discoverSpecs", () => {
     expect(count).toBe(3);
     const isRoot = process.getuid?.() === 0;
     expect(/^ (\d) fail$/m.exec(output)?.[1]).toBe(isRoot ? "0" : "2");
+  });
+
+  it("takes what the system guards for what its mode hides, which a spec cannot set up everywhere", () => {
+    const fails = (code: string) => () => {
+      throw Object.assign(new Error(code), { code });
+    };
+    for (const code of ["EPERM", "EACCES"]) expect(reading(fails(code), unreadable("hidden"))).toBe("hidden");
+    expect(() => reading(fails("EIO"), unreadable("hidden"))).toThrow("EIO");
   });
 
   it("stops at an error it does not know", () => {
