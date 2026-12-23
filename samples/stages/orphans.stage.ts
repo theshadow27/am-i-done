@@ -54,7 +54,8 @@ const TYPE_IMPORT = /\b(?:import|export)\s+type\b[^;]*?\bfrom\s*["']([^"']+)["']
 /** Every specifier `code` imports, values and types alike. */
 export function importsOf(code: string): string[] {
   const types = [...code.matchAll(TYPE_IMPORT)].map((m) => (m[1] ?? m[2]) as string);
-  return [...transpiler.scanImports(code).map((i) => i.path), ...types];
+  // The scanner refuses a `#!` line, which a command's entry point starts with.
+  return [...transpiler.scanImports(code.replace(/^#!.*/, "")).map((i) => i.path), ...types];
 }
 
 function isFile(path: string): boolean {
