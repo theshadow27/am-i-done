@@ -163,7 +163,7 @@ describe("a change with every kind of added test", () => {
     const lines = (result.output ?? "").split("\n");
     const rest = lines.slice(lines.findIndex((l) => l.includes(` ${heading}`)) + 1);
     const end = rest.findIndex((l) => !l.startsWith("  "));
-    return rest.slice(0, end).map((l) => l.trim().replace(/ \(.*/, ""));
+    return rest.slice(0, end === -1 ? undefined : end).map((l) => l.trim().replace(/ \(.*/, ""));
   };
 
   const outside = scope.dir("outside-");
@@ -434,6 +434,9 @@ describe.concurrent("the stage, as the gate runs it", () => {
         // The base's alone: the change removes it.
         "bunfig.toml": SHAPE.replace("nothing/", ""),
         "preload.ts": PRELOAD,
+        // And no lockfile, so nothing for the install to hold to.
+        "package.json": '{ "name": "p", "dependencies": { "real": "file:./real" } }',
+        "real/package.json": '{ "name": "real", "version": "1.0.0" }',
       },
       { folder: "real", "file.ts": "real/one.ts" },
     );
@@ -443,6 +446,7 @@ describe.concurrent("the stage, as the gate runs it", () => {
       "work.txt": "not committed\n",
       "notes.txt": "not added\n",
       "a.spec.ts": spec,
+      "__snapshots__/a.spec.ts.snap": `${SNAPSHOTS}exports[\`kept 1\`] = \`1\`;\n`,
     });
     symlinkSync(".tmp", join(root, ".tmp-link"));
     rmSync(join(root, "bunfig.toml"));
@@ -463,12 +467,12 @@ describe.concurrent("the stage, as the gate runs it", () => {
     const index = readFileSync(join(decoy, ".git/index"));
     const { code, text } = await overWork(
       "[stages.fail-first]\nenabled = true\n[run]\nstrip_env = []\n",
-      // It passes, so it is about to be accused, and that takes a clean tree. And only if the base's
-      // own links, which stay inside the repository, are still there.
+      // It passes, so it is about to be accused, and that takes a clean tree. And only if .git was
+      // there, and the base's own links, which stay inside the repository, still are.
       `${BUN}import { rmSync } from "node:fs";
 import { one } from "./folder/one";
 import { one as same } from "./file";
-it("a", () => { rmSync(".git", { force: true }); expect(one).toBe(same); });\n`,
+it("a", () => { rmSync(".git"); expect(one).toBe(same); });\n`,
       { GIT_DIR: join(decoy, ".git"), GIT_INDEX_FILE: join(decoy, ".git/index") },
       ".tmp-link",
     );
@@ -487,18 +491,35 @@ describe("d", () => { it("a", () => { writeFileSync(".git", \`gitdir: \${process
 it("fails", () => expect(1).toBe(2));
 it("new", () => expect(1).toMatchSnapshot());
 it("sees no CI", () => expect(process.env["CI"]).toBeUndefined());
-it("sees the preload", () => expect(process.env["PRELOADED"]).toBe("yes"));\n`,
+it("sees the preload", () => expect(process.env["PRELOADED"]).toBe("yes"));
+it("new inline", () => expect(1).toMatchInlineSnapshot());
+it("kept", () => expect(1).toMatchSnapshot());
+it("kept inline", () => expect(1).toMatchInlineSnapshot("1"));
+it("file", () => expect("x").toMatchFileSnapshot("./deep/kept.txt"));
+it("beside it", () => {});\n`,
       { CI: "true" },
     );
-    expect(text).toContain(`2 passed there: passes without the change
-  a.spec.ts:3 d > a
-  a.spec.ts:7 sees the preload
-2 failed there, as it should
-  a.spec.ts:4 fails
-  a.spec.ts:6 sees no CI
-1 not judged
-  a.spec.ts:5 new (it has no snapshot there)`);
-    expect(text).toMatch(/2 added test\(s\) passed there: passes without the change\n\s*→ .*assert what/);
+    // Bun 1.4 has no toMatchFileSnapshot, so there that test fails as any other.
+    const file = "toMatchFileSnapshot" in expect("x");
+    const why = "(it has no snapshot there)";
+    const lines = [
+      "5 passed there: passes without the change",
+      "  a.spec.ts:3 d > a",
+      "  a.spec.ts:7 sees the preload",
+      "  a.spec.ts:9 kept",
+      "  a.spec.ts:10 kept inline",
+      "  a.spec.ts:12 beside it",
+      `${file ? 2 : 3} failed there, as it should`,
+      "  a.spec.ts:4 fails",
+      "  a.spec.ts:6 sees no CI",
+      ...(file ? [] : ["  a.spec.ts:11 file"]),
+      `${file ? 3 : 2} not judged`,
+      `  a.spec.ts:5 new ${why}`,
+      `  a.spec.ts:8 new inline ${why}`,
+      ...(file ? [`  a.spec.ts:11 file ${why}`] : []),
+    ];
+    expect(text).toContain(`${lines.join("\n")}\n`);
+    expect(text).toMatch(/5 added test\(s\) passed there: passes without the change\n\s*→ .*assert what/);
     expect(code).toBe(1);
     // The base's own bunfig.toml turned coverage on.
     expect(readFileSync(measured, "utf8")).toBe("as bun test left it");
@@ -527,22 +548,27 @@ it("hangs", async () => { writeFileSync(\`${started}/\${process.pid}\`, ""); awa
       return { child: Bun.spawn(stageArgv(run), { stdout: "ignore", stderr: "ignore" }), result };
     };
     const [ended, killed] = [start(), start()];
-    const running = () => ended.child.exitCode === null && killed.child.exitCode === null;
-    while (readdirSync(started).length < 2 && running()) await Bun.sleep(10);
-    expect(worktrees(root)).toBe(3);
+    try {
+      const running = () => ended.child.exitCode === null && killed.child.exitCode === null;
+      while (readdirSync(started).length < 2 && running()) await Bun.sleep(10);
+      expect(worktrees(root)).toBe(3);
 
-    ended.child.kill("SIGTERM");
-    await ended.child.exited;
-    expect(worktrees(root)).toBe(2);
-    expect(JSON.parse(readFileSync(ended.result, "utf8"))).toEqual({ success: false, error: "interrupted" });
+      ended.child.kill("SIGTERM");
+      await ended.child.exited;
+      expect(worktrees(root)).toBe(2);
+      expect(JSON.parse(readFileSync(ended.result, "utf8"))).toEqual({ success: false, error: "interrupted" });
 
-    expect(sweepScratchTrees(root)).toEqual([]);
-    killed.child.kill("SIGKILL");
-    await killed.child.exited;
-    expect(worktrees(root)).toBe(2);
-    sweepDeadTmpRoots();
-    expect(sweepScratchTrees(root)).toHaveLength(1);
-    expect(worktrees(root)).toBe(1);
+      expect(sweepScratchTrees(root)).toEqual([]);
+      killed.child.kill("SIGKILL");
+      await killed.child.exited;
+      expect(worktrees(root)).toBe(2);
+      sweepDeadTmpRoots();
+      expect(sweepScratchTrees(root)).toHaveLength(1);
+      expect(worktrees(root)).toBe(1);
+    } finally {
+      // Where an expectation failed, they would run on for a minute.
+      for (const { child } of [ended, killed]) child.kill("SIGKILL");
+    }
   });
 
   it("is off until enabled", async () => {
@@ -617,6 +643,7 @@ describe.concurrent("what keeps it from judging fails, in report mode too", () =
     expect(text).toContain('the base "origin/release" is not a commit here');
     expect(text).toContain("fetch-depth: 0");
     expect(text).not.toContain("assert what this change does");
+    expect(await failFirst.enabled(root)).toBe(true);
     // Without the gate around it, the stage says the same: it reads done.toml itself.
     const stage = await failFirst.command(options(root) as Parameters<typeof failFirst.command>[0]);
     expect(stage).toMatchObject({ success: false, error: expect.stringContaining('the base "origin/release"') });
@@ -630,14 +657,18 @@ describe.concurrent("what keeps it from judging fails, in report mode too", () =
     write(root, { "bunfig.toml": '[test.reporter]\njunit = "mine.xml"\n', "a.spec.ts": "" });
     expect(await failure(root)).toContain("bunfig.toml sets [test.reporter] junit");
     expect(existsSync(join(root, "mine.xml"))).toBe(false);
+    write(root, { "bunfig.toml": "", "a.spec.ts": "process.exit(0);\n" });
+    expect(await failure(root)).toBe(
+      "bun test could not list the tests in\n  a.spec.ts: bun test ended without a report",
+    );
     // Reached through a link, so Bun's messages name another path than the one the stage was given.
-    write(root, { "bunfig.toml": "", "a.spec.ts": 'import "./gone";\n', "exits.spec.ts": "process.exit(0);\n" });
+    write(root, { "a.spec.ts": 'import "./gone";\n' });
     const link = join(scope.dir("link-"), "link");
     symlinkSync(root, link);
-    // Beside a file the same filter matches, which gives Bun something to report.
+    // Listed together with a file that does load, so Bun has a report, which 1.4 leaves this one out of.
     write(root, { "src/a.spec.ts": `${BUN}it("a", () => {});\n` });
     expect(await failure(link)).toMatch(
-      /^bun test could not list the tests in\n {2}a\.spec\.ts: (error: )?Cannot find module '\.\/gone' from 'a\.spec\.ts'\n {2}exits\.spec\.ts: bun test ended without a report$/,
+      /^bun test could not list the tests in\n {2}a\.spec\.ts: (error: )?Cannot find module '\.\/gone' from 'a\.spec\.ts'$/,
     );
   });
 
