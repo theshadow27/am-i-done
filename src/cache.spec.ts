@@ -127,12 +127,18 @@ describe("findPass / recordPass", () => {
   it("keeps the newest passes only, and does nothing outside a repository", () => {
     const { dir, git } = repo();
     using _ = dir;
-    for (let i = 0; i < PASSES_KEPT + 5; i++) recordPass(git, `k${i}`, now);
-    const lines = readFileSync(join(dir.path, ".git", PASSES_FILE), "utf8")
-      .trimEnd()
-      .split("\n");
+    const file = join(dir.path, ".git", PASSES_FILE);
+    // One pass written for real gives the line format. Every recordPass spawns git, and one per line
+    // takes longer than the test timeout on a loaded machine.
+    recordPass(git, "k0", now);
+    const first = readFileSync(file, "utf8");
+    const line = (i: number) => first.replace(/^k0 /, `k${i} `);
+    writeFileSync(file, Array.from({ length: PASSES_KEPT + 4 }, (_, i) => line(i)).join(""));
+    recordPass(git, `k${PASSES_KEPT + 4}`, now);
+    const lines = readFileSync(file, "utf8").trimEnd().split("\n");
     expect(lines).toHaveLength(PASSES_KEPT);
     expect(lines[0]).toStartWith("k5 ");
+    expect(lines.at(-1)).toStartWith(`k${PASSES_KEPT + 4} `);
     using outside = tmpDir();
     const none = gitIn(outside.path);
     recordPass(none, "k", now);
