@@ -435,7 +435,8 @@ The other dispositions are `PASS`, and `NO_VERDICT` for a review that failed: it
 change request. `**Material:**`, the number of blocking issues, is optional. When change requests on two
 commits in a row do not bring that number down, the verdict is `decide`: more rounds are not settling it. A maintainer can overrule a review with `**Decision:** merge`, the same `**Head:**` and `**Base:**`
 lines, and a reason. It covers that commit only, and never the checks. The record must be the first thing in
-its comment, below at most a heading. One further down gives `decide`, unless it is quoted or in a code block. Editing one voids it, even if it no longer looks like a record, since others can edit a comment that still
+its comment, below at most a heading. One further down, or a line that starts
+with `Disposition:` or `Decision:` in any other form, gives `decide`, unless it is quoted or in a code block. Editing one voids it, even if it no longer looks like a record, since others can edit a comment that still
 shows its author's name: post a new one. Deleting one leaves no trace, and the record before it counts again.
 
 Every check on the head counts, two with one name included. Only rerunning a workflow's job replaces its result: a

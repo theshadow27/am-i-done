@@ -39,8 +39,9 @@ export interface Malformed {
 const HEADER_LINES = 8;
 /** As lenient as Markdown is: a change request that looks right but is not read would leave an older pass standing. */
 const FIELD = /^ {0,3}\*\*(Disposition|Decision|Head|Base|Material)(?::\*\*|\*\*:)(.*)$/i;
-/** A verdict's mark, wherever it stands in a line. */
+/** A verdict's mark, wherever it stands in a line that is not a quote. */
 const MARK = /\*\*(Disposition|Decision)(?::\*\*|\*\*:)/i;
+const holdsMark = (line: string) => !/^\s*>/.test(line) && MARK.test(line.replace(/`[^`]*`/g, ""));
 const HEADING = /^ {0,3}#{1,6}\s/;
 const FULL_SHA = /^`?([0-9a-f]{40})`?$/;
 
@@ -73,9 +74,16 @@ function withoutFences(lines: readonly string[]): string[] {
   return out;
 }
 
-/** Whether a verdict's mark is in these lines, other than quoted or as inline code. */
-const holdsMark = (lines: readonly string[]) =>
-  lines.some((line) => !/^\s*>/.test(line) && MARK.test(line.replace(/`[^`]*`/g, "")));
+/**
+ * Whether a line gives a verdict, however it is written: `- __Disposition:__ PASS` does. Looser than what is
+ * read as a record, so that a change request in another form is asked about and not skipped. Quotes and
+ * inline code only show one.
+ */
+function givesVerdict(line: string): boolean {
+  if (/^\s*>/.test(line)) return false;
+  const text = line.replace(/`[^`]*`|<[^>]*>|[*_~]/g, "");
+  return /^(?:[\s+#|-]|\d+[.)]|\[[ x]\])*(?:Disposition|Decision)\s*:/i.test(text);
+}
 
 /** The record a comment holds, or `undefined` when it is an ordinary comment. */
 export function parseRecord(body: string): Review | Decision | Malformed | undefined {
@@ -88,11 +96,11 @@ export function parseRecord(body: string): Review | Decision | Malformed | undef
   const malformed = (why: string): Malformed => ({ kind: "malformed", why });
   // Not skipped: a change request further down would leave an older pass standing.
   if (dispositions.length + decisions.length === 0)
-    return holdsMark(lines) ? malformed("a record must start its comment, below at most a heading") : undefined;
+    return lines.some((line) => givesVerdict(line) || holdsMark(line))
+      ? malformed("a record must start its comment, below at most a heading")
+      : undefined;
   // Findings below a record may name a mark in their text, but not start a line with one.
-  if (lines.slice(HEADER_LINES).some((line) => /^d/i.test(FIELD.exec(line)?.[1] ?? "")))
-    return malformed("more than one disposition or decision");
-  if (dispositions.length + decisions.length > 1) return malformed("more than one disposition or decision");
+  if (lines.filter(givesVerdict).length > 1) return malformed("more than one disposition or decision");
   // Text above it, a code fence included, is someone writing about a record.
   const other = top.findIndex(({ line, match }) => match === null && line.trim() !== "" && !HEADING.test(line));
   const verdict = top.findIndex(({ match }) => /^d/i.test(match?.[1] ?? ""));

@@ -188,6 +188,11 @@ describe("evaluate", () => {
     expect(evaluate(pull({ comments: [review("PASS", HEAD, 0), comment(buried)] }), policy).verdict).toBe("decide");
   });
 
+  it("asks a person about a later change request written another way", () => {
+    for (const body of ["__Disposition:__ CHANGES_REQUESTED", "- Disposition: CHANGES_REQUESTED"])
+      expect(evaluate(pull({ comments: [review("PASS", HEAD, 0), comment(body)] }), policy).verdict).toBe("decide");
+  });
+
   it("gives a malformed record as the reason, not also that there is none", () => {
     const { reasons } = evaluate(pull({ comments: [comment("**Disposition:** LGTM")] }), policy);
     expect(reasons).toEqual([expect.stringContaining("malformed")]);

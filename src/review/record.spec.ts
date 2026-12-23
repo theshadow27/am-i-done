@@ -36,6 +36,8 @@ describe("parseRecord", () => {
     expect(parseRecord("Looks good")).toBeUndefined();
     expect(parseRecord(`> **Disposition:** PASS\n> ${head}`)).toBeUndefined();
     expect(parseRecord(`${"text\n".repeat(8)}> **Disposition:** PASS\n> ${head}`)).toBeUndefined();
+    expect(parseRecord("The disposition: unclear. My decision is to wait.")).toBeUndefined();
+    expect(parseRecord("> __Disposition:__ PASS\n\n`Decision: merge` is the form.")).toBeUndefined();
     expect(parseRecord(`Start it with \`**Disposition:** PASS\`.`)).toBeUndefined();
     for (const fence of ["```", "~~~~"])
       expect(parseRecord(`Like this:\n${fence}md\n**Disposition:** PASS\n${head}\n${fence}\nthanks`)).toBeUndefined();
@@ -56,6 +58,19 @@ describe("parseRecord", () => {
     ["a mark inside a line", `My verdict: **Disposition:** CHANGES_REQUESTED`, "must start"],
     ["a record in a list item", `- **Disposition:** CHANGES_REQUESTED\n- **Head:** ${SHA}`, "must start"],
     ["a record in a numbered list", `1. **Disposition:** CHANGES_REQUESTED\n2. **Head:** ${SHA}`, "must start"],
+    ["other emphasis", `__Disposition:__ CHANGES_REQUESTED\n__Head:__ ${SHA}`, "must start"],
+    ["no emphasis", "Disposition: CHANGES_REQUESTED", "must start"],
+    ["bold tags in a heading", "## <b>Decision</b> : merge", "must start"],
+    [
+      "a second verdict in a list below a pass",
+      `**Disposition:** PASS\n${head}\n\n- **Disposition:** CHANGES_REQUESTED\n- **Head:** ${SHA}`,
+      "more than one",
+    ],
+    [
+      "a second verdict in other emphasis far below a pass",
+      `**Disposition:** PASS\n${head}${"\n".repeat(9)}1. __Disposition__: CHANGES_REQUESTED`,
+      "more than one",
+    ],
     ["an indented record", `    **Disposition:** PASS\n${head}`, "must start"],
     ["a record in a fence never closed", `\`\`\`\n**Disposition:** PASS\n${head}`, "must start"],
     ["a record under a code block", `\`\`\`\nx\n\`\`\`\n**Disposition:** PASS\n${head}`, "must start"],
