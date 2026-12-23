@@ -81,8 +81,8 @@ function withoutFences(lines: readonly string[]): string[] {
  */
 function givesVerdict(line: string): boolean {
   if (/^\s*>/.test(line)) return false;
-  const text = line.replace(/`[^`]*`|<[^>]*>|[*_~]/g, "");
-  return /^(?:[\s+#|-]|\d+[.)]|\[[ x]\])*(?:Disposition|Decision)\s*:/i.test(text);
+  const text = line.replace(/`[^`]*`|[*_~]/g, "");
+  return /^(?:[\s+#|-]|\d+[.)]|\[[ x]\]|<[^<>]*>)*(?:Disposition|Decision)(?:\s|<[^<>]*>)*:/i.test(text);
 }
 
 /** The record a comment holds, or `undefined` when it is an ordinary comment. */
