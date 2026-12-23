@@ -26,10 +26,10 @@ const blocks = [...body.matchAll(/^```(\w*)\n([\s\S]*?)^```$/gm)].map((m) => ({ 
 const prose = body.replace(/^```[\s\S]*?^```$/gm, "");
 const spans = [...new Set([...prose.matchAll(/`([^`]+)`/g)].map((m) => (m[1] ?? "").replace(/\s+/g, " ")))];
 
-/** Settings and headings of two features that are not on main yet. Delete this when they are: the specs then say so. */
+/** Settings and headings of a feature that is not on main yet. Delete this when it is: the specs then say so. */
 const PENDING = {
-  tables: ["stages.fail-first", "tests.unit", "tests.integration", "tests.e2e"],
-  headings: ["### Fail first (opt-in)", "### Test classes (opt-in)"],
+  tables: ["tests.unit", "tests.integration", "tests.e2e"],
+  headings: ["### Test classes (opt-in)"],
 };
 
 /** Spans that name something outside this package: other tools' commands, files and settings. */

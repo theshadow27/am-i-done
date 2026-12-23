@@ -1,0 +1,384 @@
+import { describe, expect, it } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { z } from "zod";
+
+import { loadConfig } from "../config.js";
+import { STATUS_CONTEXT, WORKFLOW_FILE } from "../review/github.js";
+import { reviewHeader } from "../review/record.js";
+import { recordingLogger } from "../testing.js";
+import { tmpDir } from "../tmp.js";
+import type { Io } from "./am-i-done.js";
+import { init } from "./init.js";
+import { reviewStatus } from "./review-status.js";
+
+const HEAD = "2".repeat(40);
+const ROOT = join(import.meta.dir, "..", "..");
+
+const run = (name: string, conclusion: string) => ({
+  ...{ __typename: "CheckRun", name, conclusion, status: "COMPLETED" },
+  checkSuite: { workflowRun: { workflow: { resourcePath: "/example/repo/actions/workflows/ci.yml" } } },
+});
+const view = (over: Record<string, unknown> = {}) => ({
+  headRefOid: HEAD,
+  baseRefName: "main",
+  state: "OPEN",
+  isDraft: false,
+  commits: [{ oid: HEAD }],
+  ...over,
+});
+const list = (nodes: unknown[]) => ({ items: { pageInfo: { hasNextPage: false, endCursor: null }, nodes } });
+const reply = (found: unknown) => JSON.stringify({ data: { repository: { found } } });
+const page = (...nodes: unknown[]) => reply(list(nodes));
+const PASS = {
+  body: reviewHeader("PASS", HEAD, "main", 0).join("\n"),
+  createdAt: "2026-01-01T00:00:00Z",
+  lastEditedAt: null,
+  userContentEdits: null,
+  author: { __typename: "User", login: "owner" },
+};
+
+/** A project with a stand-in `gh` on its PATH that answers from files and prints a hint on stderr. */
+function project(pull: unknown = view(), toml = '[review]\nchecks = ["gate"]\n', checks = [run("gate", "SUCCESS")]) {
+  const dir = tmpDir();
+  const bin = join(dir.path, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(dir.path, "done.toml"), toml);
+  writeFileSync(join(dir.path, "view.json"), JSON.stringify(pull));
+  writeFileSync(join(dir.path, "empty.json"), page());
+  writeFileSync(join(dir.path, "comments.json"), page(PASS));
+  writeFileSync(join(dir.path, "checks.json"), reply({ rollup: list(checks) }));
+  const script = `#!/bin/sh
+echo "hint: not part of the reply" >&2
+echo "$*" >> calls.txt
+case "$1 $2" in
+  "repo view") echo example/current ;;
+  "pr view") if [ -f fail.txt ]; then cat fail.txt >&2; exit 4; fi; cat view.json ;;
+  *permission) echo '{"permission":"admin"}' ;;
+  "api graphql") case "$*" in *items:comments*) cat comments.json ;; *items:contexts*) cat checks.json ;; *) cat empty.json ;; esac ;;
+  "api --paginate") echo 7 ;;
+  *) echo '{"behind_by":0}' ;;
+esac
+`;
+  writeFileSync(join(bin, "gh"), script);
+  chmodSync(join(bin, "gh"), 0o755);
+  const env: Io["env"] = { PATH: `${bin}:/usr/bin:/bin` };
+  const io = { cwd: dir.path, env, console: recordingLogger(), isTTY: false };
+  const file = (name: string) => join(dir.path, name);
+  return {
+    io,
+    file,
+    calls: () => readFileSync(file("calls.txt"), "utf8"),
+    [Symbol.dispose]: () => dir[Symbol.dispose](),
+  };
+}
+
+describe("am-i-done review-status", () => {
+  it("prints help", async () => {
+    using p = project();
+    expect(await reviewStatus(["--help"], p.io)).toBe(0);
+    expect(p.io.console.text()).toContain("Usage: am-i-done review-status");
+  });
+
+  it("exits 0 when the pull request may merge, 1 when not yet, 4 when a person decides", async () => {
+    using ready = project();
+    expect(await reviewStatus(["7"], { ...ready.io, interrupt: new AbortController().signal })).toBe(0);
+    expect(ready.io.console.text()).toContain("#7: merge");
+    using draft = project(view({ isDraft: true }));
+    expect(await reviewStatus(["7"], draft.io)).toBe(1);
+    expect(draft.io.console.text()).toContain("- the pull request is a draft");
+    using closed = project(view({ state: "MERGED" }));
+    expect(await reviewStatus(["7", "--json"], closed.io)).toBe(4);
+    expect(closed.io.console.text()).toContain('"verdict": "decide"');
+  });
+
+  it("takes the repository from --repo, then GH_REPO, then the checkout", async () => {
+    using p = project();
+    await reviewStatus(["7"], p.io);
+    expect(p.calls()).toContain("--repo example/current");
+    p.io.env["GH_REPO"] = "example/env";
+    await reviewStatus(["7"], p.io);
+    expect(p.calls()).toContain("--repo example/env");
+    await reviewStatus(["7", "--repo", "example/flag"], p.io);
+    expect(p.calls()).toContain("--repo example/flag");
+    await expect(reviewStatus(["7", "--repo", "nonsense"], p.io)).rejects.toThrow("owner/name");
+    p.io.env["GH_REPO"] = "nonsense";
+    await expect(reviewStatus(["7"], p.io)).rejects.toThrow("owner/name");
+  });
+
+  it("refuses bad arguments, and a project that names no checks", async () => {
+    using p = project(view(), "");
+    for (const argv of [[], ["x"], ["1", "2"]])
+      await expect(reviewStatus(argv, p.io)).rejects.toThrow("one pull request");
+    await expect(reviewStatus(["7"], p.io)).rejects.toThrow("[review] checks is empty");
+  });
+
+  it("takes check and bot names with spaces, parentheses and slashes", async () => {
+    const name = "build / test (1.5.0, ubuntu-latest)";
+    const toml = `[review]\nchecks = [${JSON.stringify(name)}]\n`;
+    using p = project(view(), toml, [run(name, "SUCCESS")]);
+    expect(await reviewStatus(["7"], p.io)).toBe(0);
+    using failed = project(view(), toml, [run(name, "FAILURE")]);
+    expect(await reviewStatus(["7"], failed.io)).toBe(1);
+    using bots = project(view(), `${toml}bots = ["some/bot (beta) x"]\n`, [run(name, "SUCCESS")]);
+    expect(await reviewStatus(["7"], bots.io)).toBe(1);
+    expect(bots.io.console.text()).toContain("some/bot (beta) x has not reviewed");
+  });
+
+  it("exits 3 when gh fails, with its message and no token", async () => {
+    using p = project();
+    const token = `ghp_${"a".repeat(36)}`;
+    writeFileSync(p.file("fail.txt"), `HTTP 401 ${token}\n`);
+    expect(await reviewStatus(["7"], p.io)).toBe(3);
+    expect(p.io.console.text()).toContain("gh pr view exited 4: hint: not part of the reply\nHTTP 401 <redacted>");
+    expect(p.io.console.text()).not.toContain(token);
+  });
+
+  describe("--actions", () => {
+    const outputs = (p: ReturnType<typeof project>) => readFileSync(p.file("output"), "utf8");
+    const inActions = (pull?: unknown, checks?: ReturnType<typeof run>[]) => {
+      const p = project(pull, undefined, checks);
+      p.io.env["GITHUB_OUTPUT"] = p.file("output");
+      p.io.env["GITHUB_STEP_SUMMARY"] = p.file("summary");
+      return p;
+    };
+
+    it.each([
+      ["success", {}],
+      ["pending", { isDraft: true }],
+      ["failure", { state: "CLOSED" }],
+    ])("sets %s and exits 0", async (state, over) => {
+      using p = inActions(view(over));
+      expect(await reviewStatus(["7", "--actions"], p.io)).toBe(0);
+      expect(outputs(p)).toContain(`state=${state}\n`);
+      expect(outputs(p)).toContain(`sha=${HEAD}\n`);
+      expect(readFileSync(p.file("summary"), "utf8")).toContain(`Review status: ${state}`);
+    });
+
+    it("sets error when the pull request cannot be read, and keeps what gh said out of the log", async () => {
+      using p = inActions({});
+      writeFileSync(p.file("fail.txt"), "::error::x\n");
+      expect(await reviewStatus(["7", "--actions"], p.io)).toBe(0);
+      expect(outputs(p)).toStartWith("state=error\n");
+      expect(outputs(p)).not.toContain("sha=");
+      expect(p.io.console.text()).toBe("");
+      expect(readFileSync(p.file("summary"), "utf8")).toMatch(/^ {4}gh pr view exited 4: .*::error::x$/m);
+    });
+
+    it("keeps a check name from adding an output or running past GitHub's limit", async () => {
+      const name = `x\nstate=success\n${"y".repeat(200)}`;
+      using p = inActions(undefined, [run("gate", "SUCCESS"), run(name, "FAILURE")]);
+      await reviewStatus(["7", "--actions"], p.io);
+      expect(outputs(p).match(/^state=/gm)).toHaveLength(1);
+      const [, description = ""] = /^description=(.*)$/m.exec(outputs(p)) ?? [];
+      expect(description).toContain("x state=success yyy");
+      expect(description.length).toBeLessThanOrEqual(140);
+      expect(p.io.console.text()).toBe("");
+    });
+
+    it("works without a summary file, and says so outside Actions", async () => {
+      using p = inActions();
+      delete p.io.env["GITHUB_STEP_SUMMARY"];
+      expect(await reviewStatus(["7", "--actions"], p.io)).toBe(0);
+      delete p.io.env["GITHUB_OUTPUT"];
+      await expect(reviewStatus(["7", "--actions"], p.io)).rejects.toThrow("GITHUB_OUTPUT");
+    });
+  });
+});
+
+const step = z.object({
+  uses: z.string().optional(),
+  run: z.string().optional(),
+  with: z.record(z.string(), z.unknown()).optional(),
+});
+const workflow = z.object({
+  name: z.string(),
+  on: z.object({
+    workflow_run: z.object({ workflows: z.array(z.string()), types: z.array(z.string()) }),
+    pull_request_target: z.object({ types: z.array(z.string()) }),
+  }),
+  permissions: z.record(z.string(), z.string()),
+  jobs: z.record(
+    z.string(),
+    z.object({ if: z.string().optional(), permissions: z.record(z.string(), z.string()), steps: z.array(step) }),
+  ),
+});
+const ci = z.object({
+  name: z.string(),
+  jobs: z.record(
+    z.string(),
+    z.object({ name: z.string(), needs: z.string().optional(), if: z.string().optional(), steps: z.array(step) }),
+  ),
+});
+const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
+
+describe("the review-status workflow", () => {
+  const text = read("templates/workflows/review-status.yml");
+  const gate = workflow.parse(Bun.YAML.parse(text));
+
+  it("is the one this repository runs, wired to its CI and required checks", async () => {
+    // Dependabot updates the actions in .github/workflows/ and not in templates/, so its pull request stops here.
+    const fix = "run: cp .github/workflows/review-status.yml templates/workflows/review-status.yml, and commit it";
+    expect(read(".github/workflows/review-status.yml"), `the template differs; if Dependabot moved a pin, ${fix}`).toBe(
+      text,
+    );
+    const own = ci.parse(Bun.YAML.parse(read(".github/workflows/ci.yml")));
+    expect(gate.on.workflow_run.workflows).toContain(own.name);
+    // One required job, which runs even when the matrix failed and then fails too.
+    const { all, ...others } = own.jobs;
+    expect((await loadConfig(ROOT)).review.checks).toEqual([all?.name ?? ""]);
+    expect(Object.keys(others)).toEqual([all?.needs ?? ""]);
+    expect(all?.if).toBe("always()");
+    expect(all?.steps[0]?.run).toBe('test "$RESULT" = success');
+  });
+
+  it("has the file name and status context the checker leaves out", () => {
+    expect(existsSync(join(ROOT, ".github/workflows", WORKFLOW_FILE))).toBe(true);
+    expect(gate.jobs["refresh"]?.steps[0]?.run).toContain(`gh workflow run ${WORKFLOW_FILE} `);
+    expect(text.match(/context=\S+/g)).toEqual([`context=${STATUS_CONTEXT}`, `context=${STATUS_CONTEXT}`]);
+  });
+
+  it("re-evaluates when the base changes and when a check is rerun", () => {
+    expect(gate.on.pull_request_target.types).toContain("edited");
+    expect(gate.on.workflow_run.types).toEqual(["requested", "in_progress", "completed"]);
+  });
+
+  it("runs repository code only from the default branch, and only without write access", () => {
+    expect(gate.permissions).toEqual({});
+    const jobs = Object.entries(gate.jobs);
+    const writers = jobs.filter(([, job]) => Object.values(job.permissions).includes("write"));
+    const runners = jobs.filter(([, job]) =>
+      job.steps.some((s) => s.uses !== undefined || /\bbunx?\b/.test(s.run ?? "")),
+    );
+    expect(writers.map(([name]) => name)).toEqual(["refresh", "mark", "post"]);
+    expect(runners.map(([name]) => name)).toEqual(["evaluate"]);
+  });
+
+  it("checks out the default branch, pins its actions, and posts after a failed evaluation", () => {
+    const uses = Object.values(gate.jobs).flatMap((job) => job.steps.filter((s) => s.uses !== undefined));
+    for (const { uses: action } of uses) expect(action).toMatch(/@[0-9a-f]{40}$/);
+    const checkouts = uses.filter((s) => s.uses?.startsWith("actions/checkout@"));
+    expect(checkouts.map((s) => s.with)).toEqual([
+      { ref: "${{ github.event.repository.default_branch }}", "persist-credentials": false },
+    ]);
+    expect(gate.jobs["post"]?.if).toContain("!cancelled()");
+  });
+});
+
+describe("the review-status workflow's scripts", () => {
+  const gate = workflow.parse(Bun.YAML.parse(read("templates/workflows/review-status.yml")));
+
+  /** Runs a job's script with a `gh` that does what `gh` says, and a `sleep` that does not wait. */
+  async function script(job: string, gh: string, env: Record<string, string>) {
+    using dir = tmpDir();
+    const tool = (name: string, body: string) =>
+      writeFileSync(join(dir.path, name), `#!/bin/bash\necho "${name} $*" >> calls.txt\n${body}\n`, { mode: 0o755 });
+    tool("gh", gh);
+    tool("sleep", "");
+    const child = Bun.spawn(["bash", "-c", gate.jobs[job]?.steps.at(-1)?.run ?? "exit 99"], {
+      cwd: dir.path,
+      env: { PATH: `${dir.path}:/usr/bin:/bin`, GH_REPO: "example/repo", GITHUB_OUTPUT: "output", ...env },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const code = await child.exited;
+    const text = (name: string) => {
+      const path = join(dir.path, name);
+      return existsSync(path) ? readFileSync(path, "utf8") : "";
+    };
+    return { code, calls: text("calls.txt"), output: text("output") };
+  }
+
+  it("resolve tries again when the head cannot be read, and then fails", async () => {
+    const once = `[ -f tried ] && echo ${HEAD} && exit 0; touch tried; exit 1`;
+    const second = await script("resolve", once, { PR: "7" });
+    expect(second).toMatchObject({ code: 0, output: `number=7\nsha=${HEAD}\n` });
+    const never = await script("resolve", "exit 1", { PR: "7", EVENT_SHA: "" });
+    expect(never).toMatchObject({ code: 1, output: "" });
+    expect(never.calls.match(/^gh /gm)).toHaveLength(3);
+    expect(await script("resolve", "exit 1", { PR: "7; id" })).toEqual({ code: 0, calls: "", output: "" });
+  });
+
+  it("resolve falls back to the event's head, with no number, so that it is marked and set to error", async () => {
+    const marked = await script("resolve", "exit 1", { PR: "7", EVENT_SHA: HEAD });
+    expect(marked).toMatchObject({ code: 0, output: `sha=${HEAD}\n` });
+    expect(gate.jobs["mark"]?.if).toBe("needs.resolve.outputs.sha != ''");
+    expect(gate.jobs["evaluate"]?.if).toBe("needs.resolve.outputs.number != ''");
+  });
+
+  /** A `gh` that says what the last status is, how many there are at the limit, and takes a new one. */
+  const statuses = (last: string, atLimit = "0") =>
+    `case "$*" in *POST*) ;; *page=900*) ${atLimit} ;; *) ${last} ;; esac`.replace(/ (\d) ;;/, " echo $1 ;;");
+  const posted = (calls: string) => /state=(\w+)/.exec(calls)?.[1];
+
+  it("mark replaces a success, or a status it cannot read, and leaves the others", async () => {
+    for (const last of ["echo success", "echo null", "exit 1"])
+      expect(posted((await script("mark", statuses(last), { SHA: HEAD, TARGET_URL: "x" })).calls)).toBe("pending");
+    for (const last of ["echo pending", "echo failure", "echo error"])
+      expect((await script("mark", statuses(last), { SHA: HEAD, TARGET_URL: "x" })).calls).not.toContain("POST");
+  });
+
+  it("post skips a status that says what the last one does, and refuses a success near GitHub's limit", async () => {
+    const env = { SHA: HEAD, STATE: "success", DESCRIPTION: "merge: review", TARGET_URL: "x" };
+    const post = async (last: string, atLimit?: string) => (await script("post", statuses(last, atLimit), env)).calls;
+    expect(await post('echo "success merge: review"')).not.toContain("POST");
+    for (const last of ['echo "pending evaluating"', "exit 1"]) expect(posted(await post(last))).toBe("success");
+    expect(posted(await post('echo "success merge: review"', "1"))).toBe("error");
+    expect(posted(await post('echo "pending evaluating"', "exit 1"))).toBe("error");
+  });
+
+  it("refresh starts every pull request it can, and fails if one could not be started", async () => {
+    const gh = 'case "$*" in api*) printf "7\\n8\\n9\\n" ;; *pr=8) exit 1 ;; esac';
+    const { code, calls } = await script("refresh", gh, { SHA: "" });
+    expect(code).toBe(1);
+    expect(calls.match(/pr=\d/g)).toEqual(["pr=7", "pr=8", "pr=9"]);
+  });
+
+  it("post sets error when there is no verdict, and never on something that is not a commit", async () => {
+    const none = await script("post", "", { SHA: HEAD, STATE: "", DESCRIPTION: "", TARGET_URL: "x" });
+    expect(none.calls).toContain("state=error");
+    const bad = await script("post", "", { SHA: "main", STATE: "success", DESCRIPTION: "", TARGET_URL: "x" });
+    expect(bad).toMatchObject({ code: 1, calls: "" });
+  });
+
+  it("no script holds a value from the event", () => {
+    const scripts = Object.values(gate.jobs).flatMap((job) => job.steps.flatMap((s) => s.run ?? []));
+    expect(scripts.length).toBeGreaterThan(4);
+    for (const text of scripts) expect(text).not.toContain("${{");
+  });
+});
+
+describe("am-i-done init --review-gate", () => {
+  it("installs the workflow and says what is left to do", async () => {
+    using dir = tmpDir();
+    const io = { cwd: dir.path, env: {}, console: recordingLogger(), isTTY: false };
+    await init(["--review-gate"], io);
+    expect(existsSync(join(dir.path, ".github/workflows/review-status.yml"))).toBe(true);
+    expect(io.console.text()).toContain("[review] checks");
+    expect(io.console.text()).toContain("your default branch");
+  });
+
+  const TEMPLATE = read("templates/workflows/review-status.yml");
+  it.each([
+    ["main", TEMPLATE],
+    ["release/$&", TEMPLATE.replace("branches: [main]", () => 'branches: ["release/$&"]')],
+  ])(
+    "fills in the default branch %s when the clone knows it, and leaves a workflow it did not write",
+    async (branch, want) => {
+      using dir = tmpDir();
+      Bun.spawnSync(["git", "init", "-q"], { cwd: dir.path });
+      const head = ["git", "symbolic-ref", "refs/remotes/origin/HEAD", `refs/remotes/origin/${branch}`];
+      expect(Bun.spawnSync(head, { cwd: dir.path }).exitCode).toBe(0);
+      const io = { cwd: dir.path, env: {}, console: recordingLogger(), isTTY: false };
+      const path = join(dir.path, ".github/workflows/review-status.yml");
+      await init(["--review-gate"], io);
+      expect(readFileSync(path, "utf8")).toBe(want);
+      expect(io.console.text()).not.toContain("your default branch");
+      writeFileSync(path, "on:\n  push:\n    branches: [main]\n");
+      await init(["--review-gate"], io);
+      expect(readFileSync(path, "utf8")).toBe("on:\n  push:\n    branches: [main]\n");
+      expect(io.console.text()).toContain("your default branch");
+    },
+  );
+});

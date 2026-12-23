@@ -142,6 +142,7 @@ describe("planStages", () => {
       "bun-fmt",
       "bun-lint",
       "bun-version",
+      "fail-first",
       "lint",
       "rules",
       "test",

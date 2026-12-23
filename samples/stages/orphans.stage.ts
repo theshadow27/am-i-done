@@ -27,7 +27,7 @@ import type { Stage } from "am-i-done";
  * - A non-script file an import names (`./data.json`, `./style.css`) counts as reached but is never
  *   scanned, and is never reported itself since only script sources are checked.
  * - Only string-literal dynamic imports are seen. A plug-in loaded by a directory scan is never
- *   imported: add its glob to ENTRY_GLOBS.
+ *   imported: add its glob to ENTRY_GLOBS, or pass your own globs to `orphansStage`.
  */
 
 /** Directories whose modules are checked for being reachable. */
@@ -47,14 +47,18 @@ const JS_TO_TS: Record<string, string[]> = {
   ".cjs": [".cts"],
 };
 
-const transpiler = new Bun.Transpiler({ loader: "tsx" });
+/** In a `.ts` file `<T>() => x` is a generic arrow function; the `tsx` loader reads it as JSX and throws. */
+const TYPESCRIPT = /\.[cm]?ts$/;
+const loaders = { ts: new Bun.Transpiler({ loader: "ts" }), tsx: new Bun.Transpiler({ loader: "tsx" }) };
 /** `import type { A } from "./a"`, `export type { A } from "./a"`, `import("./a").A` in a type. */
 const TYPE_IMPORT = /\b(?:import|export)\s+type\b[^;]*?\bfrom\s*["']([^"']+)["']|\bimport\(\s*["']([^"']+)["']\s*\)/g;
 
-/** Every specifier `code` imports, values and types alike. */
-export function importsOf(code: string): string[] {
+/** Every specifier `code`, the text of `file`, imports: values and types alike. */
+export function importsOf(file: string, code: string): string[] {
   const types = [...code.matchAll(TYPE_IMPORT)].map((m) => (m[1] ?? m[2]) as string);
-  return [...transpiler.scanImports(code).map((i) => i.path), ...types];
+  // The scanner refuses a `#!` line, which a command's entry point starts with.
+  const transpiler = TYPESCRIPT.test(file) ? loaders.ts : loaders.tsx;
+  return [...transpiler.scanImports(code.replace(/^#!.*/, "")).map((i) => i.path), ...types];
 }
 
 function isFile(path: string): boolean {
@@ -105,7 +109,7 @@ export function reachable(entries: string[]): Set<string> {
     if (seen.has(file)) continue;
     seen.add(file);
     if (!SCRIPT.test(file)) continue;
-    for (const path of importsOf(readFileSync(file, "utf8"))) {
+    for (const path of importsOf(file, readFileSync(file, "utf8"))) {
       const target = resolveImport(file, path);
       if (target !== undefined) queue.push(target);
     }
@@ -119,10 +123,10 @@ export interface Reachability {
   orphans: string[];
 }
 
-export function unreachedModules(root: string): Reachability {
+export function unreachedModules(root: string, entryGlobs: string[] = ENTRY_GLOBS): Reachability {
   const rel = (f: string) => relative(root, f);
   const sources = globFiles(root, SOURCE_GLOBS).filter((f) => !TEST_FILE.test(rel(f)));
-  const entries = [...packageEntries(root), ...globFiles(root, ENTRY_GLOBS)].filter((f) => !TEST_FILE.test(rel(f)));
+  const entries = [...packageEntries(root), ...globFiles(root, entryGlobs)].filter((f) => !TEST_FILE.test(rel(f)));
   const live = reachable(entries);
   return {
     sources: sources.length,
@@ -134,23 +138,27 @@ export function unreachedModules(root: string): Reachability {
   };
 }
 
-export default {
-  id: "orphans",
-  description: "Every source module is reachable from an entry point",
-  command: async ({ root }) => {
-    const { sources, entries, orphans } = unreachedModules(root);
-    if (sources === 0) return { success: false, error: `no source files matched ${SOURCE_GLOBS.join(", ")}` };
-    if (entries === 0)
-      return {
-        success: false,
-        error: `no entry point resolved (package.json main/module/exports/bin, ${ENTRY_GLOBS.join(", ")})`,
-      };
-    if (orphans.length === 0)
-      return { success: true, output: `${sources} modules, all reachable from ${entries} entry point(s)` };
-    return { success: false, error: `${orphans.length} orphan module(s)`, output: orphans.join("\n") };
-  },
-  onFailure: [
-    "Delete the module and its spec, or import it from live code.",
-    "A module loaded by a directory scan or by a framework is never imported: add its glob to ENTRY_GLOBS.",
-  ],
-} satisfies Stage;
+/** The stage, for a project whose entry points are `entryGlobs` and what package.json names. */
+export const orphansStage = (entryGlobs: string[]) =>
+  ({
+    id: "orphans",
+    description: "Every source module is reachable from an entry point",
+    command: async ({ root }) => {
+      const { sources, entries, orphans } = unreachedModules(root, entryGlobs);
+      if (sources === 0) return { success: false, error: `no source files matched ${SOURCE_GLOBS.join(", ")}` };
+      if (entries === 0)
+        return {
+          success: false,
+          error: `no entry point resolved (package.json main/module/exports/bin, ${entryGlobs.join(", ")})`,
+        };
+      if (orphans.length === 0)
+        return { success: true, output: `${sources} modules, all reachable from ${entries} entry point(s)` };
+      return { success: false, error: `${orphans.length} orphan module(s)`, output: orphans.join("\n") };
+    },
+    onFailure: [
+      "Delete the module and its spec, or import it from live code.",
+      "A module loaded by a directory scan or by a framework is never imported: add its glob to the entry globs.",
+    ],
+  }) satisfies Stage;
+
+export default orphansStage(ENTRY_GLOBS);

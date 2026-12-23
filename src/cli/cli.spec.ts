@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { PlannedStage } from "../runner.js";
@@ -347,6 +347,18 @@ describe("init", () => {
     expect(scripts["am-i-done"]).toBe(`${install}bun bin/am-i-done.ts`);
     // --silent also hides why a stale lockfile failed.
     expect(install).toBe("bun install --frozen-lockfile --no-summary && ");
+  });
+
+  it("this repository's own git hooks are the ones init writes", () => {
+    const own = join(import.meta.dir, "../../.githooks");
+    const names = readdirSync(join(TEMPLATES, "hooks")).sort();
+    expect(names).toEqual(["pre-commit", "pre-push"]);
+    expect(readdirSync(own).sort()).toEqual(names);
+    for (const name of names) {
+      expect(readFileSync(join(own, name), "utf8")).toBe(readFileSync(join(TEMPLATES, "hooks", name), "utf8"));
+      // git passes over a hook its owner cannot execute, with only a hint. The other bits are the umask's.
+      expect(statSync(join(own, name)).mode & 0o100).toBe(0o100);
+    }
   });
 
   it("prints help", async () => {

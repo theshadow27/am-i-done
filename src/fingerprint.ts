@@ -26,10 +26,10 @@ export const dotenvLines = (root: string): string[] =>
     .sort()
     .map((name) => `${name}=${fileHash(join(root, name))}`);
 
-/** `process.env` without GIT_*: a hook's GIT_DIR / GIT_INDEX_FILE would point git at the hook's index. */
-export const gitlessEnv = (): Record<string, string> =>
+/** `env` without GIT_*: a hook's GIT_DIR / GIT_INDEX_FILE would point git at the hook's index. */
+export const gitlessEnv = (env: Record<string, string | undefined> = process.env): Record<string, string> =>
   Object.fromEntries(
-    Object.entries(process.env).filter((e): e is [string, string] => !e[0].startsWith("GIT_") && e[1] !== undefined),
+    Object.entries(env).filter((e): e is [string, string] => !e[0].startsWith("GIT_") && e[1] !== undefined),
   );
 
 export interface Git {

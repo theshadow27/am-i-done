@@ -25,7 +25,8 @@ copied into, and hardened in, more than half a dozen other projects. This packag
 merged into one, so they stop drifting apart, and in case it helps someone else.
 
 Bun only (1.4.5 or later), on macOS and Linux: it ends process trees with POSIX process groups.
-It ships TypeScript source, so you can read it in `node_modules`.
+It ships TypeScript source, so you can read it in `node_modules`. [CHANGELOG.md](CHANGELOG.md) lists
+what each release changed.
 
 ## Quick start
 
@@ -56,7 +57,8 @@ bun run review-pr 12 --post --repo example/repo --reviewers claude,codex
 ```
 
 The report names the reviewed head SHA, each reviewer's verdict, material issues, and non-blocking
-notes, and ends with a machine-readable disposition (`PASS` or `CHANGES_REQUESTED`). Exit 0 means
+notes, and ends with a machine-readable disposition (`PASS`, `CHANGES_REQUESTED`, or
+`NO_VERDICT` when a reviewer crashed and no other found a problem). Exit 0 means
 every reviewer returned `PASS` with no material issues. `--post` comments the report on the PR.
 Reviewers are told to block on material problems only, to treat nits as non-blocking, to audit the
 entire diff and report every material issue in one pass, and to keep comments generic: this is a
@@ -77,6 +79,7 @@ Stages, in an order derived from what each declares. The built-ins load where th
 | `typecheck`   | `bun check --no-script`                                                        | there is a `tsconfig.json`    |
 | `rules`       | the rule engine (below)                                                        | always                        |
 | `test`        | `bun test`                                                                     | not in `pre-commit`           |
+| `fail-first`  | tests the change adds, on the base ref, where they must fail (below)           | opted in; `pre-push`, `ci`    |
 
 A built-in whose tool is missing is left out, and every run says so (`left out: typecheck (no
 tsconfig.json)`); one named in `[stages] load` must have its tool. `bun lint` is Bun 1.5; a job
@@ -128,6 +131,72 @@ included), plus any project-local test preload, Bun's version, the lockfile, `bu
 a file a spec reads without importing it (a fixture opened with `fs`), which is why it is off by
 default. It never applies in CI, nor when the stage has arguments of its own, nor when
 `bunfig.toml` measures coverage, which needs the whole suite.
+
+### Fail first (opt-in)
+
+A test written for a change should fail without it. One that already passes on the base ref tests
+something that was true before, and tells the reviewer nothing about the change.
+
+```toml
+[stages.fail-first]
+enabled = true
+base = "origin/main" # compared through the merge-base
+mode = "report"      # a test that passes there is a warning; "fail": it fails the stage
+```
+
+The stage checks the merge-base out in scratch git worktrees (a second one only where a test passes in
+the first, to try it again without the snapshots the first run wrote), installs what that commit's lockfile
+says (without install scripts, which could rewrite the git hooks and config the worktree shares with
+your checkout), copies in the spec files the change adds or edits (untracked ones too, each with its
+`__snapshots__` file), runs them there, and removes the worktrees. It judges the tests that Bun's
+reporter lists here and not on the base, by file and full `describe` path:
+
+- **failed there**: good.
+- **passed there**: "passes without the change".
+- **did not load there**: an import the change creates does not resolve, or the file has an error.
+  The assertions were never tried, so this is counted on its own, and is not a violation.
+- **not run there**: skipped, a todo, or behind a hook that threw.
+- **not found there**: the file loaded, and its report does not have the test (a name that holds the
+  checkout's path, a test registered only when some file exists). `mode = "fail"` fails on this too.
+- **not judged**: the test shares its name with one the base has, the base's own version of the file
+  did not load, it is an `it.failing`, which passes by failing, or it has no snapshot to compare
+  with there.
+
+It runs in `pre-push` and `ci`, after `test`. What stops it from judging fails it in either mode: a
+base that is not there, a base whose dependencies do not install, a changed spec that does not load
+here. A shallow CI clone has no base: set `fetch-depth: 0` on `actions/checkout`. No changed specs is
+a pass that says so. A changed spec that `bun test` would not run here (outside `[test] root`, under
+`pathIgnorePatterns`, another runner's) is left alone, and the output says so.
+
+What it cannot tell:
+
+- A test whose body changed is not judged: a tightened assertion looks the same as a refactor.
+- A renamed test counts as added, as does one moved to another file, and one whose name differs
+  between checkouts (it holds a path, a date or a random value). A renamed file does not, where
+  git sees the rename (an uncommitted one needs `git mv`). Renames are why `report` is the default.
+- Only specs and their snapshots are copied. A test that fails there for want of a changed fixture or
+  helper counts as failed; one that imports a new helper counts as not loaded.
+- Files git ignores are absent there: `.env.test`, generated code, build output. A test that needs
+  one counts as failed or not loaded.
+- A base whose dependencies need their install scripts (a native module built on install) lacks what
+  those make, with the same effect. So does a base with a symlink that leads out of the repository:
+  the link is removed, so that nothing is written through it.
+- The tests that run there share the repository's git config, hooks and refs, as in any worktree: one
+  that changes those of the repository it runs in changes yours, as it does under `bun test`.
+- They run as you, too. Where the temp root is inside the project, one that removes its worktree's
+  `.git` and then runs git reaches your repository. The stage itself runs no git command in there.
+- Submodules are not initialised there: a test that needs one counts as failed or not loaded.
+- `it.failing` behind a destructuring (`const { failing } = it`) or a conditional alias is not
+  recognised, nor is `.failing` on a wrapper of your own that is not named `it` or `test`. It is
+  judged by what Bun reports: the wrong way round.
+- A file the change adds for `toMatchFileSnapshot` is not copied, so the test is not judged. One kept
+  outside the repository is not cleared between the two worktrees: the first run writes it, the
+  second finds it, and the test counts as passing there.
+- In a file with a `.only`, Bun lists the focused tests alone.
+- It runs plain `bun test`, without the arguments of a `test` stage of your own.
+- A test that blocks the process there (a loop the change fixes) holds the stage to its time limit.
+- `[test.reporter] junit` in bunfig.toml overrides the report it reads, so it refuses to run: pass
+  `--reporter=junit --reporter-outfile=<path>` to `bun test` instead.
 
 ## Stages
 
@@ -359,6 +428,11 @@ skip = []                          # [{ id = "lint", reason = "… (#123)" }]
 dirs = ["scripts/stages"]
 # modes = { lint = ["default", "ci"] }  # a built-in's modes, in place of its own
 
+[stages.fail-first]
+enabled = false                    # see Fail first above
+base = "origin/main"
+mode = "report"                    # "fail"
+
 [rules]
 recommended = true
 skip = []                          # [{ id = "no-as-any", reason = "… (#123)" }]
@@ -393,7 +467,8 @@ only checks: a fix there would land in the working tree while the commit takes t
 push sends the commits), so it
 fails and says how to fix and restage. Teammates run that
 same `git config` once after cloning, or add `"prepare": "git config core.hooksPath .githooks"` to
-package.json.
+package.json. Linked worktrees share that setting. Keep the path relative: git then runs the hooks of
+the worktree you commit or push from, where an absolute path runs one checkout's hooks for all of them.
 
 **CLAUDE.md** (or AGENTS.md). Tell agents the one command, and what not to do with it:
 
@@ -410,10 +485,55 @@ every commit. It runs typecheck, lint, the architecture rules and the tests.
 - Temp files come from `am-i-done/tmp` (`using dir = tmpDir("x-")`), never `mkdtemp` or `/tmp`.
 ```
 
+**A merge gate.** `am-i-done review-status <pr>` says whether a pull request may merge. It needs all of:
+
+- a passing review of the head commit, posted as a comment by someone who can write to the repository
+- every check in `[review] checks` succeeded, and no other check failed or still running
+- no open review threads, not a draft, and not behind the base branch
+- no GitHub review by someone who can write still requesting changes, and no other open pull request with
+  the same head
+- each bot in `[review] bots`, if any, has reviewed, and has reviewed the head once changes were requested
+
+A review is a comment that starts like this. `review-pr --post` in this repository writes it:
+
+```md
+**Disposition:** CHANGES_REQUESTED
+**Head:** `<full commit SHA>`
+**Base:** `main`
+**Material:** 2
+```
+
+The other dispositions are `PASS`, and `NO_VERDICT` for a review that failed: it allows nothing and is not a
+change request. `**Material:**`, the number of blocking issues, is optional. When change requests on two
+commits in a row do not bring that number down, the verdict is `decide`: more rounds are not settling it. A maintainer can overrule a review with `**Decision:** merge`, the same `**Head:**` and `**Base:**`
+lines, and a reason. It covers that commit only, and never the checks. The record must be the first thing in
+its comment, below at most a heading. One further down, or a line that starts
+with `Disposition:` or `Decision:` in any other form, gives `decide`, unless it is quoted or in a code block. Editing one voids it, even if it no longer looks like a record, since others can edit a comment that still
+shows its author's name: post a new one. Deleting one leaves no trace, and the record before it counts again.
+
+Every check on the head counts, two with one name included. Only rerunning a workflow's job replaces its result: a
+failure in an earlier run of the workflow stands until that run is rerun, or a commit is pushed. Of the results an
+app reports under one name, the newest counts, as it does for GitHub's own required checks.
+
+Exit codes: 0 may merge, 1 not yet, 2 usage or configuration, 3 could not be read, 4 a person decides.
+
+`am-i-done init --review-gate` installs a workflow that puts the verdict on each pull request as the
+`review-status` commit status. Set `[review] checks`, put your CI workflow's name under `workflow_run`
+and your default branch under `push` (`init` fills it in when the clone knows it), merge it, then require that status on the default branch, from GitHub Actions only, with branches up to date
+and conversations resolved before merging: the status is re-evaluated when the base moves, but not in the same
+instant, and not at all when a thread is reopened. List under `workflow_run` every workflow that reports on pull
+requests: the verdict waits for all checks, and one that finishes last without being listed leaves it pending. Require one CI job that needs
+all the others, not each by name: the names come from the default branch, so a pull request that renames
+a required check cannot pass. It runs the default branch's code, never the
+pull request's. Resolving a thread, a review (not a comment) on a fork's pull request, a check
+reported from outside GitHub Actions, or closing another pull request with the same head triggers nothing: run `gh workflow run review-status.yml -f pr=<n>`. Anyone who can push
+a branch can also write a workflow that sets the status, so it guards against mistakes, not against a
+maintainer.
+
 **CI.**
 
 ```yaml
-- uses: oven-sh/setup-bun@v2
+- uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
   with: { bun-version-file: package.json }
 - run: bun install --frozen-lockfile
 - run: bun run am-i-done # --ci is implied when CI is set
@@ -433,6 +553,19 @@ newer copy after an upgrade, copy the file from
 It is plain markdown, so other agents use the same file. Copy the `am-i-done-doctor` directory to where
 your agent looks for skills, or tell it: "Follow
 node_modules/am-i-done/templates/skills/am-i-done-doctor/SKILL.md and report."
+
+## Working on this repository
+
+`bun run am-i-done` is the definition of done here too. After cloning, turn on the git hooks:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+This covers every worktree of the clone, so run it once. Nothing runs it for you. Git then ignores
+`.git/hooks`: a hook you already have there stops running until you unset `core.hooksPath`. A commit takes
+about a second longer. A push runs the whole gate, tests included: about 25 seconds, and longer on a
+busy machine.
 
 ## Status
 

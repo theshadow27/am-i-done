@@ -2,6 +2,7 @@
 import { closeSync, existsSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 
+import { type Disposition, reviewHeader } from "../src/review/record.js";
 import { endGroups } from "../src/spawn.js";
 import { tmpDir, tmpFile } from "../src/tmp.js";
 
@@ -32,9 +33,6 @@ Runs an unshared-priors review of a GitHub pull request with independent local c
 
 export const REVIEWERS = ["claude", "codex"] as const;
 export type ReviewerId = (typeof REVIEWERS)[number];
-
-export const DISPOSITIONS = ["PASS", "CHANGES_REQUESTED"] as const;
-export type Disposition = (typeof DISPOSITIONS)[number];
 
 export const GH_TIMEOUT_MS = 60_000;
 export const REVIEWER_TIMEOUT_MS = 300_000;
@@ -316,7 +314,7 @@ export function reviewerArgv(id: ReviewerId, lastMessagePath?: string): string[]
   }
 }
 
-/** Pull a verdict out of a reviewer's final message. Unparseable output is a failure, not a PASS. */
+/** Pull a verdict out of a reviewer's final message. Unparseable output is a failure: no verdict. */
 export function parseReviewerOutput(id: ReviewerId, raw: string): ReviewerReport {
   const json = extractJsonObject(raw);
   if (json === undefined) return unparseable(id, raw);
@@ -327,8 +325,8 @@ export function parseReviewerOutput(id: ReviewerId, raw: string): ReviewerReport
 function unparseable(id: ReviewerId, raw: string): ReviewerReport {
   return {
     id,
-    verdict: "CHANGES_REQUESTED",
-    material: ["reviewer output did not contain a clear PASS or CHANGES_REQUESTED verdict"],
+    verdict: "NO_VERDICT",
+    material: [],
     nits: [],
     failure: "unparseable reviewer output",
     raw,
@@ -460,14 +458,14 @@ function tryParse(text: string): unknown {
   }
 }
 
+/** A finding by one reviewer stands whatever became of the others; a crash is not a finding, and not a pass. */
 export function aggregateDisposition(reviewers: ReviewerReport[]): Disposition {
-  if (reviewers.length === 0) return "CHANGES_REQUESTED";
-  for (const reviewer of reviewers) {
-    if (reviewer.failure !== undefined) return "CHANGES_REQUESTED";
-    if (reviewer.verdict !== "PASS") return "CHANGES_REQUESTED";
-    if (reviewer.material.length > 0) return "CHANGES_REQUESTED";
-  }
-  return "PASS";
+  const ran = reviewers.filter((reviewer) => reviewer.failure === undefined);
+  if (ran.some((reviewer) => reviewer.verdict === "CHANGES_REQUESTED" || reviewer.material.length > 0))
+    return "CHANGES_REQUESTED";
+  return reviewers.length > 0 && reviewers.every((r) => r.failure === undefined && r.verdict === "PASS")
+    ? "PASS"
+    : "NO_VERDICT";
 }
 
 /** Keep interpolated report text on one line and unable to open an HTML comment or fence. */
@@ -485,8 +483,7 @@ export function formatReport(result: ReviewResult): string {
   const lines = [
     `# Unshared-priors review of #${pr.number}`,
     "",
-    `**Disposition:** ${disposition}`,
-    `**Head:** \`${headSha}\``,
+    ...reviewHeader(disposition, headSha, pr.baseRefName, reviewers.flatMap((reviewer) => reviewer.material).length),
     `**PR:** ${safeReportText(pr.title)} (${safeReportText(pr.url)})`,
     "",
     "## Reviewers",
@@ -495,7 +492,7 @@ export function formatReport(result: ReviewResult): string {
     "| --- | --- | --- | --- |",
   ];
   for (const reviewer of reviewers) {
-    const verdict = reviewer.failure === undefined ? reviewer.verdict : `FAILED (${reviewer.verdict})`;
+    const verdict = reviewer.failure === undefined ? reviewer.verdict : `FAILED (${safeReportText(reviewer.failure)})`;
     lines.push(`| ${reviewer.id} | ${verdict} | ${reviewer.material.length} | ${reviewer.nits.length} |`);
     if (reviewer.summary !== undefined) lines.push("", `${reviewer.id}: ${safeReportText(reviewer.summary)}`);
   }
@@ -689,8 +686,8 @@ async function runCodexReviewer(prompt: string, io: ReviewIo, cwd: string): Prom
     logRawFailure(io, "codex", result);
     return {
       id: "codex",
-      verdict: "CHANGES_REQUESTED",
-      material: [failure],
+      verdict: "NO_VERDICT",
+      material: [],
       nits: [],
       failure,
       raw: result.output,
@@ -708,8 +705,8 @@ function reportFromRun(id: ReviewerId, result: CommandResult, io: ReviewIo): Rev
     logRawFailure(io, id, result);
     return {
       id,
-      verdict: "CHANGES_REQUESTED",
-      material: [failure],
+      verdict: "NO_VERDICT",
+      material: [],
       nits: [],
       failure,
       raw: result.output,
@@ -735,7 +732,7 @@ export async function postComment(pr: number, repo: string | undefined, body: st
   if (failure !== undefined) throw new Error(failure);
 }
 
-/** Run the review. Returns 0 on PASS, 1 on CHANGES_REQUESTED or reviewer failure, 2 on usage or fetch errors. */
+/** Run the review. Returns 0 on PASS, 1 on CHANGES_REQUESTED or NO_VERDICT (a reviewer failed), 2 on usage or fetch errors. */
 export async function reviewPr(argv: string[], io: ReviewIo): Promise<number> {
   let args: ParsedArgs;
   try {

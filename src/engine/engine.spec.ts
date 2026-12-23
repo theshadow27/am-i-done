@@ -348,6 +348,18 @@ describe("rules that use the tree and the graph", () => {
     ]);
   });
 
+  it("reports a cycle whose first file starts with a #! line", async () => {
+    const { root, config } = project(
+      { "src/a.ts": '#!/usr/bin/env bun\nimport "./b";\n', "src/b.ts": 'import "./a";\n' },
+      '[rules]\nrecommended = true\nskip = [{ id = "no-raw-temp", reason = "#1" }]\n',
+    );
+    using _ = root;
+    const result = await runEngine(config, await loadRules(config), { today: TODAY, only: ["no-import-cycles"] });
+    expect(result.violations.map((v) => `${v.file}:${v.line}:${v.column} ${v.snippet}`)).toEqual([
+      'src/a.ts:2:8 src/a.ts → src/b.ts → src/a.ts  import "./b";',
+    ]);
+  });
+
   it("reports a rule that throws, or cannot parse a file, as a problem naming both", async () => {
     const { root, config } = project({
       "scripts/rules/no-default-class.rule.ts": ASTRULE,

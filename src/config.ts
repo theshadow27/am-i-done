@@ -58,6 +58,19 @@ const schema = z.strictObject({
       dirs: z.array(z.string().min(1)).default(["scripts/stages"]),
       /** The modes a built-in stage runs in, by id, in place of its own (`{ lint = ["default", "ci"] }`). */
       modes: z.record(z.string().min(1), z.array(z.string().min(1)).min(1)).default({}),
+      /** The opt-in `fail-first` stage: a test a change adds must fail on `base`. */
+      "fail-first": z
+        .strictObject({
+          enabled: z.boolean().default(false),
+          /** The ref the change will land on. git must not take it for an option. */
+          base: z
+            .string()
+            .regex(/^[^-\s]\S*$/, "expected a git ref, such as origin/main")
+            .default("origin/main"),
+          /** `report`: a test that passes there is a warning. `fail`: it fails the stage. */
+          mode: z.enum(["report", "fail"]).default("report"),
+        })
+        .prefault({}),
     })
     .prefault({}),
   rules: z
@@ -99,6 +112,15 @@ const schema = z.strictObject({
           }),
         )
         .default([]),
+    })
+    .prefault({}),
+  /** What `am-i-done review-status` requires of a pull request, besides a passing review of its head. */
+  review: z
+    .strictObject({
+      /** Checks that must have succeeded, by the name GitHub shows (a matrix job has one per entry). */
+      checks: ids.default([]),
+      /** Bot reviewers, by login without `[bot]`: each must have reviewed, and reviewed the head once changes were requested. */
+      bots: ids.default([]),
     })
     .prefault({}),
   cache: z

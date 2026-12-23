@@ -13,7 +13,12 @@ import { tmpDir } from "./tmp.js";
  *
  * Detached children get neither the terminal's signals nor this process's death, so a watchdog
  * holds the list of live groups on a pipe from this process: when the pipe closes, however this
- * process ended (SIGKILL included), it ends every group still listed.
+ * process ended (SIGKILL included), it ends every group still listed. One gap remains: a child is
+ * listed just after it starts, since only then is its pid known, and a SIGKILL of this process
+ * between the two leaves that child running. The gap is microseconds long, and longer when the host
+ * is so busy that this process is paused in it. The watchdog starts before the first child, so that
+ * its own start is not in the gap. Holding each child back in a shell until it is listed would close
+ * it, for some 4 ms a child and an environment that shell has changed.
  *
  * Output goes to one temp file, unlinked before the child starts, rather than to pipes. A pipe fills
  * when the reader is busy, and a child blocked writing to a full pipe can stall long enough to trip
@@ -60,6 +65,7 @@ export async function spawnCaptured(argv: readonly string[], options: SpawnOptio
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(options.env)) if (value !== undefined) env[key] = value;
   using capture = captureFile();
+  watch();
 
   let child: Bun.Subprocess;
   try {
@@ -164,7 +170,8 @@ for p in $live; do kill -KILL -"$p" 2>/dev/null; done`;
 
 let watchdog: Bun.FileSink | undefined;
 
-function tell(line: string): void {
+/** The watchdog's list, starting the watchdog on first use. */
+function watch(): Bun.FileSink {
   if (watchdog === undefined) {
     const dog = Bun.spawn({
       cmd: ["sh", "-c", WATCHDOG],
@@ -176,8 +183,13 @@ function tell(line: string): void {
     dog.unref();
     watchdog = dog.stdin;
   }
-  watchdog.write(`${line}\n`);
-  watchdog.flush();
+  return watchdog;
+}
+
+function tell(line: string): void {
+  const list = watch();
+  list.write(`${line}\n`);
+  list.flush();
 }
 
 function track(pid: number): void {

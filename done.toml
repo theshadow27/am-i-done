@@ -27,5 +27,8 @@ require_issue = true # every waiver cites an issue: // doing-it-wrong-ignore <ru
 # match = "<text on the line>"
 # reason = "<why> (#<issue>)"
 
+[review] # am-i-done review-status, the merge gate
+checks = ["gate"] # the job in ci.yml that needs every other
+
 [cache]
 skip = true # a local rerun of an unchanged tree is skipped; never in CI

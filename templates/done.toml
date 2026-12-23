@@ -11,6 +11,10 @@ recommended = true # bun-version, typecheck, lint, bun-lint, bun-fmt, rules, tes
 dirs = ["scripts/stages"] # this project's *.stage.ts
 # modes = { lint = ["default", "ci"] }   # a built-in stage's modes, in place of its own
 # skip = [{ id = "lint", reason = "<why>, until #<issue>" }]
+# [stages.fail-first] # a test a change adds must fail on the base ref; off by default
+# enabled = true
+# base = "origin/main"
+# mode = "report" # or "fail"
 
 [rules]
 recommended = true # the built-in rules (doing-it-wrong --list)
@@ -26,6 +30,10 @@ require_issue = true # every waiver cites an issue: // doing-it-wrong-ignore <ru
 # file = "<path>"
 # match = "<text on the line>"
 # reason = "<why> (#<issue>)"
+
+[review] # am-i-done review-status, the merge gate (am-i-done init --review-gate)
+# checks = ["gate"] # the CI checks a merge needs, as GitHub names them
+# bots = [] # bot reviewers that must have reviewed, and the head once changes were requested, by login
 
 [cache]
 skip = true # a local rerun of an unchanged tree is skipped; never in CI

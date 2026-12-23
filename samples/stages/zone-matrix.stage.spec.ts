@@ -104,7 +104,7 @@ describe("buildGraph", () => {
     const root = join(dir.path, "repo");
     write(dir.path, { "outside.ts": "export {};" });
     write(root, {
-      "src/a.ts": 'import "./b.js"; import "../../outside"; import "bun:test"; import "./missing";',
+      "src/a.ts": '#!/usr/bin/env bun\nimport "./b.js"; import "../../outside"; import "bun:test"; import "./missing";',
       "src/b.ts": "export {};",
       "test/b.test.ts": 'import "../src/b";',
       "src/broken.ts": "import {",
@@ -113,6 +113,20 @@ describe("buildGraph", () => {
     expect(graph.importers).toEqual(new Map([["src/b.ts", new Set(["src/a.ts", "test/b.test.ts"])]]));
     expect(graph.unscannable).toEqual(["src/broken.ts"]);
     expect(graph.files.size).toBe(4);
+  });
+
+  it("reads a generic arrow function in .ts, .mts and .cts files, and JSX in a .tsx file", () => {
+    using dir = tmpDir();
+    write(dir.path, {
+      "src/a.ts": 'import "./c"; export const same = <T>() => (x: T) => x;',
+      "src/a.mts": 'import "./c"; export const same = <T>() => (x: T) => x;',
+      "src/a.cts": 'import "./c"; export const same = <T>() => (x: T) => x;',
+      "src/b.tsx": 'import "./c"; export const view = <p>text</p>;',
+      "src/c.ts": "export {};",
+    });
+    const graph = buildGraph(dir.path);
+    expect(graph.unscannable).toEqual([]);
+    expect(graph.importers.get("src/c.ts")).toEqual(new Set(["src/a.ts", "src/a.mts", "src/a.cts", "src/b.tsx"]));
   });
 
   it("warns about an unscannable file from the stage", async () => {

@@ -73,8 +73,8 @@ entry with a reason that still holds is a decision, not a finding.
 In CI, look for a job that exits 0 when a credential is missing, a required step whose failure is
 ignored, and a condition that is never true. Read what the step is for: ignoring a failed cleanup or
 an optional upload is fine, and so is leaving early when no file changed. Then read a few specs for
-assertions that cannot fail or never run. `node_modules/am-i-done/samples/README.md` lists rules for
-the common ones; suggest one only for a mistake you found here.
+assertions that cannot fail or never run. `node_modules/am-i-done/samples/README.md` lists rules and
+stages for the common ones; suggest one only for a mistake you found here.
 
 ### Fail-first tests
 
@@ -88,6 +88,8 @@ The `fail-first` stage runs the tests a change adds on the base ref, where they 
   setting. The CI checkout must fetch the base (`fetch-depth: 0`). It adds an install and a test run.
   It runs plain `bun test`, without the arguments of the project's own test stage. Where those raise the
   per-test timeout, a slow test can time out on the base and count as failed, whatever it asserts.
+  Even as a report it fails where the base's dependencies do not install, or where bunfig.toml sets a
+  JUnit reporter.
 
 Recommend starting with a report, and with the repository's own base branch:
 
@@ -116,7 +118,9 @@ mode = "report"
 Only where agents make many of the changes: look at commit trailers, agent instruction files and pull
 request text. Compare what is written down, wherever it is, with `## 8. Agent-driven workflow`. Look for
 the practice and not its name. Recommend the missing part that would have caught something in this
-history. A repository that agents rarely touch needs none of it.
+history. A repository that agents rarely touch needs none of it. On GitHub, where pull requests merge
+without a passing review of their last commit, `am-i-done init --review-gate` can enforce one. Check first
+that the installed README describes it.
 
 ## Report
 

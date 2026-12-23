@@ -21,20 +21,28 @@ export const SCRIPTS = {
 /** The agent skill: where the package keeps it, and where `--skill` puts it. */
 export const SKILL = "skills/am-i-done-doctor/SKILL.md";
 
-export const USAGE = `Usage: am-i-done init [--hooks] [--skill]
+export const USAGE = `Usage: am-i-done init [--hooks] [--review-gate] [--skill]
 
 Sets up the current directory: done.toml, an example rule and its fixtures, the stages folder,
 the package.json scripts, and .gitignore. Never overwrites a file that exists.
 
-  --hooks    Also install git hooks (pre-commit, pre-push) in .githooks/ and point git at them
-  --skill    Also install the am-i-done-doctor agent skill in .claude/skills/`;
+  --hooks         Also install git hooks (pre-commit, pre-push) in .githooks/ and point git at them
+  --review-gate   Also install the workflow that sets the review-status commit status on pull requests
+  --skill         Also install the am-i-done-doctor agent skill in .claude/skills/`;
+
+const REVIEW_WORKFLOW = ".github/workflows/review-status.yml";
 
 /** `am-i-done init`. Returns the exit code. */
 export async function init(argv: string[], io: Io): Promise<number> {
   const { values } = parseArgs({
     args: argv,
     strict: true,
-    options: { hooks: { type: "boolean" }, skill: { type: "boolean" }, help: { type: "boolean", short: "h" } },
+    options: {
+      hooks: { type: "boolean" },
+      "review-gate": { type: "boolean" },
+      skill: { type: "boolean" },
+      help: { type: "boolean", short: "h" },
+    },
   });
   if (values.help) {
     io.console.info(USAGE);
@@ -68,12 +76,36 @@ export async function init(argv: string[], io: Io): Promise<number> {
     place("hooks/pre-push", ".githooks/pre-push", 0o755);
     report.push(setHooksPath(root));
   }
+  if (values["review-gate"]) {
+    const workflow = join(root, REVIEW_WORKFLOW);
+    const kept = existsSync(workflow);
+    place("workflows/review-status.yml", REVIEW_WORKFLOW);
+    const branch = kept ? undefined : defaultBranch(root);
+    if (branch === undefined)
+      report.push("  to do    put your default branch under push: branches in review-status.yml, if it is not main");
+    else if (branch !== "main")
+      writeFileSync(
+        workflow,
+        readFileSync(workflow, "utf8").replace("branches: [main]", () => `branches: [${JSON.stringify(branch)}]`),
+      );
+    report.push(
+      "  to do    name the required checks in done.toml: [review] checks = [...]",
+      "  to do    put your CI workflow's name under workflow_run in review-status.yml",
+      "  to do    once it is on the default branch, require the review-status status there",
+    );
+  }
   if (values.skill) place(SKILL, `.claude/${SKILL}`);
 
   io.console.info(
     ["am-i-done init:", ...report, "", "Next: bun run am-i-done --list, then bun run am-i-done"].join("\n"),
   );
   return 0;
+}
+
+/** What the remote's default branch was when this was cloned. Only a clone knows: there is no local setting for it. */
+function defaultBranch(root: string): string | undefined {
+  const head = Bun.spawnSync(["git", "symbolic-ref", "refs/remotes/origin/HEAD"], { cwd: root, stderr: "ignore" });
+  return /^refs\/remotes\/origin\/(.+)$/.exec(head.stdout.toString().trim())?.[1];
 }
 
 /**
