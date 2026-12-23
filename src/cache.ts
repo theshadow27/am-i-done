@@ -1,19 +1,23 @@
-import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { discoverSpecs, reading, unreadable } from "./discover-specs.js";
 import { dotenvLines, envLines, fileHash, type Git, gitIn, sha } from "./fingerprint.js";
 
 /**
  * The local skip: a run whose whole state matches a recent pass is not run again.
  *
  * The state is more than the source. A recorded pass is keyed on HEAD and the working tree's
- * difference from it (tracked and untracked files git does not ignore, submodules too), Bun's
- * version, the OS and time zone, the context and mode, what `bun install` resolved, every root
- * `.env*` file, the caller's environment, and the date. Any change runs the gate. A pass is reused for at most `max_age_minutes`, never in CI, and
- * only when the tree did not change while it ran (a fixer rewrote files): that run is not recorded.
+ * difference from it (tracked and untracked files git does not ignore, submodules too), the specs
+ * git does not see (`bun test` runs an ignored one all the same), Bun's version, the OS and time
+ * zone, the context and mode, what `bun install` resolved, every root `.env*` file, the caller's
+ * environment, and the date. Any change runs the gate. A pass is reused for at most
+ * `max_age_minutes`, never in CI, and only when the tree did not change while it ran (a fixer
+ * rewrote files): that run is not recorded.
  *
  * Not covered, by design: a hand-edited file inside node_modules (names and links are read, not
- * contents), and gitignored build output a stage regenerates.
+ * contents), and any other gitignored file, such as build output a stage regenerates or a helper
+ * only an ignored spec imports.
  */
 
 export const PASSES_FILE = "am-i-done-passes";
@@ -21,6 +25,19 @@ export const PASSES_KEPT = 50;
 
 /** Fields before the path in a `git status --porcelain=v2` entry, by its kind. */
 const FIELDS_BEFORE_PATH: Record<string, number> = { "1": 8, u: 10, "?": 1 };
+
+const entry = (dir: string, name: string): string => {
+  const path = join(dir, name);
+  return lstatSync(path).isSymbolicLink() ? `${name}->${readlinkSync(path)}` : name;
+};
+
+/** A changed path's content. git lists a link to a directory, and a repository inside this one, as one path. */
+function onDisk(root: string, path: string): string {
+  const full = join(root, path);
+  // `statSync` alone would throw on a link to itself.
+  if (existsSync(full) && statSync(full).isDirectory()) return entry(root, path);
+  return reading(() => fileHash(full), unreadable("unreadable"));
+}
 
 /**
  * The working tree's difference from HEAD: every changed, deleted or untracked file git does not
@@ -41,17 +58,23 @@ export function worktreeState(git: Git, root: string): string | undefined {
       const path = fields.slice(FIELDS_BEFORE_PATH[fields[0] as string] ?? 1).join(" ");
       const submodule = fields[0] !== "?" && fields[2]?.startsWith("S") === true;
       const inner = submodule ? (worktreeState(gitIn(join(root, path)), join(root, path)) ?? "unreadable") : "";
-      return `${fields.slice(0, 2).join(" ")} ${path}=${submodule ? inner : fileHash(join(root, path))}`;
+      return `${fields.slice(0, 2).join(" ")} ${path}=${submodule ? inner : onDisk(root, path)}`;
     });
   return sha([`head=${git.run(["rev-parse", "--verify", "-q", "HEAD"]) ?? "none"}`, ...lines.sort()].join("\n"));
 }
 
-const listing = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir).sort() : []);
+/**
+ * The specs `bun test` runs whose content {@link worktreeState} does not hold, as `path=hash`: one
+ * git ignores, and one behind a link, of which git records only where it points.
+ */
+function unseenSpecs(git: Git, root: string): string[] {
+  const listed = new Set(git.run(["ls-files", "-z", "--cached", "--others", "--exclude-standard"])?.split("\0"));
+  return discoverSpecs(root)
+    .filter((spec) => !listed.has(spec) || lstatSync(join(root, spec)).isSymbolicLink())
+    .map((spec) => `${spec}=${onDisk(root, spec)}`);
+}
 
-const entry = (dir: string, name: string): string => {
-  const path = join(dir, name);
-  return lstatSync(path).isSymbolicLink() ? `${name}->${readlinkSync(path)}` : name;
-};
+const listing = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir).sort() : []);
 
 /**
  * What `bun install` resolved, without reading every file: the root `node_modules` entries (one
@@ -82,6 +105,7 @@ export function stateKey(root: string, git: Git, input: StateInput): string | un
   if (tree === undefined) return undefined;
   const parts = [
     `tree=${tree}`,
+    `specs=${sha(unseenSpecs(git, root).join("\n"))}`,
     `bun=${Bun.version}`,
     `os=${process.platform}`,
     `tz=${Intl.DateTimeFormat().resolvedOptions().timeZone}`,

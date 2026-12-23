@@ -119,8 +119,10 @@ fails. A passing run costs a few lines of context.
 
 A local rerun of a state that passed in the last hour is skipped. The state is HEAD and every
 changed or untracked file git does not ignore (read from `git status`, so nothing is written to the
-repository), plus Bun's version, the OS and time zone, what `bun install` resolved, every `.env*` file, the environment and the date, so any change runs the gate again. It
-never applies in CI. `--no-cache` runs anyway; `[cache] skip = false` turns it off.
+repository), every spec `bun test` runs although git ignores it, Bun's version, the OS and time zone,
+what `bun install` resolved, every `.env*` file, the environment and the date, so any change runs the
+gate again. Other ignored files are not part of it: after changing one a stage reads, use
+`--no-cache`. It never applies in CI. `--no-cache` runs anyway; `[cache] skip = false` turns it off.
 
 ### The spec cache (opt-in)
 

@@ -37,6 +37,10 @@ behaviour.
 - With `[cache] specs = true`, `test` fails if Bun ran fewer spec files than it was given.
 - Fixed: with `[cache] specs = true`, the `test` stage never ran a spec that git ignores, though
   `bun test` does, so one that failed was not reported. Such a spec now runs every time.
+- Fixed: after a pass, a change to a spec that git ignores did not count as a change, so the next local run
+  said "this exact state passed" without running it.
+- Fixed: a local run crashed (`EISDIR`) in a repository with an untracked link to a directory, or an untracked
+  repository inside it.
 
 ## 0.12.1 - 2026-12-21
 

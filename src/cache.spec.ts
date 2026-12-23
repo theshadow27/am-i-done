@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -64,6 +64,20 @@ describe("worktreeState", () => {
     expect(worktreeState(git, dir.path)).not.toBe(before);
   });
 
+  it("reads past an untracked link to a directory or to itself, and a repository inside this one", () => {
+    const { dir, git } = repo();
+    using _ = dir;
+    mkdirSync(join(dir.path, "nested"));
+    gitIn(join(dir.path, "nested")).run(["init", "-q"]);
+    writeFileSync(join(dir.path, "nested", "a.ts"), "1");
+    symlinkSync("loop", join(dir.path, "loop"));
+    symlinkSync("nested", join(dir.path, "link"));
+    const before = worktreeState(git, dir.path);
+    rmSync(join(dir.path, "link"));
+    symlinkSync(".git", join(dir.path, "link"));
+    expect(new Set([undefined, before, worktreeState(git, dir.path)]).size).toBe(3);
+  });
+
   it("is undefined outside a repository", () => {
     using dir = tmpDir();
     expect(worktreeState(gitIn(dir.path), dir.path)).toBeUndefined();
@@ -100,6 +114,34 @@ describe("stateKey", () => {
     writeFileSync(join(dir.path, "a.ts"), "changed");
     others.push(stateKey(dir.path, git, input));
     expect(new Set([key, ...others]).size).toBe(6);
+  });
+
+  it("changes with a spec git does not see: ignored, or behind a link", () => {
+    const { dir, git } = repo();
+    using _ = dir;
+    using outside = tmpDir();
+    const write = (path: string, text: string) => writeFileSync(join(dir.path, path), text);
+    write(".gitignore", "*.local.spec.ts\n*.out\n");
+    write("linked.out", "1");
+    symlinkSync("linked.out", join(dir.path, "link.spec.ts"));
+    writeFileSync(join(outside.path, "far.spec.ts"), "1");
+    symlinkSync(outside.path, join(dir.path, "far"));
+    const key = () => stateKey(dir.path, git, input);
+    const keys = [key()];
+    write("a.local.spec.ts", "1");
+    keys.push(key());
+    write("a.local.spec.ts", "2");
+    keys.push(key());
+    write("linked.out", "2");
+    keys.push(key());
+    writeFileSync(join(outside.path, "far.spec.ts"), "2");
+    keys.push(key());
+    expect(new Set(keys).size).toBe(5);
+    write("build.out", "1");
+    expect(key()).toBe(keys.at(-1));
+    // Bun fails on a spec it may not read, so the state must be readable for that run to happen.
+    chmodSync(join(dir.path, "a.local.spec.ts"), 0);
+    expect(key()).toBeDefined();
   });
 
   it("is undefined when the tree cannot be read", () => {
