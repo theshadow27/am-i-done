@@ -10,6 +10,7 @@ import { parseJunit } from "./junit.js";
 import { sweepScratchTrees } from "./scratch-tree.js";
 import { stageArgv } from "./stage-process.js";
 import failFirst from "./stages/builtin/fail-first.stage.js";
+import type { TestClass } from "./test-classes.js";
 import { recordingLogger } from "./testing.js";
 import { sweepDeadTmpRoots, tmpDir, tmpScope } from "./tmp.js";
 
@@ -233,17 +234,40 @@ describe("the stage, as the gate runs it", () => {
     expect(await failFirst.enabled(off.path)).toBe("opt-in: [stages.fail-first] enabled = true");
   });
 
-  it("gives a test the time its class does", async () => {
+  it("gives a test the time its class does, and leaves alone a class that is not in the run", async () => {
     const root = repo({
-      "done.toml":
-        '[tests.unit]\nfiles = ["a.spec.ts"]\n[tests.integration]\nfiles = ["b.spec.ts"]\ntest_timeout_ms = 50\n',
+      "done.toml": `[tests.unit]
+files = ["a.spec.ts"]
+[tests.integration]
+files = ["b.spec.ts"]
+test_timeout_ms = 50
+[tests.e2e]
+files = ["c.spec.ts"]
+`,
       "work.ts": "export const work = () => Bun.sleep(300);\n",
     });
     const spec = `${BUN}import { work } from "./work";\nit("works in time", async () => { await work(); });\n`;
     write(root, { "work.ts": "export const work = () => {};\n", "a.spec.ts": spec, "b.spec.ts": spec });
-    const { output } = await runFailFirst(options(root), config());
+    // Loading it is enough to need what is not here.
+    write(root, { "c.spec.ts": 'throw new Error("no server");\n' });
+    const run = (testClasses: readonly TestClass[]) => runFailFirst({ ...options(root), testClasses }, config());
+    const left = "c.spec.ts changed, but this run leaves out its class (e2e), so it was not checked";
+    const { output, warnings } = await run(["unit", "integration"]);
     expect(output).toContain("1 passed there: passes without the change\n  a.spec.ts:3 works in time\n");
     expect(output).toContain("1 failed there, as it should\n  b.spec.ts:3 works in time");
+    expect(output).toEndWith(left);
+    expect(warnings?.at(-1)).toBe(left);
+
+    for (const path of ["a.spec.ts", "b.spec.ts"]) rmSync(join(root, path));
+    const none = (ran: string) => ({
+      success: true,
+      output: expect.stringMatching(
+        new RegExp(`^no specs added .* in the test classes this run includes \\(${ran}\\)\nc\\.spec\\.ts changed`),
+      ),
+      warnings: [left],
+    });
+    expect(await run(["unit"])).toEqual(none("unit"));
+    expect(await run([])).toEqual(none("none"));
   });
 
   it("says so when no spec changed", async () => {

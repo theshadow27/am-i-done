@@ -221,7 +221,9 @@ reporter lists here and not on the base, by file and full `describe` path:
   with there.
 
 It runs in `pre-push` and `ci`, after `test`, or after every test class. A test gets its class's
-`test_timeout_ms` there. The added specs of a class that `pre-push` leaves out run there too. What stops it from judging fails it in either mode: a
+`test_timeout_ms` there. Only the classes this run includes are judged: where one is left out, by the
+mode or by `--skip`, what its specs need may be missing, and a test that fails there for that reason
+would look proven. The output names each spec it left for that. What stops it from judging fails it in either mode: a
 base that is not there, a base whose dependencies do not install, a changed spec that does not load
 here. A shallow CI clone has no base: set `fetch-depth: 0` on `actions/checkout`. No changed specs is
 a pass that says so. A changed spec that `bun test` would not run here (outside `[test] root`, under

@@ -8,7 +8,7 @@ import { chooseParser, parse, type Parser, type TSESTree, walk } from "./engine/
 import { gitIn, gitlessEnv } from "./fingerprint.js";
 import { type FileReport, parseJunit, type ReportedCase } from "./junit.js";
 import { ownDirectory, run, scratchTree } from "./scratch-tree.js";
-import { byClass, type ClassConfig } from "./test-classes.js";
+import { byClass, type ClassConfig, type TestClass, type TestsConfig } from "./test-classes.js";
 import { tmpFile, type TmpScope, tmpScope } from "./tmp.js";
 import type { StageOptions, StageResult } from "./types.js";
 
@@ -27,7 +27,7 @@ const LIST_ONLY = "(?!)";
 const NAMED = 10;
 
 type FailFirstConfig = Config["stages"]["fail-first"];
-type FailFirstOptions = Pick<StageOptions, "root" | "env" | "signal">;
+type FailFirstOptions = Pick<StageOptions, "root" | "env" | "signal" | "testClasses">;
 
 /** A spec that differs from the base, and its path there unless it is new. */
 export interface ChangedSpec {
@@ -358,10 +358,18 @@ async function check(options: FailFirstOptions, { base, mode }: FailFirstConfig)
   const { root } = options;
   const commit = mergeBase(root, base);
   const since = `${base} (${commit.slice(0, 9)})`;
-  const changed = changedSpecs(root, commit);
-  if (changed.length === 0) return { success: true, output: `no specs added or changed since ${since}` };
-  refuseOwnReport(root, "");
+  const every = changedSpecs(root, commit);
+  if (every.length === 0) return { success: true, output: `no specs added or changed since ${since}` };
   const all = discoverSpecs(root);
+  const { tests } = await loadConfig(root);
+  const classes = [...byClass(all, tests)];
+  const { changed, left } = inThisRun(every, classes, options.testClasses);
+  if (changed.length === 0) {
+    const ran = `(${options.testClasses?.join(", ") || "none"})`;
+    const output = [`no specs added or changed since ${since} in the test classes this run includes ${ran}`, ...left];
+    return { success: true, output: output.join("\n"), warnings: left };
+  }
+  refuseOwnReport(root, "");
   const ours = changed.map((s) => s.path).filter((path) => all.includes(path) && runsWhenNamed(path));
   const here = await listCases(root, ours, options);
   const failed = [...here].flatMap(([path, report]) => {
@@ -370,16 +378,38 @@ async function check(options: FailFirstOptions, { base, mode }: FailFirstConfig)
   });
   if (failed.length > 0) throw new Error(`bun test could not list the tests in\n${failed.join("\n")}`);
   const specs = changed.filter((s) => (here.get(s.path)?.cases.length ?? 0) > 0);
-  const notes = changed.flatMap(({ path }) => {
+  const unchecked = changed.flatMap(({ path }) => {
     if (all.includes(path) && !runsWhenNamed(path))
       return [`${path} changed, but Bun runs nothing when given a path with its extension in capitals: rename it`];
     if (!here.has(path)) return [`${path} changed, but bun test does not run it here, so it was not checked`];
     return specs.some((s) => s.path === path) ? [] : [`${path} changed, but lists no tests here, so none were checked`];
   });
+  const notes = [...unchecked, ...left];
   // Nothing to look for on the base, so no reason to build it.
   if (specs.length === 0) return resultOf([], notes, since, mode);
-  const { verdicts } = await runOnBase(options, commit, specs, here, await classArgs(root, all));
+  const { verdicts } = await runOnBase(options, commit, specs, here, classArgs(classes, tests));
   return resultOf(verdicts, notes, since, mode);
+}
+
+type Classes = ReadonlyArray<[TestClass, readonly string[]]>;
+
+/**
+ * The changed specs this run can judge, and a line for each it leaves alone because its class is not
+ * in the run (`included`; absent: every one is). Where a class is left out, what its specs need may
+ * be missing too, and a test that fails on the base for want of a server would count as a good one.
+ */
+function inThisRun(specs: ChangedSpec[], classes: Classes, included: FailFirstOptions["testClasses"]) {
+  const out = classes.filter(([id]) => included?.includes(id) === false);
+  const classOf = ({ path }: ChangedSpec) => out.find(([, paths]) => paths.includes(path))?.[0];
+  return {
+    changed: specs.filter((s) => classOf(s) === undefined),
+    left: specs.flatMap((s) => {
+      const id = classOf(s);
+      return id === undefined
+        ? []
+        : [`${s.path} changed, but this run leaves out its class (${id}), so it was not checked`];
+    }),
+  };
 }
 
 type ArgsOf = (path: string) => string[];
@@ -388,9 +418,7 @@ type ArgsOf = (path: string) => string[];
  * Each spec's own `bun test` arguments: the time its class gives a test. With Bun's 5 seconds, a slow
  * integration test would time out on the base and count as failing there, whatever it asserts.
  */
-async function classArgs(root: string, all: readonly string[]): Promise<ArgsOf> {
-  const { tests } = await loadConfig(root);
-  const classes = [...byClass(all, tests)];
+function classArgs(classes: Classes, tests: TestsConfig): ArgsOf {
   return (path) =>
     classes
       .filter(([, specs]) => specs.includes(path))

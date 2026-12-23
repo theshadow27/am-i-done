@@ -9,6 +9,7 @@ import { gitIn } from "../fingerprint.js";
 import { consoleLogger, PLAIN, runOutput, styleFor } from "../log.js";
 import { type PlannedStage, type RunOptions, runStages } from "../runner.js";
 import { BUILTIN_DIR, planStages } from "../stages/load.js";
+import { configuredClasses } from "../test-classes.js";
 import { today } from "../today.js";
 import type { Context, Logger } from "../types.js";
 
@@ -96,8 +97,11 @@ export async function amIDone(argv: string[], io: Io): Promise<number> {
     return 0;
   }
   const out = runOutput(context, join(config.root, config.run.out_dir), io.console);
+  const classes = configuredClasses(config.tests);
+  const inRun = (id: string) => plan.some((p) => p.stage.id === id) && !skipped.includes(id);
   const report = await runStages(selected, {
     ...runOptions(config, values, io, context, mode),
+    ...(classes.length > 0 ? { testClasses: classes.filter(inRun) } : {}),
     log: out.log,
     progress: out.progress,
   });
