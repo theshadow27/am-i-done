@@ -65,6 +65,10 @@ describe("specHashes", () => {
     expect(hash()).toBe(before);
     writeFileSync(join(dir.path, "packages/lib/b.ts"), "2;\n");
     expect(hash()).not.toBe(before);
+    // A repository beside it that git cannot read: no two states are the same.
+    Bun.spawnSync(["git", "init", "-q", "inner"], { cwd: dir.path });
+    writeFileSync(join(dir.path, "inner/.git/config"), "[broken");
+    expect(hash()).not.toBe(hash());
   });
 
   it("changes a spec's hash when anything it imports changes, and every spec's when shared inputs do", () => {

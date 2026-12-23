@@ -26,8 +26,9 @@ import { dotenvLines, envLines, fileHash, type Git, gitIn, placeInRepository, sh
  *
  * Not covered, by design: a hand-edited file inside node_modules (names and links are read, not
  * contents), and any other gitignored file, such as build output a stage regenerates or a helper
- * only an ignored spec imports. A repository with a link to a directory git knows nothing of has no
- * state, so nothing is skipped there.
+ * only an ignored spec imports. Nor is what a link inside a submodule, or inside another inner
+ * repository, leads to outside it. Where this repository itself has a link to a directory git knows
+ * nothing of, there is no state, and nothing is skipped.
  */
 
 export const PASSES_FILE = "am-i-done-passes";
@@ -45,10 +46,10 @@ const entry = (dir: string, name: string): string => {
 const isDirectory = (path: string): boolean => existsSync(path) && statSync(path).isDirectory();
 const isLink = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true;
 
-/** A changed path's content. git lists a link to a directory, and a repository inside this one, as one path. */
+/** A changed path's content; where a link leads, for one to a directory. */
 function onDisk(root: string, path: string): string {
   const full = join(root, path);
-  if (isDirectory(full)) return isLink(full) ? entry(root, path) : innerRepository(full);
+  if (isDirectory(full)) return entry(root, path);
   return reading(() => fileHash(full), unreadable("unreadable"));
 }
 
@@ -82,25 +83,31 @@ export function worktreeState(git: Git, beside?: string): string | undefined {
       return { path, submodule, change: fields.slice(0, 2).join(" ") };
     })
     .filter(({ path }) => beside === undefined || !path.startsWith(beside))
-    .map(
-      ({ path, submodule, change }) =>
-        `${change} ${path}=${submodule ? innerRepository(join(top, path)) : onDisk(top, path)}`,
-    );
+    .map(({ path, submodule, change }) => {
+      const full = join(top, path);
+      // git lists a repository inside this one that is no submodule as one path too.
+      const inner = submodule || (isDirectory(full) && !isLink(full));
+      const state = inner ? innerRepository(full) : onDisk(top, path);
+      return state === undefined ? undefined : `${change} ${path}=${state}`;
+    });
+  if (lines.includes(undefined)) return undefined;
   return sha([`head=${git.run(["rev-parse", "--verify", "-q", "HEAD"]) ?? "none"}`, ...lines.sort()].join("\n"));
 }
 
-/** The state of a submodule, or of another repository inside this one. */
-function innerRepository(path: string): string {
-  // Where it is not checked out, git would answer for the repository around it, without end.
-  if (!isDirectory(path) || placeInRepository(gitIn(path))?.prefix !== "") return "not checked out";
-  return worktreeState(gitIn(path)) ?? "unreadable";
+/** The state of a submodule, or of another repository inside this one; `undefined` if git cannot tell. */
+function innerRepository(path: string): string | undefined {
+  if (!existsSync(join(path, ".git"))) return "not checked out";
+  const git = gitIn(path);
+  // With a broken `.git`, git answers for the repository around it, without end.
+  return placeInRepository(git)?.prefix === "" ? worktreeState(git) : undefined;
 }
 
 /** Every path of the repository that git does not ignore, from its top, and those of them that are links. */
-function listed(top: string): { paths: Set<string>; links: string[] } {
+function listed(git: Git, top: string): { paths: Set<string>; links: string[] } | undefined {
+  const listing = git.run(["-C", top, "ls-files", "-s", "-z", "--cached", "--others", "--exclude-standard"]);
+  if (listing === undefined) return undefined;
   const paths = new Set<string>();
   const links: string[] = [];
-  const listing = gitIn(top).run(["ls-files", "-s", "-z", "--cached", "--others", "--exclude-standard"]) ?? "";
   for (const line of listing.split("\0").filter(Boolean)) {
     // `<mode> <object> <stage><tab><path>`, and the path alone for an untracked file.
     const [, mode, tracked] = /^(\d{6}) [0-9a-f]+ \d\t(.*)$/s.exec(line) ?? [];
@@ -175,15 +182,15 @@ export function stateKey(root: string, git: Git, input: StateInput): string | un
   if (place === undefined || tree === undefined) return undefined;
   // A project in a folder the repository around it ignores: git reports no change to any of it.
   if (place.prefix !== "" && git.run(["check-ignore", "-q", "."]) !== undefined) return undefined;
-  const { paths, links } = listed(place.top);
-  const linked = behindLinks(place.top, links);
-  if (linked === undefined) return undefined;
+  const files = listed(git, place.top);
+  const linked = files && behindLinks(place.top, files.links);
+  if (files === undefined || linked === undefined) return undefined;
   const parts = [
     // Several projects may share a repository, and with it the file the passes are in.
     `project=${place.prefix}`,
     `tree=${tree}`,
     `links=${sha(linked.join("\n"))}`,
-    `specs=${sha(unlistedSpecs(root, place.prefix, paths).join("\n"))}`,
+    `specs=${sha(unlistedSpecs(root, place.prefix, files.paths).join("\n"))}`,
     `bun=${Bun.version}`,
     `os=${process.platform}`,
     `tz=${Intl.DateTimeFormat().resolvedOptions().timeZone}`,

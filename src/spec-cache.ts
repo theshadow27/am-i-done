@@ -53,7 +53,8 @@ export function localPreloads(root: string): string[] {
 function besideProject(root: string): string {
   const git = gitIn(root);
   const prefix = placeInRepository(git)?.prefix;
-  return prefix ? (worktreeState(git, prefix) ?? "unreadable") : "none";
+  // A state git cannot tell matches no other, so every spec runs.
+  return prefix ? (worktreeState(git, prefix) ?? crypto.randomUUID()) : "none";
 }
 
 /**

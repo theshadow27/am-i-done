@@ -11,7 +11,7 @@ import {
   stateKey,
   worktreeState,
 } from "./cache.js";
-import { gitIn } from "./fingerprint.js";
+import { type Git, gitIn } from "./fingerprint.js";
 import { tmpDir } from "./tmp.js";
 
 function repo() {
@@ -79,6 +79,8 @@ describe("worktreeState", () => {
     rmSync(join(sub, ".git"), { recursive: true });
     git.run(["update-index", "--cacheinfo", `160000,${"1".repeat(40)},sub`]);
     expect(worktreeState(git)).toBeDefined();
+    mkdirSync(join(sub, ".git"));
+    expect(worktreeState(git)).toBeUndefined();
   });
 
   it("reads past an untracked link to a directory or to itself, and a repository inside this one", () => {
@@ -210,6 +212,16 @@ describe("stateKey", () => {
     const path = join(dir.path, "scratch/project");
     mkdirSync(path, { recursive: true });
     expect(stateKey(path, gitIn(path), input)).toBeUndefined();
+  });
+
+  it("is undefined when git cannot list the files, whose links then go unchecked", () => {
+    const { dir, git } = repo();
+    using _ = dir;
+    const failing: Git = { run: (args, env) => (args.includes("ls-files") ? undefined : git.run(args, env)) };
+    expect([stateKey(dir.path, git, input), stateKey(dir.path, failing, input)]).toEqual([
+      expect.any(String),
+      undefined,
+    ]);
   });
 
   it("is undefined when the tree cannot be read", () => {
