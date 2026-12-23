@@ -306,7 +306,7 @@ for another rule is not blocked by it.
 
 `no-as-any`, `no-ts-ignore`, `no-ts-expect-error` (outside tests), `no-empty-catch`,
 `shell-injection`, `no-import-cycles`, `no-focused-tests`, `no-skipped-tests`, `test-uses-bun-test`,
-`no-raw-temp`.
+`no-raw-temp`, `no-return-before-cleanup`.
 Turn them all off with `[rules] recommended = false`, or one with
 `skip = [{ id = "no-as-any", reason = "… (#123)" }]`.
 

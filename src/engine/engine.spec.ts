@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { parseConfig } from "../config.js";
 import { PLAIN } from "../log.js";
 import { tmpDir } from "../tmp.js";
+import { loadParser, type Parser } from "./ast.js";
 import { BUILTIN_RULES, liveness, loadRules, runEngine } from "./engine.js";
 import { importScans, resetImportScans } from "./files.js";
 import { checkFixtures, loadFixtures } from "./fixtures.js";
@@ -27,14 +28,18 @@ function project(files: Record<string, string>, toml = "[rules]\nrecommended = f
 }
 
 describe("the built-in rules", () => {
-  it("each have fixtures, and every fixture holds", async () => {
-    using dir = tmpDir();
-    const config = parseConfig("", dir.path);
-    const set = await loadRules(config, BUILTIN_RULES);
-    expect(set.rules.length).toBeGreaterThan(5);
-    const options = { requireIssue: true, include: config.rules.include };
-    expect(checkFixtures(set.rules, loadFixtures(set.dirs), set.known, options)).toEqual([]);
-  });
+  it.each(["typescript", "oxc"] satisfies Parser[])(
+    "each have fixtures, and every fixture holds under %s",
+    async (parser) => {
+      using dir = tmpDir();
+      const config = parseConfig("", dir.path);
+      const set = await loadRules(config, BUILTIN_RULES);
+      expect(set.rules.length).toBeGreaterThan(5);
+      await loadParser(parser);
+      const options = { requireIssue: true, include: config.rules.include, parser };
+      expect(checkFixtures(set.rules, loadFixtures(set.dirs), set.known, options)).toEqual([]);
+    },
+  );
 });
 
 describe("loadRules", () => {
