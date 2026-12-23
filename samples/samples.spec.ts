@@ -9,8 +9,8 @@ import { planStages } from "../src/stages/load.js";
 import { today } from "../src/today.js";
 
 /**
- * The samples are not this project's rules or stages, so the gate does not run them over this
- * tree. It holds them to the built-ins' bar anyway: every sample rule loads and passes its fixtures
+ * The gate runs only a few sample stages over this tree (`scripts/stages/`), and no sample rule. This
+ * spec file holds every sample to the built-ins' bar anyway: every sample rule loads and passes its fixtures
  * (one of which must fire) under both parsers, and every sample stage loads. And since a project
  * that copies them gets them all in its own tree, no sample rule may flag a sample.
  */

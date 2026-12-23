@@ -19,6 +19,9 @@ behaviour.
 - The imports of a file that starts with a `#!` line are read. They were silently left out, so
   `no-import-cycles`, rules of `type: "import"` and the spec cache can report or rerun more than before.
   The `orphans` and `zone-matrix` samples have the same fix.
+- The `orphans` and `zone-matrix` samples read `.ts` files as TypeScript, not TSX. `orphans` crashed on
+  a generic arrow function (`<T>() => ...`), and `zone-matrix` left the file's imports out. `orphans`
+  also exports `orphansStage(entryGlobs)`.
 - A gate killed with SIGKILL as it starts its first stage command is much less likely to leave that
   command running.
 

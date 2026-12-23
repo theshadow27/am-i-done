@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import type { StageOptions } from "am-i-done";
 import { tmpDir } from "am-i-done/tmp";
 
-import orphans, { packageEntries, resolveImport, unreachedModules } from "./orphans.stage.js";
+import orphans, { orphansStage, packageEntries, resolveImport, unreachedModules } from "./orphans.stage.js";
 
 function write(root: string, files: Record<string, string>) {
   for (const [path, text] of Object.entries(files)) {
@@ -38,6 +38,36 @@ describe("orphans stage", () => {
       "src/a.ts": "export {};",
     });
     expect(await run(dir.path)).toEqual({ success: true, output: "2 modules, all reachable from 1 entry point(s)" });
+  });
+
+  it("reads a generic arrow function in .ts, .mts and .cts files, and JSX in a .tsx file", async () => {
+    using dir = tmpDir();
+    write(dir.path, {
+      "package.json": JSON.stringify({ main: "./src/index.ts" }),
+      "src/index.ts": 'import "./view"; export const same = <T>() => (x: T) => x;',
+      "src/view.tsx": 'import "./m.mjs"; export const view = <p>text</p>;',
+      "src/m.mts": 'import "./c.cjs"; export const same = <T>() => (x: T) => x;',
+      "src/c.cts": 'import "./a"; export const same = <T>() => (x: T) => x;',
+      "src/a.ts": "export {};",
+    });
+    expect(await run(dir.path)).toEqual({ success: true, output: "5 modules, all reachable from 1 entry point(s)" });
+  });
+
+  it("takes a project's own entry points in place of ENTRY_GLOBS", async () => {
+    using dir = tmpDir();
+    write(dir.path, { "src/plugins/a.ts": "export {};", "src/b.ts": "export {};" });
+    const result = await orphansStage(["src/plugins/*.ts"]).command({ root: dir.path } as StageOptions);
+    expect(result).toMatchObject({ success: false, output: "src/b.ts" });
+  });
+
+  it("names a project's own globs when no entry point resolves", async () => {
+    using dir = tmpDir();
+    write(dir.path, { "src/a.ts": "export {};", "scripts/run.ts": 'import "../src/a";' });
+    const result = await orphansStage(["src/plugins/*.ts", "bin/*.ts"]).command({ root: dir.path } as StageOptions);
+    expect(result).toEqual({
+      success: false,
+      error: "no entry point resolved (package.json main/module/exports/bin, src/plugins/*.ts, bin/*.ts)",
+    });
   });
 
   it("treats imported JSON and CSS as leaves instead of scanning them", async () => {
