@@ -22,6 +22,7 @@ Nothing is left uncovered or excluded to reach it; if a line cannot be covered, 
   test class stages (`classes/*.stage.ts`, run by `class-run.ts`; config and assignment in
   `src/test-classes.ts`).
 - `src/discover-specs.ts`: the spec files `bun test` runs, held to a real run by its spec.
+- `src/fail-first.ts`: the opt-in `fail-first` stage's work; `src/scratch-tree.ts` its base worktree, `src/junit.ts` Bun's report.
 - `src/engine/`: rule DSL (`rule.ts`), dispatch and suppression (`evaluate.ts`, `suppress.ts`),
   lexer (`mask.ts`), syntax trees (`ast.ts`, held to one shape across parsers by `ast.spec.ts` over
   `ast-corpus/`), what names are bound to (`bindings.ts`), import graph (`graph.ts`), parsed-import
@@ -29,6 +30,9 @@ Nothing is left uncovered or excluded to reach it; if a line cannot be covered, 
 - `src/rules/`: built-in rules; `src/rules/fixtures/` their fixtures.
 - `src/fingerprint.ts`: hashing and git, shared by the caches. `src/cache.ts`: the local skip. `src/spec-cache.ts`: the per-spec cache the `test` stage uses. `src/tmp.ts`, `src/tmp-preload.ts`: the temp-file helper.
 - `src/cli/`: the commands; `bin/` the two-line entry points.
+- `src/review/`: the merge gate behind `am-i-done review-status`: what a review comment looks like
+  (`record.ts`, which `scripts/review-pr.ts` writes with), the verdict (`evaluate.ts`, pure), and reading
+  GitHub (`github.ts`). `.github/workflows/review-status.yml` is the template, byte for byte.
 - `templates/`: what `am-i-done init` copies.
 - `scripts/rules/`, `scripts/stages/`: this repository's own, not shipped.
 - `samples/`: rules and stages to copy, not run on this tree; `samples.spec.ts` holds them to their

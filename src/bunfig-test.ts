@@ -7,6 +7,8 @@ export interface BunfigTest {
   coverageThreshold?: unknown;
   root?: unknown;
   pathIgnorePatterns?: unknown;
+  rerunEach?: unknown;
+  reporter?: { junit?: unknown };
 }
 
 /** `bunfig.toml`'s `[test]` table, `{}` without one. */

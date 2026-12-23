@@ -5,8 +5,20 @@ behaviour.
 
 ## Unreleased
 
+- New opt-in stage `fail-first`: reports a test the change adds that already passes on the base ref.
+  Turn it on with `[stages.fail-first] enabled = true`. In CI it needs the history: set
+  `fetch-depth: 0` on `actions/checkout`. Until it is on, `pre-push` and `ci` runs list it as left out.
 - The `am-i-done` script that `init` adds uses `--no-summary`, not `--silent`, so a stale `bun.lock`
   says why it failed.
+- New command `am-i-done review-status <pr>`: whether a pull request may merge. It needs a passing review of
+  the head, the checks in `[review] checks`, no open threads and an up-to-date branch. A review recorded as
+  `NO_VERDICT`, because the reviewer failed, allows nothing and is not a change request.
+- `init --review-gate` installs a workflow that sets the verdict as the `review-status` commit status.
+- The imports of a file that starts with a `#!` line are read. They were silently left out, so
+  `no-import-cycles`, rules of `type: "import"` and the spec cache can report or rerun more than before.
+  The `orphans` and `zone-matrix` samples have the same fix.
+- A gate killed with SIGKILL as it starts its first stage command is much less likely to leave that
+  command running.
 - Test classes: `[tests.unit]`, `[tests.integration]` and `[tests.e2e]` in done.toml each become a
   stage of their own in place of `test`, and every spec file must be in exactly one. Off until one is
   configured.

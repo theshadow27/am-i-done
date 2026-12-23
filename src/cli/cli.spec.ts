@@ -375,8 +375,8 @@ describe("init", () => {
     expect(readdirSync(own).sort()).toEqual(names);
     for (const name of names) {
       expect(readFileSync(join(own, name), "utf8")).toBe(readFileSync(join(TEMPLATES, "hooks", name), "utf8"));
-      // git passes over a hook that is not executable, with only a hint.
-      expect(statSync(join(own, name)).mode & 0o111).toBe(0o111);
+      // git passes over a hook its owner cannot execute, with only a hint. The other bits are the umask's.
+      expect(statSync(join(own, name)).mode & 0o100).toBe(0o100);
     }
   });
 

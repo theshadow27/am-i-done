@@ -107,17 +107,30 @@ describe("endAll", () => {
 });
 
 describe("the watchdog", () => {
-  it("ends the groups of a process that was killed before it could", async () => {
+  it("starts before the first child, so the child is listed as soon as it has a pid", () => {
+    // A process of its own: this one's watchdog is already running.
+    const script = `import { spawnCaptured } from ${JSON.stringify(join(import.meta.dir, "spawn.ts"))};
+const spawn = Bun.spawn;
+Bun.spawn = (options) => { console.log(options.stdin === "pipe" ? "watchdog" : options.cmd[0]); return spawn(options); };
+await spawnCaptured(["true"], { cwd: "/", env: {} });`;
+    const r = Bun.spawnSync(["bun", "-e", script], { stderr: "pipe" });
+    expect(r.stdout.toString()).toBe("watchdog\ntrue\n");
+  });
+
+  it("ends the groups of a process that was killed once it had listed them", async () => {
     using dir = tmpDir();
     const script = dir.join("gate.ts");
     await Bun.write(
       script,
       `import { spawnCaptured } from ${JSON.stringify(join(import.meta.dir, "spawn.ts"))};
 void spawnCaptured(["sh", "-c", 'echo "$$" > ${dir.join("pid")}; exec sleep 30'], { cwd: "/", env: {} });
+// The call returns once the child is listed. Killed before that, this process leaves it running (see spawn.ts).
+await Bun.write(${JSON.stringify(dir.join("listed"))}, "");
 await Bun.sleep(30_000);`,
     );
     const gate = Bun.spawn(["bun", script], { stdout: "ignore", stderr: "ignore" });
     const pid = await readyPid(dir.join("pid"));
+    await until(() => existsSync(dir.join("listed")));
     gate.kill("SIGKILL");
     await gate.exited;
     await until(() => !groupAlive(pid));
