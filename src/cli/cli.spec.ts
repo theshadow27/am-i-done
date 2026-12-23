@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { PlannedStage } from "../runner.js";
@@ -8,7 +8,7 @@ import { tmpDir } from "../tmp.js";
 import type { Stage } from "../types.js";
 import { amIDone, type CliProcess, type Io, listPlan, runCli, select, stripEnv, without } from "./am-i-done.js";
 import { doingItWrong } from "./doing-it-wrong.js";
-import { init, SCRIPTS } from "./init.js";
+import { init, SCRIPTS, TEMPLATES } from "./init.js";
 
 const STAGE = (id: string, command: string, extra = "") =>
   `export default { id: "${id}", description: "${id} stage", command: ${JSON.stringify(command)}${extra} };\n`;
@@ -347,6 +347,18 @@ describe("init", () => {
     expect(scripts["am-i-done"]).toBe(`${install}bun bin/am-i-done.ts`);
     // --silent also hides why a stale lockfile failed.
     expect(install).toBe("bun install --frozen-lockfile --no-summary && ");
+  });
+
+  it("this repository's own git hooks are the ones init writes", () => {
+    const own = join(import.meta.dir, "../../.githooks");
+    const names = readdirSync(join(TEMPLATES, "hooks")).sort();
+    expect(names).toEqual(["pre-commit", "pre-push"]);
+    expect(readdirSync(own).sort()).toEqual(names);
+    for (const name of names) {
+      expect(readFileSync(join(own, name), "utf8")).toBe(readFileSync(join(TEMPLATES, "hooks", name), "utf8"));
+      // git passes over a hook that is not executable, with only a hint.
+      expect(statSync(join(own, name)).mode & 0o111).toBe(0o111);
+    }
   });
 
   it("prints help", async () => {
