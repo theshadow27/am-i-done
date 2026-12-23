@@ -10,6 +10,8 @@ behaviour.
 - The imports of a file that starts with a `#!` line are read. They were silently left out, so
   `no-import-cycles`, rules of `type: "import"` and the spec cache can report or rerun more than before.
   The `orphans` and `zone-matrix` samples have the same fix.
+- A gate killed with SIGKILL as it starts its first stage command is much less likely to leave that
+  command running.
 
 ## 0.12.1 - 2026-12-21
 
