@@ -1,65 +1,81 @@
-/** Categories the human report groups by, in this order. Follow-up checks can use any of them. */
-export const DOCTOR_CATEGORIES = ["toolchain", "ci", "agents", "architecture"] as const;
+import type { Config } from "../config.js";
+
+/** Categories the human report groups by, in this order. */
+export const DOCTOR_CATEGORIES = ["toolchain", "ci", "tests", "agents"] as const;
 export type DoctorCategory = (typeof DOCTOR_CATEGORIES)[number];
 
 /** Priorities within a category, highest first. */
 export const DOCTOR_PRIORITIES = ["high", "medium", "low"] as const;
 export type DoctorPriority = (typeof DOCTOR_PRIORITIES)[number];
 
-/** One recommendation. `detected` is the repo evidence, so a check stays silent when it does not apply. */
-export interface DoctorFinding {
-  id: string;
-  category: DoctorCategory;
+/** What a check has to say when it applies. */
+export interface DoctorAdvice {
   priority: DoctorPriority;
   title: string;
+  /** The evidence in this repository. */
   detected: string;
+  /** The failure it prevents. */
   why: string;
+  /** What to run or paste. */
   how: string;
 }
 
+/** Advice, with the id and category of the check that gave it. */
+export interface DoctorFinding extends DoctorAdvice {
+  id: string;
+  category: DoctorCategory;
+}
+
+/** A configuration file at the root: absent, unusable, or parsed. */
+export type ConfigFile<T> = { state: "missing" } | { state: "invalid"; error: string } | { state: "parsed"; data: T };
+
 /** A parsed package.json, with only the fields doctor reads. */
 export interface PackageManifest {
+  name: string | undefined;
+  packageManager: string | undefined;
+  /** A map, so a script called `constructor` is not looked up on `Object.prototype`. */
+  scripts: ReadonlyMap<string, string>;
+  /** The dependency tables, merged by package name: every spec the file gives for it. */
+  dependencies: ReadonlyMap<string, readonly string[]>;
+  /** `overrides` and `resolutions`, which replace what the dependency tables ask for. */
+  overrides: ReadonlyMap<string, readonly string[]>;
+}
+
+/** One `.github/workflows` file that parsed as YAML. */
+export interface Workflow {
   path: string;
-  name?: string;
-  packageManager?: string;
-  scripts?: Record<string, string>;
-  dependencies: Record<string, string>;
-  devDependencies: Record<string, string>;
-  peerDependencies: Record<string, string>;
+  data: unknown;
 }
 
 /**
- * What every check sees. Built once per scan so checks stay independent of the filesystem and of
- * each other: a new check reads this, and never the runner or the formatter.
+ * What every check sees. Built once per scan, so a check never touches the filesystem and never
+ * depends on another check.
  */
 export interface DoctorSnapshot {
   root: string;
+  /** The project's files, without those under fixtures, samples, examples or templates. */
   files: readonly string[];
-  rootManifest: PackageManifest | undefined;
-  packageJsonError: string | undefined;
-  doneToml: string | undefined;
-  doneTomlError: string | undefined;
-  bunfig: string | undefined;
-  /** Parsed `bunfig.toml`, or `undefined` when the file is missing or not TOML. */
-  bunfigData: Record<string, unknown> | undefined;
-  bunfigError: string | undefined;
-  sourceFileCount: number;
-  testFileCount: number;
-  hasTsconfig: boolean;
-  biomeConfig: "biome.json" | "biome.jsonc" | undefined;
-  hasEslint: boolean;
-  hasPrettier: boolean;
-  /** Installed `am-i-done` version from `node_modules` or the lockfile, when present. */
-  resolvedAmIDone: string | undefined;
-  /** This package's version, for upgrade recommendations. */
+  /** Those of `files` that `bun test` runs. */
+  testFiles: readonly string[];
+  /** Scripts in `files` that are not test files. */
+  sourceFiles: readonly string[];
+  packageJson: ConfigFile<PackageManifest>;
+  doneToml: ConfigFile<Config>;
+  bunfig: ConfigFile<Record<string, unknown>>;
+  workflows: readonly Workflow[];
+  /** `am-i-done` in node_modules, when it is there. */
+  installedVersion: string | undefined;
+  /** `am-i-done` in bun.lock, when it resolves to a published version. */
+  lockedVersion: string | undefined;
+  /** The release doctor itself is from, which upgrades are measured against. */
   packageVersion: string;
 }
 
-/** One independent scan. Returns findings only when the snapshot shows the pattern it looks for. */
+/** One independent scan. Returns `undefined` unless the snapshot shows what it looks for. */
 export interface DoctorCheck {
   id: string;
   category: DoctorCategory;
-  run(snapshot: DoctorSnapshot): DoctorFinding[];
+  run(snapshot: DoctorSnapshot): DoctorAdvice | undefined;
 }
 
 export interface DoctorReport {

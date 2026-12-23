@@ -2,501 +2,464 @@ import { describe, expect, it } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { tmpDir, tmpFile } from "../tmp.js";
-import { CHECKS, rangeBehind } from "./checks.js";
-import { formatHuman, formatJson } from "./format.js";
-import { bunfigHas, bunfigPreloadsTmp, inspect, lockfileVersion, parseBunfig, targetRoot } from "./inspect.js";
+import { SCRIPTS } from "../cli/init.js";
+import { tmpDir } from "../tmp.js";
+import { CHECKS } from "./checks.js";
+import { formatHuman, formatJson, GUIDE } from "./format.js";
+import { inspect, targetRoot } from "./inspect.js";
 import { runDoctor, sortFindings } from "./run.js";
 import type { DoctorCheck, DoctorFinding } from "./types.js";
 
-const VERSION = (
-  JSON.parse(await Bun.file(join(import.meta.dir, "..", "..", "package.json")).text()) as { version: string }
-).version;
+type Tree = Record<string, string | undefined>;
 
-function writeTree(root: string, files: Record<string, string>): void {
+const { version: VERSION } = (await Bun.file(join(import.meta.dir, "../../package.json")).json()) as {
+  version: string;
+};
+
+function writeTree(root: string, files: Tree): void {
   for (const [path, content] of Object.entries(files)) {
+    if (content === undefined) continue;
     mkdirSync(join(root, path, ".."), { recursive: true });
     writeFileSync(join(root, path), content);
   }
 }
 
-function ids(root: string): string[] {
-  return runDoctor(root).findings.map((finding) => finding.id);
+const manifest = (over: Record<string, unknown> = {}): string =>
+  JSON.stringify({
+    name: "example-cli",
+    packageManager: "bun@1.5.0",
+    scripts: SCRIPTS,
+    devDependencies: { "am-i-done": VERSION },
+    ...over,
+  });
+
+const workflow = (run: string, on = "pull_request"): string =>
+  JSON.stringify({ on, jobs: { check: { steps: [{ uses: "actions/checkout@v4" }, { run }] } } });
+
+const CONFIGURED: Tree = {
+  "package.json": manifest(),
+  "done.toml": "[stages]\nrecommended = true\n",
+  "bunfig.toml": '[lint]\nmaxWarnings = 0\n[fmt]\nprintWidth = 120\n[test]\npreload = ["am-i-done/tmp/preload"]\n',
+  "tsconfig.json": "{}\n",
+  "AGENTS.md": "Done means `bun run am-i-done` passes.\n",
+  ".github/workflows/ci.yml": workflow("bun run am-i-done"),
+  "src/index.ts": "export const n = 1;\n",
+  "src/index.spec.ts": 'import { expect, it } from "bun:test";\nit("n", () => expect(1).toBe(1));\n',
+};
+
+/** The findings on `files` laid over a repository that has none. `undefined` removes a file. */
+function findings(files: Tree, base: Tree = CONFIGURED): DoctorFinding[] {
+  using dir = tmpDir();
+  writeTree(dir.path, { ...base, ...files });
+  return runDoctor(dir.path).findings;
 }
 
-function wellConfigured(): Record<string, string> {
-  return {
-    "package.json": JSON.stringify({
-      name: "example-cli",
-      packageManager: "bun@1.5.0",
-      scripts: { "am-i-done": "bun install --frozen-lockfile --silent && am-i-done" },
-      devDependencies: { "am-i-done": VERSION },
-    }),
-    "done.toml": "[stages]\nrecommended = true\n[rules]\nrecommended = true\n",
-    "bunfig.toml": '[lint]\nmaxWarnings = 0\n[fmt]\nprintWidth = 120\n[test]\npreload = ["am-i-done/tmp/preload"]\n',
-    "tsconfig.json": "{}\n",
-    "src/index.ts": "export const n = 1;\n",
-    "src/index.spec.ts": 'import { expect, it } from "bun:test";\nit("n", () => expect(1).toBe(1));\n',
-  };
-}
+const ids = (files: Tree, base?: Tree): string[] => findings(files, base).map((finding) => finding.id);
 
 describe("targetRoot", () => {
   it("uses a given directory, walks up to done.toml, and refuses a missing path or a file", () => {
     using dir = tmpDir();
-    writeTree(dir.path, { "done.toml": "", "src/a.ts": "export {};\n" });
+    using bare = tmpDir();
+    writeTree(dir.path, { "done.toml": "", "src/a.ts": "" });
     expect(targetRoot(join(dir.path, "src"), undefined)).toBe(dir.path);
-    expect(targetRoot(dir.path, ".")).toBe(dir.path);
-    using file = tmpFile("not-a-dir");
-    writeFileSync(file.path, "x");
-    expect(() => targetRoot(dir.path, file.path)).toThrow("is not a directory");
-    expect(() => targetRoot(dir.path, join(dir.path, "missing"))).toThrow("cannot read");
+    expect(targetRoot(dir.path, "src")).toBe(join(dir.path, "src"));
+    expect(targetRoot(bare.path, undefined)).toBe(bare.path);
+    expect(() => targetRoot(dir.path, "src/a.ts")).toThrow("is not a directory");
+    expect(() => targetRoot(dir.path, "missing")).toThrow("cannot read");
   });
 });
 
 describe("inspect", () => {
-  it("reads package.json, linter configs, and ignores sample trees", () => {
+  it("counts the files bun test runs, and no others, as tests", () => {
     using dir = tmpDir();
-    writeTree(dir.path, {
-      "package.json": JSON.stringify({
-        name: "root",
-        scripts: { format: "prettier --write ." },
-        dependencies: { prettier: "3.0.0" },
-        devDependencies: { "am-i-done": "^0.1.0" },
-        peerDependencies: { zod: "4.0.0" },
-      }),
-      "biome.jsonc": "{}\n",
-      "eslint.config.js": "export default [];\n",
-      ".prettierrc": "{}\n",
-      "bunfig.toml": "# [lint]\nfmt.printWidth = 100\n",
-      "samples/demo/src/index.ts": "export {};\n",
-      "src/a.ts": "export {};\n",
-      "src/a.spec.ts": "export {};\n",
-    });
+    const names = ["test", "spec"].flatMap((word) =>
+      ["js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts"].flatMap((ext) => [`a.${word}.${ext}`, `a_${word}.${ext}`]),
+    );
+    const others = ["a-test.ts", "a.test.d.ts", "atest.ts", "test.ts"];
+    writeTree(
+      dir.path,
+      Object.fromEntries(
+        [...names, ...others, "notes.test.md", "a.spec.json", "a.test.snap"].map((name) => [
+          name,
+          'import { it } from "bun:test"; it("x", () => {});',
+        ]),
+      ),
+    );
     const snapshot = inspect(dir.path);
-    expect(snapshot.rootManifest?.name).toBe("root");
-    expect(snapshot.biomeConfig).toBe("biome.jsonc");
-    expect(snapshot.hasEslint).toBe(true);
-    expect(snapshot.hasPrettier).toBe(true);
-    expect(snapshot.sourceFileCount).toBe(2);
-    expect(snapshot.testFileCount).toBe(1);
-    expect(bunfigHas(snapshot.bunfigData, "lint")).toBe(false);
-    expect(bunfigHas(snapshot.bunfigData, "fmt")).toBe(true);
-    expect(bunfigHas(undefined, "fmt")).toBe(false);
+    expect([...snapshot.testFiles].sort()).toEqual(names.sort());
+    expect([...snapshot.sourceFiles].sort()).toEqual(others.sort());
+    // Hold the pattern to Bun itself, so a Bun that changes its mind fails here.
+    const run = Bun.spawnSync(["bun", "test"], { cwd: dir.path, stderr: "pipe", stdout: "pipe" });
+    expect(run.stderr.toString()).toContain(`across ${names.length} files`);
   });
 
-  it("records parse errors, resolved versions, and bunfig preloads", () => {
+  it("leaves out fixtures, samples, examples and templates", () => {
     using dir = tmpDir();
-    writeTree(dir.path, { "package.json": "{", "done.toml": "[run\n" });
-    const broken = inspect(dir.path);
-    expect(broken.packageJsonError).toBeDefined();
-    expect(broken.doneTomlError).toMatch(/not valid TOML/);
-
-    using notObject = tmpDir();
-    writeTree(notObject.path, { "package.json": "[]\n" });
-    expect(inspect(notObject.path).packageJsonError).toBe("package.json is not an object");
-
-    using resolved = tmpDir();
-    writeTree(resolved.path, {
-      "package.json": JSON.stringify({ name: "p" }),
-      "node_modules/am-i-done/package.json": JSON.stringify({ version: "0.1.0" }),
-    });
-    expect(inspect(resolved.path).resolvedAmIDone).toBe("0.1.0");
-
-    using brokenInstall = tmpDir();
-    writeTree(brokenInstall.path, {
-      "package.json": JSON.stringify({ name: "p" }),
-      "node_modules/am-i-done/package.json": "{",
-      "bun.lock": `{
-  "packages": {
-    "@example/am-i-done": ["@example/am-i-done@0.1.0"],
-    "am-i-done": ["am-i-done@0.2.0", "", {}, ""]
-  }
-}
-`,
-    });
-    expect(inspect(brokenInstall.path).resolvedAmIDone).toBe("0.2.0");
-
-    expect(parseBunfig("[[[").error).toBeDefined();
-    expect(parseBunfig(undefined).data).toBeUndefined();
-    expect(bunfigPreloadsTmp(parseBunfig('[test]\npreload = "am-i-done/tmp/preload"\n').data)).toBe(true);
-    expect(bunfigPreloadsTmp(parseBunfig("# preload = ['am-i-done/tmp/preload']\n[test]\n").data)).toBe(false);
-    expect(bunfigPreloadsTmp(parseBunfig('[test]\npreload = ["am-i-done/tmp"]\n').data)).toBe(false);
-    expect(bunfigPreloadsTmp(parseBunfig('[test]\npreload = ["./unrelated-tmp-preload-helper.ts"]\n').data)).toBe(
-      false,
-    );
-    expect(bunfigPreloadsTmp(undefined)).toBe(false);
-    expect(bunfigHas(parseBunfig("lint = false\n").data, "lint")).toBe(false);
-    expect(lockfileVersion("not json")).toBeUndefined();
-    expect(lockfileVersion('{"packages":{"@example/am-i-done":["@example/am-i-done@0.1.0"]}}')).toBeUndefined();
-    expect(lockfileVersion('{"packages":{"am-i-done":["am-i-done@0.4.0-beta.1"]}}')).toBe("0.4.0-beta.1");
-    expect(lockfileVersion("{}")).toBeUndefined();
-    expect(lockfileVersion('{"packages":{"am-i-done":"am-i-done@0.1.0"}}')).toBeUndefined();
-
-    using biome = tmpDir();
-    writeTree(biome.path, { "biome.json": "{}\n", "src/a.ts": "export {};\n" });
-    expect(inspect(biome.path).biomeConfig).toBe("biome.json");
-
-    using currentInstall = tmpDir();
-    writeTree(currentInstall.path, {
-      ...wellConfigured(),
-      "node_modules/am-i-done/package.json": JSON.stringify({ version: VERSION }),
-    });
-    expect(ids(currentInstall.path)).not.toContain("outdated-am-i-done");
+    writeTree(dir.path, { "src/a.ts": "", "samples/a.ts": "", "x/fixtures/b.ts": "", "templates/CLAUDE.md": "" });
+    expect(inspect(dir.path).files).toEqual(["src/a.ts"]);
   });
 });
 
 describe("runDoctor", () => {
-  it("runs a caller-supplied check without changing the formatter", () => {
+  it("runs a caller-supplied check, and gives its advice the check's id and category", () => {
     using dir = tmpDir();
-    writeTree(dir.path, wellConfigured());
+    writeTree(dir.path, CONFIGURED);
     const extra: DoctorCheck = {
       id: "always-note",
-      category: "ci",
-      run: () => [
-        {
-          id: "always-note",
-          category: "ci",
-          priority: "low",
-          title: "note",
-          detected: "fixture",
-          why: "because",
-          how: "do this",
-        },
-      ],
+      category: "tests",
+      run: () => ({ priority: "low", title: "note", detected: "fixture", why: "because", how: "do this" }),
     };
     const report = runDoctor(dir.path, [...CHECKS, extra]);
     expect(report.checks).toContain("always-note");
-    expect(report.findings.map((finding) => finding.id)).toContain("always-note");
+    expect(report.findings).toEqual([
+      {
+        id: "always-note",
+        category: "tests",
+        priority: "low",
+        title: "note",
+        detected: "fixture",
+        why: "because",
+        how: "do this",
+      },
+    ]);
     expect(formatHuman(report)).toContain("always-note");
   });
 
+  it("gives every check an id of its own", () => {
+    expect(new Set(CHECKS.map((check) => check.id)).size).toBe(CHECKS.length);
+  });
+
   it("sorts by category, then priority, then id", () => {
-    const findings: DoctorFinding[] = [
-      { id: "b", category: "ci", priority: "low", title: "b", detected: "", why: "", how: "" },
-      { id: "a", category: "toolchain", priority: "medium", title: "a", detected: "", why: "", how: "" },
-      { id: "c", category: "toolchain", priority: "high", title: "c", detected: "", why: "", how: "" },
-      { id: "d", category: "toolchain", priority: "high", title: "d", detected: "", why: "", how: "" },
-    ];
-    expect(sortFindings(findings).map((finding) => finding.id)).toEqual(["c", "d", "a", "b"]);
+    const make = (id: string, category: DoctorFinding["category"], priority: DoctorFinding["priority"]) => ({
+      ...{ id, category, priority },
+      ...{ title: "", detected: "", why: "", how: "" },
+    });
+    const sorted = sortFindings([
+      make("b", "ci", "low"),
+      make("a", "toolchain", "medium"),
+      make("d", "toolchain", "high"),
+      make("c", "toolchain", "high"),
+    ]);
+    expect(sorted.map((finding) => finding.id)).toEqual(["c", "d", "a", "b"]);
   });
 });
 
 describe("format", () => {
   it("prints an empty report, a grouped report, and JSON", () => {
-    expect(formatHuman({ root: "/r", findings: [], checks: [] })).toBe("Doctor: no recommendations for /r");
-    const handmade = {
+    const empty = formatHuman({ root: "/r", findings: [], checks: [] });
+    expect(empty).toContain("Doctor: no recommendations for /r");
+    expect(empty).toContain(GUIDE);
+    const report = {
       root: "/repo",
       checks: ["demo"],
       findings: [
         {
-          id: "demo",
-          category: "agents" as const,
-          priority: "high" as const,
-          title: "Demo",
-          detected: "seen",
-          why: "because",
-          how: "line one\nline two",
+          ...{ id: "demo", category: "agents" as const, priority: "high" as const, title: "Demo" },
+          ...{ detected: "seen", why: "because", how: "line one\nline two" },
         },
       ],
     };
-    const text = formatHuman(handmade);
+    const text = formatHuman(report);
     expect(text).toContain("Agents");
+    expect(text).not.toContain("Toolchain");
     expect(text).toContain("Detected: seen");
-    expect(text).toContain("line two");
-    expect(formatJson(handmade)).toContain('"id": "demo"');
-    expect(formatJson(handmade).endsWith("\n")).toBe(false);
-    const only = handmade.findings[0];
-    if (only === undefined) throw new Error("expected a finding");
-    expect(formatHuman({ ...handmade, findings: [{ ...only, how: "one line" }] })).toContain("How: one line");
+    expect(text).toContain("    How: line one\n         line two");
+    expect(text).toContain(GUIDE);
+    expect(JSON.parse(formatJson(report))).toEqual(report);
   });
 });
 
 describe("archetypes", () => {
-  it("recommends setup on a small single-package CLI", () => {
-    using dir = tmpDir();
-    writeTree(dir.path, {
-      "package.json": JSON.stringify({ name: "tiny-cli", bin: { "tiny-cli": "./src/index.ts" } }),
-      "src/index.ts": "console.log('hi');\n",
-      "src/index.spec.ts": "export {};\n",
-    });
-    const found = ids(dir.path);
-    expect(found).toContain("missing-done-toml");
-    expect(found).toContain("missing-am-i-done-dependency");
-    expect(found).toContain("missing-am-i-done-script");
-    expect(found).toContain("missing-bun-lint");
-    expect(found).toContain("missing-tsconfig");
-    expect(found).not.toContain("missing-ci");
-    expect(found).not.toContain("missing-agent-instructions");
-  });
-
   it("reports nothing on a well-configured repository", () => {
+    expect(findings({})).toEqual([]);
+  });
+
+  it("names every missing file in an empty directory", () => {
+    expect(ids({}, {})).toEqual([
+      "missing-done-toml",
+      "missing-package-json",
+      "missing-bunfig",
+      "missing-agent-instructions",
+    ]);
+  });
+
+  it("recommends setup on a small single-package CLI", () => {
+    const tree = { "package.json": JSON.stringify({ name: "tiny-cli" }), "src/index.ts": "", "src/index.spec.ts": "" };
+    expect(ids({}, tree)).toEqual([
+      "missing-am-i-done-dependency",
+      "missing-am-i-done-script",
+      "missing-done-toml",
+      "missing-bunfig",
+      "missing-tsconfig",
+      "unpinned-bun",
+      "missing-agent-instructions",
+    ]);
+  });
+
+  it("finds only the CI gap in a workspace with a tsconfig per package", () => {
+    const tree = {
+      "package.json": manifest({ workspaces: ["packages/*"] }),
+      "tsconfig.json": undefined,
+      "packages/api/package.json": JSON.stringify({ name: "@example/api" }),
+      "packages/api/tsconfig.json": "{}",
+      "packages/api/index.ts": "",
+      ".github/workflows/ci.yml": workflow("bun test"),
+    };
+    expect(ids(tree)).toEqual(["ci-without-gate"]);
+  });
+
+  it("points an agent-driven repository with no written workflow at the guide", () => {
     using dir = tmpDir();
-    writeTree(dir.path, wellConfigured());
-    expect(runDoctor(dir.path).findings).toEqual([]);
+    writeTree(dir.path, { ...CONFIGURED, "AGENTS.md": undefined });
+    const report = runDoctor(dir.path);
+    expect(report.findings.map((finding) => finding.id)).toEqual(["missing-agent-instructions"]);
+    expect(formatHuman(report)).toContain("docs/bootstrap.md");
   });
 });
 
-describe("structured config checks", () => {
-  it("warns when Bun is below 1.5 even if [lint] is already configured", () => {
-    using dir = tmpDir();
-    writeTree(dir.path, {
-      ...wellConfigured(),
-      "package.json": JSON.stringify({
-        name: "example-cli",
-        packageManager: "bun@1.4.5",
-        scripts: { "am-i-done": "am-i-done" },
-        devDependencies: { "am-i-done": VERSION },
-      }),
-    });
-    expect(ids(dir.path)).toContain("unpinned-bun");
+describe("package.json, done.toml and bunfig.toml", () => {
+  it("reports a missing or broken package.json, and nothing that depends on it", () => {
+    expect(ids({ "package.json": undefined })).toEqual(["missing-package-json"]);
+    expect(ids({ "package.json": "{" })).toEqual(["invalid-package-json"]);
+    expect(findings({ "package.json": "[]" })[0]?.detected).toBe("package.json: not an object");
   });
 
-  it("treats a missing am-i-done script as a package.json lookup", () => {
-    using dir = tmpDir();
-    writeTree(dir.path, {
-      ...wellConfigured(),
-      "package.json": JSON.stringify({
-        name: "example-cli",
-        packageManager: "bun@1.5.0",
-        scripts: { test: "bun test" },
-        devDependencies: { "am-i-done": VERSION },
-      }),
-    });
-    expect(ids(dir.path)).toContain("missing-am-i-done-script");
+  it("reports a broken done.toml with the reason", () => {
+    const [finding, ...rest] = findings({ "done.toml": "[run\n" });
+    expect(rest).toEqual([]);
+    expect(finding?.id).toBe("invalid-done-toml");
+    expect(finding?.detected).toContain("not valid TOML");
   });
 
-  it("flags a commented-out tmp preload and a broken bunfig", () => {
-    using preload = tmpDir();
-    writeTree(preload.path, {
-      ...wellConfigured(),
-      "bunfig.toml": '[lint]\n[fmt]\n# preload = ["am-i-done/tmp/preload"]\n[test]\n',
-    });
-    expect(ids(preload.path)).toContain("missing-tmp-preload");
-
-    using broken = tmpDir();
-    writeTree(broken.path, { ...wellConfigured(), "bunfig.toml": "[[[\n" });
-    const found = ids(broken.path);
-    expect(found).toContain("invalid-bunfig");
-    expect(found).not.toContain("missing-bun-lint");
-  });
-
-  it("does not flag a caret range that can still resolve to this release", () => {
-    using compatible = tmpDir();
-    writeTree(compatible.path, {
-      ...wellConfigured(),
-      "package.json": JSON.stringify({
-        name: "example-cli",
-        packageManager: "bun@1.5.0",
-        scripts: { "am-i-done": "am-i-done" },
-        devDependencies: { "am-i-done": `^${VERSION}` },
-      }),
-    });
-    expect(ids(compatible.path)).not.toContain("outdated-am-i-done");
-
-    using resolved = tmpDir();
-    writeTree(resolved.path, {
-      ...wellConfigured(),
-      "node_modules/am-i-done/package.json": JSON.stringify({ version: "0.0.1" }),
-    });
-    expect(ids(resolved.path)).toContain("outdated-am-i-done");
-  });
-
-  it("ignores a sample-only TypeScript tree", () => {
-    using sample = tmpDir();
-    writeTree(sample.path, {
-      "package.json": JSON.stringify({ name: "host", packageManager: "bun@1.5.0" }),
-      "samples/demo/package.json": JSON.stringify({ name: "demo", devDependencies: { prettier: "3.0.0" } }),
-      "samples/demo/src/index.ts": "export {};\n",
-    });
-    const found = ids(sample.path);
-    expect(found).not.toContain("missing-tsconfig");
-    expect(found).not.toContain("legacy-linter");
-  });
-});
-
-describe("helpers", () => {
-  it("compares semver ranges against the running release", () => {
-    expect(rangeBehind("^0.1.0", VERSION)).toBe(true);
-    expect(rangeBehind("9.0.0", VERSION)).toBe(false);
-    expect(rangeBehind(`^${VERSION}`, VERSION)).toBe(false);
-    expect(rangeBehind(">= 0.1.0", VERSION)).toBe(false);
-    expect(rangeBehind(`^0.1.0 || ^${VERSION}`, VERSION)).toBe(false);
-    expect(rangeBehind("0.1.x", VERSION)).toBe(true);
-    expect(rangeBehind("^0", VERSION)).toBe(false);
-    expect(rangeBehind("^9", VERSION)).toBe(false);
-    expect(rangeBehind("~9.1", VERSION)).toBe(false);
-    expect(rangeBehind(">=1", VERSION)).toBe(false);
-    expect(rangeBehind("9.x", VERSION)).toBe(false);
-    expect(rangeBehind("catalog:", VERSION)).toBe(false);
-    expect(rangeBehind("latest", VERSION)).toBe(false);
-    expect(rangeBehind("npm:am-i-done@0.1.0", VERSION)).toBe(false);
-    expect(rangeBehind("", VERSION)).toBe(false);
-    expect(rangeBehind("github:example/am-i-done", VERSION)).toBe(false);
-  });
-});
-
-describe("individual checks", () => {
-  it("covers upgrade, pin, loosened gate, and preload hits and misses", () => {
-    using outdated = tmpDir();
-    writeTree(outdated.path, {
-      ...wellConfigured(),
-      "package.json": JSON.stringify({
-        name: "example-cli",
-        packageManager: "bun@1.4.5",
-        scripts: { test: "bun test" },
-        devDependencies: { "am-i-done": "^0.1.0" },
-      }),
-      "bunfig.toml": '[fmt]\n[test]\npreload = ["am-i-done/tmp/preload"]\n',
-    });
-    expect(ids(outdated.path)).toEqual(
-      expect.arrayContaining(["outdated-am-i-done", "unpinned-bun", "missing-bun-lint", "missing-am-i-done-script"]),
+  it("reports a missing bunfig.toml once, whatever else is configured", () => {
+    expect(ids({ "bunfig.toml": undefined })).toEqual(["missing-bunfig"]);
+    expect(ids({ "bunfig.toml": undefined, "biome.json": "{}", "src/index.spec.ts": undefined })).toContain(
+      "missing-bunfig",
     );
+  });
 
-    using loosened = tmpDir();
-    writeTree(loosened.path, {
-      ...wellConfigured(),
+  it("reports a broken bunfig.toml, not the tables it might have", () => {
+    expect(ids({ "bunfig.toml": "[[[\n" })).toEqual(["invalid-bunfig"]);
+  });
+});
+
+describe("the am-i-done dependency", () => {
+  it("must be listed, in any table, except in am-i-done itself", () => {
+    expect(ids({ "package.json": manifest({ devDependencies: {} }) })).toEqual(["missing-am-i-done-dependency"]);
+    expect(ids({ "package.json": manifest({ devDependencies: 1 }) })).toEqual(["missing-am-i-done-dependency"]);
+    expect(ids({ "package.json": manifest({ name: "am-i-done", devDependencies: {} }) })).toEqual([]);
+    const optional = manifest({ devDependencies: {}, optionalDependencies: { "am-i-done": VERSION } });
+    expect(ids({ "package.json": optional })).toEqual([]);
+  });
+
+  const declared = (spec: string): Tree => ({ "package.json": manifest({ devDependencies: { "am-i-done": spec } }) });
+  const installed = (version: string): Tree => ({
+    "node_modules/am-i-done/package.json": JSON.stringify({ version }),
+  });
+  const locked = (id: string): Tree => ({
+    "bun.lock": `{\n  "packages": {\n    "am-i-done": ["${id}", "", {}],\n  },\n}`,
+  });
+
+  it("is behind when an exact pin, prereleases included, is below this release", () => {
+    for (const pin of ["0.1.0", "=0.1.0", "v0.1.0", " 0.1.0 ", "0.4.0-beta.1", `${VERSION}-beta.1`])
+      expect(ids(declared(pin))).toEqual(["outdated-am-i-done"]);
+    for (const pin of [VERSION, "9.0.0", "9.0.0-beta.1", `${VERSION}+build.1`]) expect(ids(declared(pin))).toEqual([]);
+  });
+
+  it("is never behind on the strength of a range alone", () => {
+    for (const range of ["^0.1.0", "~0.1", "0.1.x", "<0.2.0", "0.1.0 - 0.2.0", "^0.1.0 || ^9.0.0", ">= 0.1.0", "*"])
+      expect(ids(declared(range))).toEqual([]);
+  });
+
+  it("is behind when a range has an older version installed or locked", () => {
+    for (const range of ["^0.1.0", "0.1.x", "0.1.0 - 0.2.0", "^0.1.0||^9.0.0", ">= 0.1.0", "*"]) {
+      expect(ids({ ...declared(range), ...installed("0.1.0") })).toEqual(["outdated-am-i-done"]);
+      expect(ids({ ...declared(range), ...locked("am-i-done@0.1.0") })).toEqual(["outdated-am-i-done"]);
+    }
+    const [finding] = findings({ ...declared("^0.1.0"), ...installed("0.1.1"), ...locked("am-i-done@0.1.2-rc.1") });
+    expect(finding?.detected).toBe(`0.1.1 is installed, 0.1.2-rc.1 is locked in bun.lock; this is ${VERSION}`);
+    expect(ids({ ...declared("^0.1.0"), ...installed(VERSION), ...locked(`am-i-done@${VERSION}`) })).toEqual([]);
+  });
+
+  it("is never behind when its version is chosen somewhere else", () => {
+    const old = { ...installed("0.1.0"), ...locked("am-i-done@0.1.0") };
+    for (const spec of [
+      ...["catalog:", "catalog:dev", "workspace:*", "workspace:0.1.0", "latest", "next", "", "npm:am-i-done@0.1.0"],
+      ...["github:example/am-i-done#v0.1.0", "example/am-i-done", "git+https://example.com/am-i-done.git#0.1.0"],
+      ...["https://example.com/am-i-done-0.1.0.tgz", "file:../am-i-done", "link:am-i-done"],
+    ])
+      expect(ids({ ...declared(spec), ...old })).toEqual([]);
+    const overridden = manifest({
+      devDependencies: { "am-i-done": "^0.1.0" },
+      overrides: { "am-i-done": "github:example/am-i-done", other: { nested: "1.0.0" } },
+    });
+    expect(ids({ "package.json": overridden, ...old })).toEqual([]);
+  });
+
+  it("ignores an install or a lockfile it cannot read a version from", () => {
+    expect(ids({ ...declared("^0.1.0"), "node_modules/am-i-done/package.json": "{", "bun.lock": "{" })).toEqual([]);
+    expect(ids({ ...declared("^0.1.0"), "node_modules/am-i-done/package.json": "{}", "bun.lock": "{}" })).toEqual([]);
+    expect(ids({ ...declared("^0.1.0"), ...locked("am-i-done@github:example/am-i-done#0.1.0") })).toEqual([]);
+    const scoped = '{"packages":{"@example/am-i-done":["@example/am-i-done@0.1.0"]}}';
+    expect(ids({ ...declared("^0.1.0"), "bun.lock": scoped })).toEqual([]);
+  });
+});
+
+describe("scripts and the Bun pin", () => {
+  it("wants an am-i-done script, and suggests the one init writes", () => {
+    const [finding] = findings({ "package.json": manifest({ scripts: { test: "bun test" } }) });
+    expect(finding?.id).toBe("missing-am-i-done-script");
+    expect(finding?.how).toContain(SCRIPTS["am-i-done"]);
+  });
+
+  it("wants an exact Bun, no older than bun lint", () => {
+    for (const packageManager of [undefined, "npm@10.0.0", "bun@latest", "bun@1.4.5"])
+      expect(ids({ "package.json": manifest({ packageManager }) })).toEqual(["unpinned-bun"]);
+    for (const packageManager of ["bun@1.5.0", "bun@1.5.0+sha512.abc", "bun@1.10.0"])
+      expect(ids({ "package.json": manifest({ packageManager }) })).toEqual([]);
+  });
+});
+
+describe("lint, format, typecheck and the temp preload", () => {
+  const TMP = '[test]\npreload = ["am-i-done/tmp/preload"]\n';
+
+  it("reports a legacy config at the root, migrated or not", () => {
+    expect(findings({ "biome.jsonc": "{}" })[0]?.title).toContain("still in the tree");
+    const before = findings({ "bunfig.toml": TMP, "eslint.config.js": "", ".prettierrc": "{}" });
+    expect(before.map((finding) => finding.id)).toEqual(["legacy-linter"]);
+    expect(before[0]?.detected).toBe(".prettierrc, eslint.config.js");
+    expect(before[0]?.title).toContain("still runs through");
+    expect(ids({ ".prettierrc": "{}", "vendor/tool/.eslintrc.json": "{}" })).toEqual([]);
+  });
+
+  it("does not take Prettier the library for Prettier the formatter", () => {
+    expect(ids({ "package.json": manifest({ dependencies: { prettier: "3.0.0" } }) })).toEqual([]);
+  });
+
+  it("reports the lint and fmt tables bunfig.toml lacks", () => {
+    expect(ids({ "bunfig.toml": `lint = false\n# [fmt]\n${TMP}` })).toEqual(["missing-bun-lint", "missing-bun-fmt"]);
+    expect(ids({ "bunfig.toml": TMP, "src/index.ts": undefined })).toEqual([]);
+    expect(ids({ "bunfig.toml": TMP, "biome.json": "{}" })).toEqual(["legacy-linter"]);
+  });
+
+  it("wants a tsconfig.json for TypeScript sources only", () => {
+    expect(ids({ "tsconfig.json": undefined })).toEqual(["missing-tsconfig"]);
+    expect(ids({ "tsconfig.json": undefined, "src/index.ts": undefined, "src/index.js": "" })).toEqual([]);
+    expect(ids({ "tsconfig.json": undefined, "src/index.ts": undefined, "samples/a.ts": "" })).toEqual([]);
+  });
+
+  it("wants the temp preload where there are tests, unless a local file may load it", () => {
+    const preload = (value: string): Tree => ({ "bunfig.toml": `[lint]\n[fmt]\n[test]\n${value}\n` });
+    for (const value of ["", '# preload = ["am-i-done/tmp/preload"]', 'preload = ["am-i-done/tmp"]'])
+      expect(ids(preload(value))).toEqual(["missing-tmp-preload"]);
+    for (const value of ['"am-i-done/tmp/preload"', '["./test/setup.ts"]', '["test/setup.ts"]'])
+      expect(ids(preload(`preload = ${value}`))).toEqual([]);
+    expect(ids({ ...preload(""), "src/index.spec.ts": undefined, "notes.test.md": "" })).toEqual([]);
+    expect(ids({ ...preload(""), "src/index.spec.ts": undefined, "src/index_test.ts": "" })).toEqual([
+      "missing-tmp-preload",
+    ]);
+  });
+});
+
+describe("loosened-gate", () => {
+  it("names each default that done.toml loosens", () => {
+    const [finding] = findings({
       "done.toml":
         '[run]\nrerun = "pass"\n[stages]\nrecommended = false\n[rules]\nrecommended = false\n[suppression]\nrequire_issue = false\n',
     });
-    expect(ids(loosened.path)).toContain("loosened-gate");
+    expect(finding?.id).toBe("loosened-gate");
+    expect(finding?.detected.split("; ")).toHaveLength(4);
+  });
 
-    using self = tmpDir();
-    writeTree(self.path, {
-      "package.json": JSON.stringify({ name: "am-i-done", packageManager: "bun@1.5.0" }),
-      "src/index.ts": "export {};\n",
-      "tsconfig.json": "{}\n",
-    });
-    expect(ids(self.path)).not.toContain("missing-am-i-done-dependency");
+  it("accepts an explicit list of stages", () => {
+    expect(ids({ "done.toml": '[stages]\nrecommended = false\nload = ["rules"]\n' })).toEqual([]);
+  });
+});
 
-    using workspaceSpec = tmpDir();
-    writeTree(workspaceSpec.path, {
-      ...wellConfigured(),
-      "package.json": JSON.stringify({
-        name: "example-cli",
-        packageManager: "bun@1.5.0",
-        scripts: { "am-i-done": "am-i-done" },
-        devDependencies: { "am-i-done": "workspace:*" },
+describe("missing-agent-instructions", () => {
+  it("accepts any agent's file, in any directory, and no other Markdown", () => {
+    const without = { "AGENTS.md": undefined };
+    for (const path of ["CLAUDE.md", ".claude/CLAUDE.md", "packages/a/AGENTS.md", ".cursor/rules/gate.mdc"])
+      expect(ids({ ...without, [path]: "x" })).toEqual([]);
+    expect(ids({ ...without, "docs/agents-notes.md": "x" })).toEqual(["missing-agent-instructions"]);
+  });
+});
+
+describe("ci-without-gate", () => {
+  const ci = (text: string, more: Tree = {}): string[] => ids({ ".github/workflows/ci.yml": text, ...more });
+
+  it("reports workflows that run commands on a change and never the gate", () => {
+    const [finding] = findings({
+      ".github/workflows/ci.yml": workflow("bun test\nbun check"),
+      ".github/workflows/release.yaml": JSON.stringify({
+        on: { push: { tags: ["v*"] } },
+        jobs: { a: { steps: [{ run: "bun publish" }] } },
       }),
     });
-    expect(ids(workspaceSpec.path)).not.toContain("outdated-am-i-done");
+    expect(finding?.id).toBe("ci-without-gate");
+    expect(finding?.detected).toEndWith("change: .github/workflows/ci.yml");
+  });
 
-    using current = tmpDir();
-    writeTree(current.path, {
-      ...wellConfigured(),
-      "package.json": JSON.stringify({
-        name: "example-cli",
-        packageManager: "npm@10.0.0",
-        scripts: { "am-i-done": "am-i-done" },
-        devDependencies: { "am-i-done": VERSION },
-      }),
-    });
-    expect(ids(current.path)).toContain("unpinned-bun");
-    expect(ids(current.path)).not.toContain("outdated-am-i-done");
+  it("reads every form of the trigger", () => {
+    const on = (event: unknown) => JSON.stringify({ on: event, jobs: { a: { steps: [{ run: "bun test" }] } } });
+    for (const event of ["push", ["push"], ["pull_request"], { merge_group: {} }, { push: null }])
+      expect(ci(on(event))).toEqual(["ci-without-gate"]);
+    expect(ci(on({ push: { branches: ["main"], tags: ["v*"] } }))).toEqual(["ci-without-gate"]);
+    for (const event of ["schedule", { push: { tags: ["v*"] } }, undefined]) expect(ci(on(event))).toEqual([]);
+  });
 
-    using newer = tmpDir();
-    writeTree(newer.path, {
-      ...wellConfigured(),
-      "package.json": JSON.stringify({
-        name: "example-cli",
-        packageManager: "bun@1.5.0",
-        scripts: { "am-i-done": "am-i-done" },
-        devDependencies: { "am-i-done": "9.0.0" },
-      }),
-    });
-    expect(ids(newer.path)).not.toContain("outdated-am-i-done");
+  it("does not take a comment, a name, doctor or init for the gate", () => {
+    const yaml = `on: pull_request
+jobs:
+  gate:
+    name: am-i-done
+    steps:
+      - name: am-i-done
+        run: bun test # the next line is off
+      # - run: bun run am-i-done
+      - run: bunx am-i-done@latest doctor
+      - run: bunx am-i-done init
+`;
+    expect(ci(yaml)).toEqual(["ci-without-gate"]);
+  });
 
-    using empty = tmpDir();
-    expect(ids(empty.path)).toEqual(["missing-done-toml"]);
+  it("finds the gate in any workflow, a package script, or a matrix", () => {
+    const scripts = { ...SCRIPTS, test: "bun run test", verify: "bun run all", all: "bun run am-i-done" };
+    const over = { "package.json": manifest({ scripts }) };
+    for (const run of ["bunx am-i-done --ci", "CI=1 bun am-i-done", "bun run verify", "npm run all"])
+      expect(ci(workflow(run), over)).toEqual([]);
+    expect(ci(workflow("bun run test"), over)).toEqual(["ci-without-gate"]);
+    expect(ci(workflow("bun test"), { ".github/workflows/gate.yml": workflow("bun run am-i-done") })).toEqual([]);
+    const matrix = {
+      on: "push",
+      jobs: { a: { strategy: { matrix: { run: ["bun run am-i-done"] } }, steps: [{ run: "${{ matrix.run }}" }] } },
+    };
+    expect(ci(JSON.stringify(matrix))).toEqual([]);
+  });
 
-    using invalid = tmpDir();
-    writeTree(invalid.path, {
-      "package.json": "{",
-      "done.toml": "[[[",
-      "src/a.ts": "export {};\n",
-      "tsconfig.json": "{}\n",
-    });
-    expect(ids(invalid.path)).toEqual(expect.arrayContaining(["invalid-package-json", "invalid-done-toml"]));
+  it("says nothing when a step leads somewhere it does not read", () => {
+    for (const run of ["make ci", "bun test && just check", "bash scripts/ci.sh", "./ci", "bun scripts/ci.ts"])
+      expect(ci(workflow(run))).toEqual([]);
+    const jobs = (job: unknown) =>
+      JSON.stringify({ on: "push", jobs: { a: { steps: [{ run: "bun test" }] }, b: job } });
+    expect(ci(jobs({ uses: "example/ci/.github/workflows/ci.yml@v1" }))).toEqual([]);
+    expect(ci(jobs({ steps: [{ uses: "./.github/actions/gate" }] }))).toEqual([]);
+    for (const path of [".gitlab-ci.yml", ".circleci/config.yml", "packages/a/done.toml"])
+      expect(ci(workflow("bun test"), { [path]: "" })).toEqual([]);
+  });
 
-    using prettier = tmpDir();
-    writeTree(prettier.path, {
-      ...wellConfigured(),
-      "bunfig.toml": '[lint]\n[test]\npreload = ["am-i-done/tmp/preload"]\n',
-      ".prettierrc": "{}\n",
-    });
-    expect(ids(prettier.path)).toContain("legacy-linter");
-    expect(ids(prettier.path)).toContain("missing-bun-fmt");
+  it("says nothing about a workflow that runs no command, or that it cannot parse", () => {
+    expect(ci(JSON.stringify({ on: "pull_request", jobs: { a: { steps: [{ uses: "example/label@v1" }] } } }))).toEqual(
+      [],
+    );
+    expect(ci("on: [push\njobs: {")).toEqual([]);
+    expect(ci("- a list\n")).toEqual([]);
+  });
 
-    using noPreload = tmpDir();
-    writeTree(noPreload.path, {
-      ...wellConfigured(),
-      "bunfig.toml": "[lint]\n[fmt]\n",
-    });
-    expect(ids(noPreload.path)).toContain("missing-tmp-preload");
-
-    using noBunfig = tmpDir();
-    const withoutBunfig = wellConfigured();
-    delete withoutBunfig["bunfig.toml"];
-    writeTree(noBunfig.path, withoutBunfig);
-    expect(ids(noBunfig.path)).toContain("missing-tmp-preload");
-
-    using localPreload = tmpDir();
-    writeTree(localPreload.path, {
-      ...wellConfigured(),
-      "bunfig.toml": '[lint]\n[fmt]\n[test]\npreload = ["./src/tmp-preload.ts"]\n',
-    });
-    expect(ids(localPreload.path)).not.toContain("missing-tmp-preload");
-
-    using loadOnly = tmpDir();
-    writeTree(loadOnly.path, {
-      ...wellConfigured(),
-      "done.toml": '[stages]\nrecommended = false\nload = ["rules"]\n',
-    });
-    expect(ids(loadOnly.path)).not.toContain("loosened-gate");
-
-    using minor = tmpDir();
-    writeTree(minor.path, {
-      ...wellConfigured(),
-      "package.json": JSON.stringify({
-        name: "example-cli",
-        packageManager: "bun@1.5.0",
-        scripts: { "am-i-done": "am-i-done" },
-        devDependencies: { "am-i-done": "0.0.1" },
-      }),
-    });
-    expect(ids(minor.path)).toContain("outdated-am-i-done");
-
-    using biome = tmpDir();
-    writeTree(biome.path, { ...wellConfigured(), "biome.json": "{}\n" });
-    expect(ids(biome.path)).toContain("legacy-linter");
-
-    using unpinned = tmpDir();
-    writeTree(unpinned.path, {
-      ...wellConfigured(),
-      "package.json": JSON.stringify({
-        name: "example-cli",
-        scripts: { "am-i-done": "am-i-done" },
-        devDependencies: { "am-i-done": VERSION },
-      }),
-    });
-    expect(ids(unpinned.path)).toContain("unpinned-bun");
-
-    using catalog = tmpDir();
-    writeTree(catalog.path, {
-      ...wellConfigured(),
-      "package.json": JSON.stringify({
-        name: "example-cli",
-        packageManager: "bun@1.5.0",
-        scripts: { "am-i-done": "am-i-done" },
-        devDependencies: { "am-i-done": "catalog:" },
-      }),
-    });
-    expect(ids(catalog.path)).not.toContain("outdated-am-i-done");
-
-    using noLintTable = tmpDir();
-    writeTree(noLintTable.path, {
-      ...wellConfigured(),
-      "bunfig.toml": '[fmt]\n[test]\npreload = ["am-i-done/tmp/preload"]\n',
-    });
-    expect(ids(noLintTable.path)).toContain("missing-bun-lint");
+  it("still reads the workflows when there is no package.json", () => {
+    expect(ci(workflow("bun test"), { "package.json": undefined })).toEqual([
+      "missing-package-json",
+      "ci-without-gate",
+    ]);
   });
 });

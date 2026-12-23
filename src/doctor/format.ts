@@ -4,14 +4,18 @@ import { DOCTOR_CATEGORIES, type DoctorFinding, type DoctorReport } from "./type
 const CATEGORY_LABEL: Record<(typeof DOCTOR_CATEGORIES)[number], string> = {
   toolchain: "Toolchain",
   ci: "CI",
+  tests: "Tests",
   agents: "Agents",
-  architecture: "Architecture",
 };
+
+/** How changes are reviewed and merged is not in any config file, so doctor names the guide instead of guessing. */
+export const GUIDE =
+  "Not scanned: how changes are reviewed and merged. For those practices see section 8 of docs/bootstrap.md in this package, or https://github.com/theshadow27/am-i-done/blob/main/docs/bootstrap.md";
 
 /** Human-readable report, grouped by category. Advisory: findings do not change the exit code. */
 export function formatHuman(report: DoctorReport, style: Style = PLAIN): string {
   if (report.findings.length === 0) {
-    return `Doctor: no recommendations for ${report.root}`;
+    return `Doctor: no recommendations for ${report.root}\n\n${style.dim(GUIDE)}`;
   }
   const lines = [`Doctor: ${report.findings.length} recommendation(s) for ${report.root}`];
   for (const category of DOCTOR_CATEGORIES) {
@@ -22,6 +26,7 @@ export function formatHuman(report: DoctorReport, style: Style = PLAIN): string 
   }
   lines.push(
     "",
+    style.dim(GUIDE),
     style.dim("Advisory only: doctor does not change the tree, and a normal am-i-done run does not print this."),
   );
   return lines.join("\n");
@@ -37,9 +42,7 @@ function formatFinding(finding: DoctorFinding, style: Style): string[] {
 }
 
 function indentHow(how: string): string {
-  const [first, ...rest] = how.split("\n");
-  if (rest.length === 0) return first ?? "";
-  return [first ?? "", ...rest.map((line) => `         ${line}`)].join("\n");
+  return how.replaceAll("\n", "\n         ");
 }
 
 /** Stable JSON for upgrade assistants and scripts. */

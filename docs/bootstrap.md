@@ -328,6 +328,7 @@ not merge their own unreviewed work.
   knows how a change is reviewed and merged.
 - When an agent says "done", the gate has said it first.
 - When a mistake happens twice, write the rule, starting from its fixture.
-- `am-i-done doctor` scans structured configuration (`package.json`, `done.toml`, `bunfig.toml`,
-  `tsconfig.json`) and prints how to close each gap it finds. Run it when adopting the package or
-  upgrading; a normal `am-i-done` run does not. CI, hook, and agent-workflow checks are follow-ups.
+- `am-i-done doctor` scans the setup this guide describes (configuration files, the CI workflows, and
+  whether there are agent instructions) and prints how to close each gap it finds. Run it when
+  adopting the package or upgrading; a normal `am-i-done` run does not. It cannot see whether the
+  practices in section 8 are followed.

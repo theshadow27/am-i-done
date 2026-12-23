@@ -3,138 +3,50 @@ import { join, resolve } from "node:path";
 
 import { findRoot, parseConfig } from "../config.js";
 import { listFiles } from "../engine/files.js";
-import type { DoctorSnapshot, PackageManifest } from "./types.js";
+import type { ConfigFile, DoctorSnapshot, PackageManifest, Workflow } from "./types.js";
 
-const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
-const TEST = /\.(?:spec|test)\.[^/.]+$/;
-const IGNORED_TREE = /(?:^|\/)(?:fixtures|samples|templates)\//;
-const ESLINT = /(?:^|\/)(?:eslint\.config\.[^/]+|\.eslintrc(?:\.[^/]+)?)$/;
-const PRETTIER = /(?:^|\/)(?:\.prettierrc(?:\.[^/]+)?|prettier\.config\.[^/]+)$/;
-const TMP_PRELOAD = /^(?:am-i-done\/tmp\/preload|am-i-done\/tmp-preload|(?:.*\/)?tmp-preload\.[cm]?[jt]s)$/;
+const SCRIPT = /\.(?:[cm]?[jt]s|[jt]sx)$/;
+/** The names `bun test` picks up. A looser pattern counts `notes.test.md`, and misses `a_test.ts`. */
+const TEST = /[._](?:test|spec)\.(?:[cm]?[jt]s|[jt]sx)$/;
+/** Files there to be copied or tested against. They say nothing about how this project is set up. */
+const NOT_THE_PROJECT = /(?:^|\/)(?:fixtures|samples|examples|templates)\//;
+const WORKFLOW = /^\.github\/workflows\/[^/]+\.ya?ml$/;
+const LOCKED = /^am-i-done@(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?)$/;
 
 /** The directory doctor will scan. A missing path, or a file, is unreadable as a target. */
 export function targetRoot(cwd: string, path: string | undefined): string {
-  const start = path === undefined ? cwd : resolve(cwd, path);
-  assertDirectory(start);
-  if (path !== undefined) return start;
-  return findRoot(start) ?? start;
-}
-
-function assertDirectory(path: string): void {
-  try {
-    if (!statSync(path).isDirectory()) throw new Error(`${path} is not a directory`);
-  } catch (error) {
-    if (error instanceof Error && error.message === `${path} is not a directory`) throw error;
-    throw new Error(`cannot read ${path}`, { cause: error });
-  }
+  const start = resolve(cwd, path ?? ".");
+  const stat = statSync(start, { throwIfNoEntry: false });
+  if (stat === undefined) throw new Error(`cannot read ${start}`);
+  if (!stat.isDirectory()) throw new Error(`${start} is not a directory`);
+  return path === undefined ? (findRoot(start) ?? start) : start;
 }
 
 /** Read the repository once. Checks then run against this snapshot alone. */
 export function inspect(root: string): DoctorSnapshot {
-  const files = listFiles(root);
-  const packageText = readOptional(root, "package.json");
-  const parsed = packageText === undefined ? undefined : parseManifest("package.json", packageText);
-  const packageJsonError = parsed !== undefined && "error" in parsed ? parsed.error : undefined;
-  const rootManifest = parsed !== undefined && !("error" in parsed) ? parsed : undefined;
-  const doneToml = readOptional(root, "done.toml");
-  const bunfig = readOptional(root, "bunfig.toml");
-  const parsedBunfig = parseBunfig(bunfig);
-  const projectFiles = files.filter((file) => !IGNORED_TREE.test(file));
+  const files = listFiles(root).filter((file) => !NOT_THE_PROJECT.test(file));
   return {
     root,
     files,
-    rootManifest,
-    packageJsonError,
-    doneToml,
-    doneTomlError: doneToml === undefined ? undefined : configError(doneToml, root),
-    bunfig,
-    bunfigData: parsedBunfig.data,
-    bunfigError: parsedBunfig.error,
-    sourceFileCount: projectFiles.filter((file) => SOURCE.test(file) && !TEST.test(file)).length,
-    testFileCount: projectFiles.filter((file) => TEST.test(file)).length,
-    hasTsconfig: files.includes("tsconfig.json"),
-    biomeConfig: files.includes("biome.json")
-      ? "biome.json"
-      : files.includes("biome.jsonc")
-        ? "biome.jsonc"
-        : undefined,
-    hasEslint: projectFiles.some((file) => ESLINT.test(file)),
-    hasPrettier:
-      projectFiles.some((file) => PRETTIER.test(file)) ||
-      (rootManifest !== undefined &&
-        ("prettier" in allDeps(rootManifest) || rootManifest.scripts?.["format"]?.includes("prettier") === true)),
-    resolvedAmIDone: resolvedVersion(root),
-    packageVersion: currentVersion(),
+    testFiles: files.filter((file) => TEST.test(file)),
+    sourceFiles: files.filter((file) => SCRIPT.test(file) && !TEST.test(file)),
+    packageJson: configFile(root, "package.json", parseManifest),
+    doneToml: configFile(root, "done.toml", (text) => parseConfig(text, root)),
+    bunfig: configFile(root, "bunfig.toml", (text) => record(Bun.TOML.parse(text))),
+    workflows: files.filter((file) => WORKFLOW.test(file)).flatMap((file) => workflow(root, file)),
+    installedVersion: installedVersion(root),
+    lockedVersion: lockedVersion(root),
+    packageVersion: ownVersion(),
   };
 }
 
-export function allDeps(manifest: PackageManifest): Record<string, string> {
-  return { ...manifest.dependencies, ...manifest.devDependencies, ...manifest.peerDependencies };
-}
-
-export function parseBunfig(text: string | undefined): {
-  data: Record<string, unknown> | undefined;
-  error: string | undefined;
-} {
-  if (text === undefined) return { data: undefined, error: undefined };
-  try {
-    return { data: Bun.TOML.parse(text) as Record<string, unknown>, error: undefined };
-  } catch (error) {
-    return { data: undefined, error: error instanceof Error ? error.message : String(error) };
-  }
-}
-
-export function bunfigHas(data: Record<string, unknown> | undefined, name: "lint" | "fmt" | "test"): boolean {
-  const value = data?.[name];
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function bunfigPreloadsTmp(data: Record<string, unknown> | undefined): boolean {
-  const test = data?.["test"];
-  if (typeof test !== "object" || test === null || Array.isArray(test)) return false;
-  const preload = (test as Record<string, unknown>)["preload"];
-  const entries = typeof preload === "string" ? [preload] : Array.isArray(preload) ? preload : [];
-  return entries.some((entry) => typeof entry === "string" && TMP_PRELOAD.test(entry.replace(/^\.\//, "")));
-}
-
-function parseManifest(path: string, text: string): PackageManifest | { error: string } {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(text) as unknown;
-  } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error) };
-  }
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return { error: "package.json is not an object" };
-  const record = raw as Record<string, unknown>;
-  const manifest: PackageManifest = {
-    path,
-    dependencies: stringMap(record["dependencies"]),
-    devDependencies: stringMap(record["devDependencies"]),
-    peerDependencies: stringMap(record["peerDependencies"]),
-  };
-  if (typeof record["name"] === "string") manifest.name = record["name"];
-  if (typeof record["packageManager"] === "string") manifest.packageManager = record["packageManager"];
-  const scripts = stringMap(record["scripts"]);
-  if (Object.keys(scripts).length > 0) manifest.scripts = scripts;
-  return manifest;
-}
-
-function stringMap(value: unknown): Record<string, string> {
-  if (typeof value !== "object" || value === null) return {};
-  const out: Record<string, string> = {};
-  for (const [key, entry] of Object.entries(value)) {
-    if (typeof entry === "string") out[key] = entry;
-  }
-  return out;
-}
-
-function configError(text: string, root: string): string | undefined {
-  try {
-    parseConfig(text, root);
-    return undefined;
-  } catch (error) {
-    return error instanceof Error ? error.message : String(error);
-  }
+/** `value` when it is an object, else an empty one. */
+export function record(value: unknown): Record<string, unknown> {
+  return isRecord(value) ? value : {};
 }
 
 function readOptional(root: string, path: string): string | undefined {
@@ -142,37 +54,62 @@ function readOptional(root: string, path: string): string | undefined {
   return existsSync(full) ? readFileSync(full, "utf8") : undefined;
 }
 
-function resolvedVersion(root: string): string | undefined {
-  const installed = readOptional(root, "node_modules/am-i-done/package.json");
-  if (installed !== undefined) {
-    try {
-      const raw = JSON.parse(installed) as { version?: unknown };
-      if (typeof raw.version === "string") return raw.version;
-    } catch {
-      // Fall through to the lockfile: a broken install is not a resolved version.
-    }
-  }
-  const lock = readOptional(root, "bun.lock");
-  return lock === undefined ? undefined : lockfileVersion(lock);
-}
-
-/** The root `am-i-done` package entry, not a scoped lookalike elsewhere in the lockfile. */
-export function lockfileVersion(text: string): string | undefined {
-  let raw: unknown;
+function configFile<T>(root: string, path: string, parse: (text: string) => T): ConfigFile<T> {
+  const text = readOptional(root, path);
+  if (text === undefined) return { state: "missing" };
   try {
-    raw = JSON.parse(text.replace(/,(\s*[}\]])/g, "$1")) as unknown;
-  } catch {
-    return undefined;
+    return { state: "parsed", data: parse(text) };
+  } catch (error) {
+    return { state: "invalid", error: error instanceof Error ? error.message : String(error) };
   }
-  if (typeof raw !== "object" || raw === null) return undefined;
-  const packages = (raw as Record<string, unknown>)["packages"];
-  if (typeof packages !== "object" || packages === null) return undefined;
-  const entry = (packages as Record<string, unknown>)["am-i-done"];
-  const id = Array.isArray(entry) ? entry[0] : undefined;
-  return typeof id === "string" ? /^am-i-done@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/.exec(id)?.[1] : undefined;
 }
 
-function currentVersion(): string {
-  return (JSON.parse(readFileSync(join(import.meta.dir, "..", "..", "package.json"), "utf8")) as { version: string })
-    .version;
+function parseManifest(text: string): PackageManifest {
+  const raw: unknown = JSON.parse(text);
+  if (!isRecord(raw)) throw new Error("not an object");
+  const { name, packageManager } = raw;
+  const tables = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
+  return {
+    name: typeof name === "string" ? name : undefined,
+    packageManager: typeof packageManager === "string" ? packageManager : undefined,
+    scripts: new Map(strings(raw["scripts"])),
+    dependencies: specs(tables.map((table) => raw[table])),
+    overrides: specs([raw["overrides"], raw["resolutions"]]),
+  };
+}
+
+function strings(value: unknown): [string, string][] {
+  return Object.entries(record(value)).flatMap(([key, entry]): [string, string][] =>
+    typeof entry === "string" ? [[key, entry]] : [],
+  );
+}
+
+function specs(tables: readonly unknown[]): Map<string, string[]> {
+  const found = new Map<string, string[]>();
+  for (const [name, spec] of tables.flatMap(strings)) found.set(name, [...(found.get(name) ?? []), spec]);
+  return found;
+}
+
+/** A workflow that is not YAML is left out: GitHub already rejects it, and doctor cannot say what it runs. */
+function workflow(root: string, path: string): Workflow[] {
+  const parsed = configFile(root, path, (text) => Bun.YAML.parse(text));
+  return parsed.state === "parsed" ? [{ path, data: parsed.data }] : [];
+}
+
+function installedVersion(root: string): string | undefined {
+  const installed = configFile(root, "node_modules/am-i-done/package.json", (text) => record(JSON.parse(text)));
+  const version = installed.state === "parsed" ? installed.data["version"] : undefined;
+  return typeof version === "string" ? version : undefined;
+}
+
+/** The root `am-i-done` entry: not a scoped lookalike, and not one resolved from git or a workspace. */
+function lockedVersion(root: string): string | undefined {
+  const lock = configFile(root, "bun.lock", (text) => record(Bun.JSONC.parse(text)));
+  const entry = lock.state === "parsed" ? record(lock.data["packages"])["am-i-done"] : undefined;
+  return Array.isArray(entry) ? LOCKED.exec(String(entry[0]))?.[1] : undefined;
+}
+
+function ownVersion(): string {
+  const path = join(import.meta.dir, "..", "..", "package.json");
+  return (JSON.parse(readFileSync(path, "utf8")) as { version: string }).version;
 }
