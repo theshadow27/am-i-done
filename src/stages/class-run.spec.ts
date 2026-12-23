@@ -129,11 +129,14 @@ describe("the spec cache", () => {
 
   it("sits out CI and a class that measures coverage, and says so", async () => {
     using dir = project({ "done.toml": CACHED });
-    for (const _ of [1, 2])
-      expect((await run(unit, dir.path, { context: "ci" })).output).toEndWith("spec cache never used in CI");
+    const inCi = run(unit, dir.path, { context: "ci" });
     using covered = project({ "done.toml": `${CACHED}unit.coverage = true\n` });
-    for (const _ of [1, 2])
-      expect((await run(unit, covered.path)).output).toMatch(/Ran 1 test[^]*\nspec cache off: \[tests\.unit\]/);
+    const [ci, measured] = await Promise.all([inCi, run(unit, covered.path)]);
+    expect(ci.output).toMatch(/Ran 1 test[^]*\nspec cache never used in CI$/);
+    expect(measured.output).toMatch(/Ran 1 test[^]*\nspec cache off: \[tests\.unit\]/);
+    // Neither left a pass behind for a later run to trust.
+    for (const { path } of [dir, covered])
+      expect(existsSync(join(path, ".am-i-done/spec-cache-unit.json"))).toBe(false);
   });
 });
 
@@ -148,11 +151,9 @@ describe("coverage", () => {
 
   it("says a threshold two classes meet only between them was held against one alone", async () => {
     using dir = project({ ...halves, "bunfig.toml": EVERYWHERE });
-    for (const [stage, id] of [
-      [unit, "unit"],
-      [integration, "integration"],
-    ] as const) {
-      const result = await run(stage, dir.path);
+    const results = await Promise.all([unit, integration].map((stage) => run(stage, dir.path)));
+    for (const [i, id] of ["unit", "integration"].entries()) {
+      const result = results[i] as StageResult;
       expect(result.success).toBe(false);
       // Integration's preload is listed too: Bun leaves out node_modules, where an installed package is.
       expect(result.error).toMatch(/no test failed, but .*src\/lib\.ts.* (?:is|are) below bunfig\.toml's/);
@@ -242,39 +243,43 @@ const ORPHAN = spec(
   'const shell = Bun.spawn(["sh", "-c", "sleep 31 </dev/null >/dev/null 2>&1 &"]);\n  expect(await shell.exited).toBe(0);',
 );
 
+/** Together, because each waits out the second a killed process is given. */
 describe("processes left running", () => {
-  it("fail integration and e2e, each naming and ending its own, while two runs and a bystander overlap", async () => {
-    using dir = project({ "it/b.spec.ts": ORPHAN, "e2e/c.spec.ts": ORPHAN });
-    // The same command, started by something else at the same time.
-    const bystander = Bun.spawn(["sleep", "31"], { detached: true });
-    try {
-      const results = await Promise.all([run(integration, dir.path), run(e2e, dir.path)]);
-      const named = results.map((r) =>
-        [...(r.error ?? "").matchAll(/^ {2}(\d+) sleep 31$/gm)].map((m) => Number(m[1])),
-      );
-      expect(results.map((r) => [r.success, r.output?.includes("1 pass")])).toEqual([
-        [false, true],
-        [false, true],
-      ]);
-      expect(named.map((pids) => pids.length)).toEqual([1, 1]);
-      expect(new Set([...named.flat(), bystander.pid]).size).toBe(3);
-      expect(bystander.exitCode).toBeNull();
-      const table = processes();
-      expect(groupMembers(bystander.pid, table)).toEqual([`${bystander.pid} sleep 31`]);
-      const alive = new Set(table?.filter((p) => !p.zombie).map((p) => p.pid));
-      expect(named.flat().filter((pid) => alive.has(pid))).toEqual([]);
-    } finally {
-      bystander.kill();
-      await bystander.exited;
-    }
-  });
+  it.concurrent(
+    "fail integration and e2e, each naming and ending its own, while two runs and a bystander overlap",
+    async () => {
+      using dir = project({ "it/b.spec.ts": ORPHAN, "e2e/c.spec.ts": ORPHAN });
+      // The same command, started by something else at the same time.
+      const bystander = Bun.spawn(["sleep", "31"], { detached: true });
+      try {
+        const results = await Promise.all([run(integration, dir.path), run(e2e, dir.path)]);
+        const named = results.map((r) =>
+          [...(r.error ?? "").matchAll(/^ {2}(\d+) sleep 31$/gm)].map((m) => Number(m[1])),
+        );
+        expect(results.map((r) => [r.success, r.output?.includes("1 pass")])).toEqual([
+          [false, true],
+          [false, true],
+        ]);
+        expect(named.map((pids) => pids.length)).toEqual([1, 1]);
+        expect(new Set([...named.flat(), bystander.pid]).size).toBe(3);
+        expect(bystander.exitCode).toBeNull();
+        const table = processes();
+        expect(groupMembers(bystander.pid, table)).toEqual([`${bystander.pid} sleep 31`]);
+        const alive = new Set(table?.filter((p) => !p.zombie).map((p) => p.pid));
+        expect(named.flat().filter((pid) => alive.has(pid))).toEqual([]);
+      } finally {
+        bystander.kill();
+        await bystander.exited;
+      }
+    },
+  );
 
-  it("are not a child killed as the suite ended", async () => {
+  it.concurrent("are not a child killed as the suite ended", async () => {
     using dir = project({ "it/b.spec.ts": spec('Bun.spawn(["sleep", "31"]).kill();') });
     expect(await run(integration, dir.path)).toMatchObject({ success: true });
   });
 
-  it("are reported next to a failing test, and warned about for a unit class", async () => {
+  it.concurrent("are reported next to a failing test, and warned about for a unit class", async () => {
     using dir = project({
       "it/b.spec.ts": ORPHAN.replace("toBe(0)", "toBe(1)"),
       "src/a.spec.ts": ORPHAN,
@@ -293,12 +298,12 @@ describe("temp files", () => {
 
   it("fail an integration or e2e class when a directory outlives its scope, and leave a unit class alone", async () => {
     using dir = project({ "src/a.spec.ts": LEAK, "it/b.spec.ts": LEAK, "e2e/c.spec.ts": LEAK });
-    for (const stage of [integration, e2e]) {
-      const result = await run(stage, dir.path);
+    const [own, ...held] = await Promise.all([unit, integration, e2e].map((stage) => run(stage, dir.path)));
+    expect(own).toMatchObject({ success: true });
+    for (const result of held) {
       expect(result.success).toBe(false);
       expect(result.output).toContain("1 temp dir(s) outlived their scope (lost-");
     }
-    expect(await run(unit, dir.path)).toMatchObject({ success: true });
   });
 
   it("made by hand fail the class, whatever [rules] turns off", async () => {
@@ -333,9 +338,9 @@ describe("io_fence", () => {
     using dir = project({ "src/a.spec.ts": SPAWNS, "it/b.spec.ts": SPAWNS });
     expect(await run(unit, dir.path)).toMatchObject({ success: true });
     writeFileSync(join(dir.path, "done.toml"), `${TOML}unit.io_fence = true\n`);
-    const fenced = await run(unit, dir.path);
+    const [fenced, other] = await Promise.all([run(unit, dir.path), run(integration, dir.path)]);
     expect(fenced.success).toBe(false);
     expect(fenced.output).toContain("Bun.spawnSync: a unit spec starts no process");
-    expect(await run(integration, dir.path)).toMatchObject({ success: true });
+    expect(other).toMatchObject({ success: true });
   });
 });
