@@ -86,8 +86,8 @@ The `fail-first` stage runs the tests a change adds on the base ref, where they 
   on the base, so the stage cannot judge them. Do not recommend it there, nor where there are few tests.
 - **Check first** that the installed README has `### Fail first (opt-in)`; an older version rejects the
   setting. The CI checkout must fetch the base (`fetch-depth: 0`). It adds an install and a test run.
-  Specs for another runner that end in `.spec.ts` or `.test.ts` can make the stage fail. It runs plain
-  `bun test`, without the arguments of the project's own test stage, such as a longer per-test timeout.
+  It runs plain `bun test`, without the arguments of the project's own test stage. Where those raise the
+  per-test timeout, a slow test can time out on the base and count as failed, whatever it asserts.
 
 Recommend starting with a report, and with the repository's own base branch:
 
@@ -127,5 +127,10 @@ For each recommendation, most valuable first:
 - **Change:** the exact edit or command, and the section of the guide that explains it.
 
 Then **Could not determine:** what you could not settle, and what would settle it. Branch protection,
-secrets and CI history are often in this list. If nothing is worth recommending, say so in the first
-line, with what you checked in a sentence or two. End by offering to make the changes the user picks.
+secrets and CI history are often in this list.
+
+When the setup is sound, the first line is "Nothing to do", with what you checked in a sentence or two.
+A small edge case you noticed on the way is one line after that, not a recommendation: a recommendation
+is something the maintainers would stop other work for.
+
+End by offering to make the changes the user picks.

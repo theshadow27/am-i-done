@@ -42,8 +42,6 @@ const OTHER = [
   "git log --stat",
   "catalog:",
   "fetch-depth: 0",
-  ".spec.ts",
-  ".test.ts",
 ];
 
 /** Stage ids the skill names. */
