@@ -332,6 +332,7 @@ describe("a base with symlinks", () => {
       "a.spec.ts": join(outside, "a.spec.ts"),
       __snapshots__: outside,
       linked: join(outside, "keep"),
+      loose: join(outside, "pkg"),
       node_modules: join(outside, "modules"),
       "absent.spec.ts": join(outside, "absent.spec.ts"),
       "within.spec.ts": "lib.ts",
@@ -351,7 +352,9 @@ describe("a base with symlinks", () => {
     write(root, {
       "a.spec.ts": spec,
       "__snapshots__/a.spec.ts.snap": snapshot,
-      "linked/b.spec.ts": `${BUN}it("b", () => {});\n`,
+      // It passes, so it runs a second time, in a tree checked out again.
+      "linked/b.spec.ts": `${BUN}import { existsSync, writeFileSync } from "node:fs";
+it("b", () => { if (existsSync("loose")) writeFileSync("loose/x", "written"); });\n`,
       "folder/c.spec.ts": `${BUN}it("c", () => {});\n`,
       "absent.spec.ts": `${BUN}it("absent", () => {});\n`,
       // Passes only if the copy did not go through the link, over lib.ts.
