@@ -1,0 +1,8 @@
+# @expect 3
+# @path .github/workflows/a.yml
+jobs:
+  a:
+    steps:
+      - run: npm install -g
+      - run: bun add -g
+      - run: npm install -g --unsafe-perm

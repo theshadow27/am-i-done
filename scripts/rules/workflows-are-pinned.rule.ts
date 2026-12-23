@@ -6,8 +6,8 @@ const PINNED = /@(?:[0-9a-f]{40}|sha256:[0-9a-f]{64})$/;
 const VERSION_COMMENT = /^[^#]*\s#\s*v?\d/;
 
 const MANAGERS = new Set(["npm", "pnpm", "yarn", "bun"]);
-/** `-g`, alone or among other short flags; `--global`, shortened or with a value; `yarn global`. */
-const GLOBAL = /^(?:-[a-z]*g[a-z]*|--glo.*|--location=global|global)$/i;
+/** `-g`, alone or among other short flags; `--global` and `--location=global`, shortened too; `yarn global`. */
+const GLOBAL = /^(?:-[a-z]*g[a-z]*|--glo.*|--loc[a-z]*=global|global)$/i;
 /** With a global flag, these install nothing. */
 const HARMLESS = new Set([
   "ls",
@@ -118,6 +118,7 @@ function commands(line: string): string[][] {
     .replace(/\s(?:&>|\d*[<>])>?\s*(?:&\d|[^\s;&|]+)/g, " ")
     .replace(/["'`()]/g, " ")
     .replace(/\s--registry\s+/g, " --registry=")
+    .replace(/\byarn\s+global\s/g, "yarn --global ") // anywhere else, the word may be a package
     .split(/[;&|]+|(?:^|\s)#/)
     .map((command) => command.split(/\s+/).filter(Boolean));
 }
@@ -127,7 +128,8 @@ function readable(words: readonly string[]): boolean {
   const at = words.findIndex((word) => MANAGERS.has(word));
   const args = words.slice(at + 1);
   if (at === -1 || !args.some((arg) => GLOBAL.test(arg))) return true;
-  const [verb = "", ...packages] = args.filter((arg) => !arg.startsWith("-") && !GLOBAL.test(arg));
+  const [verb = "", ...packages] = args.filter((arg) => !arg.startsWith("-"));
   if (HARMLESS.has(verb)) return true;
-  return INSTALL.has(verb) && packages.every((name) => EXACT.test(name) || LOCAL_FILE.test(name));
+  if (!INSTALL.has(verb) || packages.length === 0) return false;
+  return packages.every((name) => EXACT.test(name) || LOCAL_FILE.test(name));
 }

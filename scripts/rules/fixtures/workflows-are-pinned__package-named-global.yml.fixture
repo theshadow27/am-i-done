@@ -1,0 +1,9 @@
+# @expect 2
+# @path .github/workflows/a.yml
+jobs:
+  a:
+    steps:
+      - run: npm install -g other@1.2.3 global
+      - run: yarn global add global
+      - run: yarn global add some-tool@1.2.3
+      - run: yarn global add global@4.4.0
