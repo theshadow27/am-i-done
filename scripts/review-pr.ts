@@ -839,6 +839,7 @@ export function outsideRecord(text: string, from: OutsideReview, pr: PullMeta, e
   const named = text.match(/\b[0-9a-f]{7,40}\b/g) ?? [];
   if (from.head === undefined && !named.some((commit) => pr.headRefOid.startsWith(commit)))
     throw new Error(`the review does not name the head, ${pr.headRefOid.slice(0, 7)}: say with --head what it is of`);
+  if (review.trim() === "") throw new Error("nothing follows the verdict: the review must come after it, to be posted");
   if ((verdict === "CHANGES_REQUESTED") !== from.material > 0)
     throw new Error(`a review that says ${verdict} has ${verdict === "PASS" ? "no" : "a count of"} --material issues`);
   const lines = review.trim().split(/\r?\n/);

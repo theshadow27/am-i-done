@@ -1119,6 +1119,7 @@ describe("reviewPr --from", () => {
     ["a text without a verdict", "Reviewed `61eede6`: it looks fine.", "once"],
     ["a text with two", `${text("PASS")}\nVERDICT: CHANGES_REQUESTED`, "once"],
     ["a text that names no commit", "VERDICT: PASS", "does not name the head"],
+    ["findings before the verdict", "At `61eede6` it is broken.\nVERDICT: PASS\n", "nothing follows the verdict"],
     ["a change request with no count", text("CHANGES_REQUESTED"), "has a count of --material"],
     ["the home directory", text("PASS", ` In ${HOME}/project.`), "home directory, on line 3"],
     ["the account name", text("PASS", " Run by someone."), "on line 3"],
