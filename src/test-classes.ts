@@ -47,6 +47,8 @@ export const testsSchema = z
     unit: z
       .strictObject({
         ...classShape(60, 5_000, SLOW_FILE_MS),
+        /** Starting a process or opening a socket throws, however indirectly a spec does it: see io-fence.ts. */
+        io_fence: z.boolean().default(false),
         rules: z
           .strictObject({
             "no-spawn-in-unit-tests": z

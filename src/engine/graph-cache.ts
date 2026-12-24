@@ -16,7 +16,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 
 import { gitlessEnv, sha } from "../fingerprint.js";
 import { exclusiveTemp } from "../tmp.js";
-import { fileMeta, rememberedImports } from "./files.js";
+import { fileMeta, importsUnread, rememberedImports } from "./files.js";
 import { graphFromResolved, type ImportGraph, resolveImports } from "./graph.js";
 import { type FileMeta, SCRIPT_EXTENSIONS } from "./rule.js";
 
@@ -39,7 +39,7 @@ import { type FileMeta, SCRIPT_EXTENSIONS } from "./rule.js";
  */
 
 export const GRAPH_CACHE_FILE = "import-graph.json";
-const VERSION = 5;
+const VERSION = 6;
 
 /** How the last load used the cache. Tests read this to see that a second run did not re-parse. */
 export const graphCacheStats = { parsed: 0, reusedImports: 0, resolved: 0 };
@@ -197,7 +197,7 @@ export interface GraphCache {
   /** A file with cached imports when its content hash still matches. */
   file(relativePath: string, content: string): FileMeta;
   /** The graph over `files`, resolved fresh: edges are never read back from the cache. */
-  graph(files: ReadonlyMap<string, FileMeta>, known?: ReadonlySet<string>): ImportGraph;
+  graph(files: ReadonlyMap<string, FileMeta>): ImportGraph;
   /** Write parsed imports for the next run. */
   save(files: ReadonlyMap<string, FileMeta>): void;
 }
@@ -219,15 +219,16 @@ export function openGraphCache(root: string, outDir: string, listed: readonly st
       if (SCRIPT_EXTENSIONS.has(relativePath.split(".").pop() ?? "")) graphCacheStats.parsed++;
       return fileMeta(root, relativePath, content);
     },
-    graph(files, known = new Set(files.keys())) {
+    graph(files) {
       graphCacheStats.resolved += files.size;
-      return graphFromResolved(resolveImports(root, files, known));
+      return graphFromResolved(resolveImports(root, files));
     },
     save(files) {
       const next: Record<string, CachedFile> = { ...(previous?.files ?? {}) };
       for (const file of files.values()) {
         const imports = rememberedImports(file);
-        if (imports === undefined) continue;
+        // Kept as no imports, a failed scan would pass for a file without any on the next run.
+        if (imports === undefined || importsUnread(file)) continue;
         next[file.relativePath] = { hash: sha(file.content), imports: [...imports] };
       }
       const listedSet = new Set(listed);

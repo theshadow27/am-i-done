@@ -49,8 +49,9 @@ behaviour.
 - Test classes: `[tests.unit]`, `[tests.integration]` and `[tests.e2e]` in done.toml each become a
   stage of their own in place of `test`, and every spec file must be in exactly one. Off until one is
   configured.
-- New built-in rule `no-spawn-in-unit-tests`, on once `[tests.unit]` is configured. A rule of your own
-  can set `testClass` to see one class's specs only.
+- New built-in rule `no-spawn-in-unit-tests`, on once `[tests.unit]` is configured. A name the spec
+  declares itself, also as a namespace, is not taken for the global. A rule of your own can set `testClass` to
+  see one class's specs only.
 - With classes configured, a stage that names `test` in `after` or `before` waits for, or goes before,
   every one of them. A project's own stage with the id `test` keeps the name.
 - `options.testClasses` tells a stage function which test classes the run includes. `fail-first` judges only
@@ -61,6 +62,37 @@ behaviour.
   `bun test` does, so one that failed was not reported. Such a spec now runs every time.
 - With `[cache] specs = true`, the `test` stage no longer runs a spec that `bun test` does not find by itself: one
   in a dot directory, outside `[test] root`, or in `pathIgnorePatterns`.
+- Fixed: before `git commit -a`, `-p` or `-- <path>`, the `no-large-files` and `privacy-guard` samples checked
+  what was staged before the command, not what it commits, so a large file or your account name went through. If
+  you copied one, copy it again; the new copies need this version of `am-i-done`. `no-large-files` also goes by the
+  staged `.gitattributes`, not one that is changed and not staged.
+- New stage option `indexFile`: the index a git hook's commit is made from. A stage of your own that reads the
+  index before a commit has the same mistake until it uses it.
+- Fixed: a local run could say "this exact state passed" when only what is staged had changed, not the files.
+- With test classes, the stages for `integration` and `e2e` load `am-i-done/tmp/preload` strictly, hold their
+  specs to `no-raw-temp` whatever `[rules]` says, and fail on a process still running after `bun test` exits.
+  `unit` warns of such a process.
+- New option `io_fence = true` under `[tests.unit]`: a unit spec that starts a process or a worker, or opens a
+  socket, throws, also through a helper or a dependency.
+- Fixed: after a pass, a change to a spec that git ignores did not count as a change, so the next local run
+  said "this exact state passed" without running it.
+- Fixed: where done.toml is below the repository's top (a package in a monorepo), a local run could say "this
+  exact state passed" of code that fails. Three ways led there. After a pass with uncommitted changes, a second
+  edit to a file that was already changed or untracked was not seen. On the same commit, a pass of one project
+  counted for another in the repository. And in a folder that git ignores, no edit was seen. All of the
+  repository now counts, an install above the project too; a project in an ignored folder is not skipped.
+  `--no-cache` and CI were not affected.
+- Fixed: with `[cache] specs = true`, in every version that has it, an import of a file the cache does not
+  watch was passed over, so a change there did not run the spec: a file git ignores, one behind a link, in a
+  submodule, or beside a project below its repository's top. Such a spec now runs every time, or, where a link
+  leads to a file of the project, when that file changes. That holds for a workspace or linked package imported
+  by name too. A lockfile above the project counts, and so do a tsconfig in a folder of it and what a tsconfig
+  extends.
+- Fixed: a local run could also say "this exact state passed" after an edit in a repository inside this one that
+  is no submodule, in a submodule whose changes git is told to ignore, or behind a link. A repository with a link
+  to a directory outside it, or to an ignored one, is not skipped any more.
+- Fixed: a local run crashed (`EISDIR`) in a repository with an untracked link to a directory, or an untracked
+  repository inside it.
 
 ## 0.12.1 - 2026-12-21
 

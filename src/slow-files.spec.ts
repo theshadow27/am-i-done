@@ -196,4 +196,26 @@ describe("the stages that run specs", () => {
     expect(fine).toMatchObject({ success: true });
     expect(fine.warnings).toBeUndefined();
   });
+
+  it("warn beside the unit fence, a leftover process and the strict temp preload", async () => {
+    using dir = tmpDir();
+    const files =
+      '[tests.unit]\nfiles = ["a.*"]\nslow_file_ms = 20\n[tests.integration]\nfiles = ["b.*"]\nslow_file_ms = 20\n';
+    const slow = (name: string) => expect.stringMatching(new RegExp(`^slow spec files .*${name}\\.spec\\.ts `));
+    const run = async (stage: typeof unit) => (await stage.command(optionsFor(dir.path))) as StageResult;
+    loads(1);
+
+    writeFileSync(dir.join("done.toml"), files.replace("[tests.unit]\n", "[tests.unit]\nio_fence = true\n"));
+    const fenced = `import { expect } from "bun:test";\n${SPEC}test("f", () => expect(() => Bun.spawn(["true"])).toThrow("io_fence"));\n`;
+    writeFileSync(dir.join("a.spec.ts"), fenced);
+    const strict = 'test("s", () => expect(process.env["AM_I_DONE_TMP_STRICT"]).toBe("1"));\n';
+    writeFileSync(dir.join("b.spec.ts"), `import { expect } from "bun:test";\n${SPEC}${strict}`);
+    expect(await run(unit)).toMatchObject({ success: true, warnings: [slow("a")] });
+    expect(await run(integration)).toMatchObject({ success: true, warnings: [slow("b")] });
+
+    writeFileSync(dir.join("done.toml"), files);
+    writeFileSync(dir.join("a.spec.ts"), `${SPEC}test("l", () => void Bun.spawn(["sleep", "60"]).unref());\n`);
+    const left = expect.stringContaining("the unit specs left processes running");
+    expect(await run(unit)).toMatchObject({ success: true, warnings: [left, slow("a")] });
+  });
 });

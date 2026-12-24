@@ -34,6 +34,7 @@ describe("[tests] in done.toml", () => {
         timeout_seconds: 60,
         test_timeout_ms: 5000,
         slow_file_ms: 8000,
+        io_fence: false,
         rules: { "no-spawn-in-unit-tests": { helpers: [] } },
       },
       integration: { ...shared, files: ["b"], timeout_seconds: 300, test_timeout_ms: 30_000, slow_file_ms: 40_000 },
@@ -47,6 +48,7 @@ describe("[tests] in done.toml", () => {
     ["an unknown key", '[tests.unit]\nfiles = ["a"]\nglobs = ["b"]\n', /tests\.unit: .*globs/],
     ["no files", "[tests.unit]\n", /tests\.unit\.files/],
     ["an unknown rule setting", '[tests.unit]\nfiles = ["a"]\nrules = { nope = {} }\n', /tests\.unit\.rules: .*nope/],
+    ["a fence on another class", '[tests.e2e]\nfiles = ["a"]\nio_fence = true\n', /tests\.e2e: .*io_fence/],
     ["unit rules on another class", '[tests.e2e]\nfiles = ["a"]\nrules = {}\n', /tests\.e2e: .*rules/],
   ])("rejects %s", (_, toml, message) => {
     expect(() => tests(toml)).toThrow(message);

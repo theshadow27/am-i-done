@@ -68,7 +68,7 @@ parsers, and every line of every sample is covered. More ideas, not yet written,
 
 ## Stages
 
-`specs-ran`, `zero-orphan-process` and `coverage-ratchet` each run the whole suite again on top of the built-in `test` stage, so a project normally picks one of them, or uses them in CI only.
+`specs-ran`, `zero-orphan-process` and `coverage-ratchet` each run the whole suite again on top of the built-in `test` stage, so a project normally picks one of them, or uses them in CI only. With test classes configured, the `integration` and `e2e` stages do what `zero-orphan-process` does.
 
 | Stage                                                      | Does                                                                                                                  |
 | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |

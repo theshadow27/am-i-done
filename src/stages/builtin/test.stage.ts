@@ -2,7 +2,7 @@ import { loadConfig } from "../../config.js";
 import { REACT_ACT } from "../../output-guard.js";
 import { slowFileBudget, withSlowFiles } from "../../slow-files.js";
 import type { Stage } from "../../types.js";
-import { bunTest, cachedRun, cacheOff, checkCount } from "../bun-test.js";
+import { bunTest, cachedRun, cacheOff, checkCount, noteCacheOff } from "../bun-test.js";
 
 /**
  * `bun test`. With `[cache] specs = true`, outside CI, with no arguments of its own and no coverage
@@ -23,7 +23,6 @@ export default {
     const run = (paths: readonly string[]) =>
       withSlowFiles(slowFileBudget(config.tests), options, (timed) => bunTest(timed, paths));
     if (off === undefined) return cachedRun(config, options, async (paths) => checkCount(await run(paths), paths));
-    const result = await run([]);
-    return off === "off" ? result : { ...result, output: `${result.output}\nspec cache ${off}` };
+    return noteCacheOff(await run([]), off);
   },
 } satisfies Stage;
