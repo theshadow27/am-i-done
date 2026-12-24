@@ -5,6 +5,9 @@ behaviour.
 
 ## Unreleased
 
+- The summary of a failed `rules` stage names what is wrong with a rule itself, such as a missing fixture. It had
+  only the heading, "the rules themselves:".
+
 ## 0.13.1 - 2026-12-23
 
 - Fixed: `bun check` failed inside this package (`no exported member 'Node'`) in a project that declares

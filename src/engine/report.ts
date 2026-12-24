@@ -55,7 +55,8 @@ export function formatResult(result: EngineResult, options: FormatOptions): stri
   ];
   if (result.problems.length > 0) {
     lines.push(style.red("✗ the rules themselves:"));
-    for (const problem of result.problems) lines.push(`  ${problem}`);
+    // Every line is marked: the runner repeats only marked lines under a failed stage.
+    for (const problem of result.problems) lines.push(...problem.split("\n").map((line) => `  ✗ ${line}`));
   }
   const slow = slowRules(result.timings, budget);
   for (const timing of slow) lines.push(style.yellow(`⚠ ${formatSlowRule(timing, budget)}`));

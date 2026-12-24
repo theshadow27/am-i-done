@@ -335,7 +335,7 @@ describe("report", () => {
       {
         violations: many,
         warnings: [{ ...at(1), rule: { ...rule, warnUntil: { date: "2027-01-01", reason: "#1" } } }],
-        problems: ["dead rule"],
+        problems: ["dead rule\n  scold: missing"],
         rules: [rule],
         files: 3,
         timings: [],
@@ -347,7 +347,7 @@ describe("report", () => {
     expect(text).toContain("  … and 2 more (--all)");
     expect(text).toContain("  → Do it now.\n  docs/todo.md");
     expect(text).toContain("⚠ no-todo (1, blocks from 2027-01-01) No TODOs.");
-    expect(text).toContain("✗ the rules themselves:\n  dead rule");
+    expect(text).toContain("✗ the rules themselves:\n  ✗ dead rule\n  ✗   scold: missing");
     expect(text.split("\n").at(-1)).toBe(
       `1 rules over 3 files: ${SHOWN_PER_RULE + 2} violation(s), 1 warning(s), 1 problem(s)`,
     );
