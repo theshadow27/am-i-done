@@ -5,6 +5,8 @@ behaviour.
 
 ## Unreleased
 
+## 0.13.2 - 2026-12-23
+
 - The summary of a failed `rules` stage names what is wrong with a rule itself, such as a missing fixture. It had
   only the heading, "the rules themselves:".
 - Rules use much less memory on a large project: a file's syntax tree is let go once every rule has seen the
