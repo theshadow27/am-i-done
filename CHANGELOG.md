@@ -70,6 +70,9 @@ behaviour.
 - New stage option `indexFile`: the index a git hook's commit is made from. A stage of your own that reads the
   index before a commit has the same mistake until it uses it.
 - Fixed: a local run could say "this exact state passed" when only what is staged had changed, not the files.
+- New sample stage `conflict-markers`: fails when a merge conflict marker is left in any tracked text file, such as
+  Markdown, YAML or a lockfile. It finds one that a formatter has indented, put in a quote or spaced out, which
+  `git diff --check` does not.
 - With test classes, the stages for `integration` and `e2e` load `am-i-done/tmp/preload` strictly, hold their
   specs to `no-raw-temp` whatever `[rules]` says, and fail on a process still running after `bun test` exits.
   `unit` warns of such a process.
