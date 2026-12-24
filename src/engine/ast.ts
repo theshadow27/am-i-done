@@ -16,9 +16,10 @@ import type { Node as TsNode } from "typescript";
  *
  * oxc's output differs from typescript-estree's only mechanically: it writes `null` for some absent
  * children where typescript-estree leaves them undefined, adds `start`/`end` and a `hashbang`, and
- * has no `loc`. {@link normalizeOxc} removes exactly those differences, and a spec holds both parsers
- * to the same tree over a syntax corpus and this package's own source, so a rule cannot tell which
- * parser ran. `raw` is the escape hatch to the parser's own objects.
+ * has no `loc`. {@link normalizeOxc} removes those differences, and a spec holds both parsers
+ * to the same tree over a syntax corpus and this package's own source. Known to differ still, and in neither:
+ * `sourceType`, entities in JSX text (oxc leaves `&lt;` as written), the start of a decorated parameter with a
+ * default, and lines after a U+2028. `raw` is the escape hatch to the parser's own objects.
  */
 
 export type { TSESTree };
@@ -67,9 +68,16 @@ const NULL_MEANS_ABSENT = new Set([
   "initializer",
 ]);
 /** Keys that mean "absent" only on these node types. */
-const NULL_MEANS_ABSENT_ON: Record<string, string> = { value: "RestElement", body: "TSDeclareFunction" };
+const NULL_MEANS_ABSENT_ON: Record<string, string> = {
+  value: "RestElement",
+  body: "TSDeclareFunction",
+  readonly: "TSMappedType",
+};
 /** Where typescript-estree itself writes `null` for one of the keys above. */
-const NULL_KEPT_ON: Record<string, string> = { typeArguments: "TSImportType" };
+const NULL_KEPT_ON: Record<string, string> = {
+  typeArguments: "TSImportType",
+  typeAnnotation: "TSTypePredicate",
+};
 
 const SKIP = new Set(["parent", "loc", "range"]);
 const isNode = (value: unknown): value is TSESTree.Node =>
@@ -123,8 +131,9 @@ function locator(code: string): (offset: number) => TSESTree.Position {
   };
 }
 
+/** An object without a type is a value, not a node, and keeps its nulls: a template's `cooked`, for one. */
 const nullMeansAbsent = (type: string | undefined, key: string): boolean =>
-  NULL_MEANS_ABSENT.has(key) ? NULL_KEPT_ON[key] !== type : NULL_MEANS_ABSENT_ON[key] === type;
+  type !== undefined && (NULL_MEANS_ABSENT.has(key) ? NULL_KEPT_ON[key] !== type : NULL_MEANS_ABSENT_ON[key] === type);
 
 type Loose = Record<string, unknown> & { type?: string; start?: number; end?: number };
 
