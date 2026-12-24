@@ -33,7 +33,7 @@ Expect that, and budget for it. Then:
    `.catch(() => /* absent means not cached */ null)`.
 2. **Suppress what is right as it is,** with a reason and an issue:
    `// doing-it-wrong-ignore <rule>: <why> (#123)`. Open the tracking issue first, so every
-   waiver can cite it.
+   waiver can cite it. A waiver for a permanent decision may cite the closed issue that records it.
 3. **Turn the rest into issues.**
 
 Do not start by loosening (`skip`, `exclude`, `require_issue = false`). Each of those has a place,
@@ -49,7 +49,8 @@ covered below, but the place is never "the gate was red on day one".
 | bun-fmt     | `bun fmt` (writes locally; `--check` in CI, pre-commit and pre-push)                  | bunfig.toml has `[fmt]`                  |
 | rules       | the rule engine                                                                       | always                                   |
 | typecheck   | `bun check --no-script`                                                               | there is a tsconfig.json                 |
-| test        | `bun test`, with a per-spec cache locally                                             | always; a project with no specs fails it |
+| test        | `bun test`, with a per-spec cache locally                                             | not in pre-commit; having no specs fails |
+| fail-first  | the tests a change adds, on the base ref, where they must fail                        | opted in; in pre-push and CI             |
 
 Each run prints which stages it left out and why ("left out: lint (no biome.json)"). To replace one,
 write a project stage with the same id in `scripts/stages/`.
@@ -70,7 +71,7 @@ other checks read its output, or keep them to CI.
 
 ### The built-ins: keep them all
 
-All ten are on with `[rules] recommended = true`. Turning one off takes
+They are all on with `[rules] recommended = true`. Turning one off takes
 `skip = [{ id = "...", reason = "... (#123)" }]`, and the reason is where you find out whether
 you meant it. In the ports, the only built-ins that needed help were ones that had false positives;
 they were fixed in the package, not skipped in the project.
@@ -127,7 +128,9 @@ Stages beyond the built-ins that projects kept, roughly in order of how often:
     name, it would call every package dead: use a resolver that knows the workspace, or give each
     package its entry points.
   - Remember that rule and stage files are entry points too: am-i-done loads them by glob.
-- **Stale TODOs** (CI only). TODOs and waivers that cite a closed issue.
+- **Stale TODOs** (CI only). TODOs and waivers that cite a closed issue. The sample cannot tell
+  finished work from a decision on record: where waivers cite closed issues on purpose (section 6),
+  take the waivers out of your copy.
 - **Project checks that were already scripts:** example files that must parse, shellcheck over the
   install script, a regression replay. Wrap each existing script in a stage, don't rewrite it.
   A stage for a tool that is missing fails, it does not skip: leave out `enabled` for those.
@@ -231,7 +234,9 @@ few check scripts, maybe a rule engine. Moving it over:
   rather than add a second one on the same line.
 - **A project whose waivers are permanent, reasoned exceptions,** not debt:
   `[suppression] require_issue = false` keeps the reason and drops the issue. Every other check
-  stays (missing reason, unused suppression). Choose it deliberately and write down why.
+  stays (missing reason, unused suppression). Choose it deliberately and write down why. For a few
+  such exceptions, keep the setting on: each waiver cites the issue where the decision was made, and
+  that issue may be closed.
 
 ## 7. Start with Zod in a types package
 
@@ -262,6 +267,10 @@ Where that place lives:
 - **A single-package repo:** a shared `types` module (`src/types.ts`, or `src/types/`) that the
   rest of the package imports. It holds the schemas and the inferred types, and it imports Zod
   and nothing else from the package.
+
+A schema that one module owns, such as a config file's or one API client's, may stand beside that
+module instead. The one leaf place is for what several modules share: move a schema there when a second
+module needs it.
 
 Parse at the boundary, then pass the inferred type inward. `JSON.parse` and `Response.json()` are
 typed as returning `any`, so the compiler will not stop unparsed input from flowing into typed
@@ -298,6 +307,8 @@ AGENTS.md, or a skill they load) so every agent does the same thing. The baselin
   one disposition per finding. A status checker on the merge path reads that record and blocks
   merge while a blocking finding has no disposition, or is accepted and still unfixed. A review
   that lives only in prose is a review the merge path cannot enforce.
+- **Rejecting a single finding.** The reason goes in the PR description, and the same reviewer reads the
+  head again with it. The implementer does not settle it alone.
 - **Bot reviewer comments are input.** Triage them: reproduce, decide, reply. Apply a comment
   when it holds. Leave one that does not, with the reason. Do not obey them unread, and do not
   ignore them unread.
@@ -335,6 +346,9 @@ only the skill.
 - **The trigger.** It has to run on a change before that change merges: on pull requests, or on pushes
   to every branch. A tag, a schedule or a manual run is too late. Whether the job is _required_ is in
   the repository's branch protection, not in the tree.
+- **A merge queue.** GitHub's queue tests a commit of its own, and starts only workflows that list the
+  `merge_group` event beside `pull_request`. Every required check and status has to report on that
+  commit, or the merge fails.
 - **The command.** The gate may be behind a package.json script (and its `pre` and `post` scripts), a
   shell script with no extension, a task runner such as Make, Turborepo or Nx, a reusable workflow, a
   composite action, or a variable. A step may run in another directory, with another package.json. The
@@ -345,8 +359,9 @@ only the skill.
   `CI=true` for the job: otherwise the fixers rewrite the checkout and then pass. `--ci` does not stop
   them: it only picks the stages.
 - **What is left out.** `bunx --no-install am-i-done --list --ci` prints the stages of CI mode, and the
-  built-ins left out with the reason. A stage with `ci: false` is listed too, and skipped
-  where `CI` or `GITHUB_ACTIONS` is set. `--only`, `--from` and `--skip` run part of the gate: something
+  built-ins left out with the reason. A stage with `ci: false` is listed too, marked `skipped in ci`: it
+  does not run where `CI` or `GITHUB_ACTIONS` is set. A stage whose `ci` is a function is not marked, and
+  may decide the same when it runs. `--only`, `--from` and `--skip` run part of the gate: something
   has to run the rest. `am-i-done init`, `--list` and `--help` check nothing.
 
 **Look for jobs that pass by skipping.** The usual forms:

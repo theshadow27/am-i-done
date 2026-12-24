@@ -70,22 +70,22 @@ branch. Posted failure comments name only the exit status, never raw CLI output.
 
 Stages, in an order derived from what each declares. The built-ins load where their tool is set up:
 
-| Stage         | Runs                                                                           | When                          |
-| ------------- | ------------------------------------------------------------------------------ | ----------------------------- |
-| `bun-version` | the running Bun equals `packageManager`                                        | package.json pins `bun@x.y.z` |
-| `lint`        | `biome check --write --error-on-warnings` (check only in CI and pre-commit)    | there is a `biome.json`       |
-| `bun-lint`    | `bun lint --max-warnings 0` (`--fix` locally; check only in CI and pre-commit) | bunfig.toml has `[lint]`      |
-| `bun-fmt`     | `bun fmt` (writes locally; `--check` in CI and pre-commit)                     | bunfig.toml has `[fmt]`       |
-| `typecheck`   | `bun check --no-script`                                                        | there is a `tsconfig.json`    |
-| `rules`       | the rule engine (below)                                                        | always                        |
-| `test`        | `bun test`, or a stage per class (see Test classes)                            | not in `pre-commit`           |
-| `fail-first`  | tests the change adds, on the base ref, where they must fail (below)           | opted in; `pre-push`, `ci`    |
+| Stage         | Runs                                                                          | When                          |
+| ------------- | ----------------------------------------------------------------------------- | ----------------------------- |
+| `bun-version` | the running Bun equals `packageManager`                                       | package.json pins `bun@x.y.z` |
+| `lint`        | `biome check --write --error-on-warnings` (check only in CI and the hooks)    | there is a `biome.json`       |
+| `bun-lint`    | `bun lint --max-warnings 0` (`--fix` locally; check only in CI and the hooks) | bunfig.toml has `[lint]`      |
+| `bun-fmt`     | `bun fmt` (writes locally; `--check` in CI and the hooks)                     | bunfig.toml has `[fmt]`       |
+| `typecheck`   | `bun check --no-script`                                                       | there is a `tsconfig.json`    |
+| `rules`       | the rule engine (below)                                                       | always                        |
+| `test`        | `bun test`, or a stage per class (see Test classes)                           | not in `pre-commit`           |
+| `fail-first`  | tests the change adds, on the base ref, where they must fail (below)          | opted in; `pre-push`, `ci`    |
 
 A built-in whose tool is missing is left out, and every run says so (`left out: typecheck (no
 tsconfig.json)`); one named in `[stages] load` must have its tool. `bun lint` is Bun 1.5; a job
 still on 1.4.5 skips `bun-lint`. `lint` stays for a project that still has a `biome.json`.
-`bun run am-i-done --list` prints the plan. Modes pick stages: `--pre-commit`, `--pre-push`,
-`--ci` (the default under CI), or `--mode <name>` for your own. `--ci` does not make the fixers check
+`bun run am-i-done --list` prints the plan, and marks a stage that a context leaves out (`skipped in ci`).
+Modes pick stages: `--pre-commit`, `--pre-push`, `--ci` (the default under CI), or `--mode <name>` for your own. `--ci` does not make the fixers check
 only; `CI` or `GITHUB_ACTIONS` in the environment does. A CI system that sets neither needs `CI=true`.
 `--only <stage>` and `--from <stage>` rerun part of it; the failure message prints the exact command.
 `--skip <stage>` (repeatable) leaves a stage out where it cannot run (a CI job without the data it

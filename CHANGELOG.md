@@ -8,6 +8,8 @@ behaviour.
 - New agent skill `am-i-done-doctor`: it reviews how a repository decides that work is finished, and
   recommends what is worth adopting. `init --skill` installs it. The bootstrap guide has a new section
   on checking an existing setup by hand.
+- `am-i-done --list` marks a stage that does not run in CI, or runs only there (`skipped in ci`,
+  `skipped in sh, ai`).
 - New opt-in stage `fail-first`: reports a test the change adds that already passes on the base ref.
   Turn it on with `[stages.fail-first] enabled = true`. In CI it needs the history: set
   `fetch-depth: 0` on `actions/checkout`. Until it is on, `pre-push` and `ci` runs list it as left out.
