@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import {
   findPass,
@@ -223,6 +223,94 @@ describe("stateKey", () => {
       return key();
     });
     expect(new Set([undefined, ...staged]).size).toBe(3);
+  });
+
+  it("has no state with a package linked from where git sees no edit, in any node_modules of the workspace", () => {
+    using elsewhere = tmpDir();
+    const { dir, git } = repo();
+    using _ = dir;
+    const at = (path: string) => join(dir.path, path);
+    const put = (path: string, text = "1") => {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, text);
+    };
+    put(at(".gitignore"), "node_modules\ngen\n");
+    for (const name of ["app", "lib", "new"]) put(at(`packages/${name}/package.json`));
+    for (const name of ["pkg/i.ts", "store/node_modules/pkg/i.ts"]) put(join(elsewhere.path, name));
+    put(at("gen/i.ts"));
+    git.run(["add", ".", ":!packages/new"]);
+    const app = at("packages/app");
+    const key = () => stateKey(app, gitIn(app), input);
+    const link = (where: string, name: string, target: string) => {
+      const path = at(join(where, "node_modules", name));
+      mkdirSync(dirname(path), { recursive: true });
+      symlinkSync(target, path);
+      return path;
+    };
+    const states = [key()];
+    // What is installed, what git reports itself, and nothing.
+    for (const [name, target] of Object.entries({
+      ...{ store: join(elsewhere.path, "store/node_modules/pkg"), gone: join(elsewhere.path, "gone") },
+      ...{ lib: at("packages/lib"), "@example/untracked": at("packages/new"), directory: at("packages") },
+    }))
+      link("packages/lib", name, target);
+    // An install in a directory that is neither a package of the workspace nor above the project.
+    link("other", "pkg", join(elsewhere.path, "pkg"));
+    states.push(key());
+    expect(new Set([undefined, ...states]).size).toBe(3);
+    for (const [where, name, target] of [
+      ["", "pkg", join(elsewhere.path, "pkg")],
+      ["packages/app", "@example/pkg", join(elsewhere.path, "pkg")],
+      ["packages/lib", "pkg", at("gen")],
+      ["packages/lib", "file.ts", join(elsewhere.path, "pkg/i.ts")],
+    ] as const) {
+      const path = link(where, name, target);
+      expect([path, key()]).toEqual([path, undefined]);
+      rmSync(path);
+    }
+    expect(key()).toBeDefined();
+  });
+
+  it("sees an install above the repository change, and has no state with a package linked there", () => {
+    using dir = tmpDir();
+    const top = join(dir.path, "deep/repository");
+    mkdirSync(top, { recursive: true });
+    gitIn(top).run(["init", "-q"]);
+    const key = () => stateKey(top, gitIn(top), input);
+    const states = [key()];
+    mkdirSync(join(dir.path, "node_modules/pkg"), { recursive: true });
+    states.push(key());
+    writeFileSync(join(dir.path, "bun.lock"), "1");
+    states.push(key());
+    expect(new Set([undefined, ...states]).size).toBe(4);
+    symlinkSync(join(dir.path, "deep"), join(dir.path, "node_modules/linked"));
+    expect(key()).toBeUndefined();
+  });
+
+  it("sees a file in the place of a submodule, and has no state for files in one that is not checked out", () => {
+    const { dir, git } = repo();
+    using _ = dir;
+    const sub = join(dir.path, "sub");
+    mkdirSync(sub);
+    const commit = ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "--allow-empty", "-qm", "x"];
+    gitIn(sub).run(["init", "-q"]);
+    gitIn(sub).run(commit);
+    git.run(["add", "."]);
+    git.run(commit);
+    const key = () => stateKey(dir.path, git, input);
+    const file = (text: string) => {
+      writeFileSync(sub, text);
+      return key();
+    };
+    const states = [key()];
+    rmSync(sub, { recursive: true });
+    states.push(key(), file("1"), file("2"));
+    rmSync(sub);
+    mkdirSync(sub);
+    states.push(key());
+    expect(new Set([undefined, ...states]).size).toBe(6);
+    writeFileSync(join(sub, "a.ts"), "1");
+    expect(key()).toBeUndefined();
   });
 
   it("tells projects of one repository apart, and sees an install above one", () => {
