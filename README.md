@@ -231,6 +231,8 @@ process, and nothing adds the processes up. So:
 - Where Bun writes a report (`coverageReporter = ["lcov"]`) and more than one class is measured, each
   writes its own: `coverage/unit/lcov.info`. A `coverageDir` in bunfig.toml overrides that, and each
   class then writes over the one before.
+- To hold the classes to a threshold together, leave `coverageThreshold` out of bunfig.toml and add the
+  reports up in a stage after them. This repository does: `scripts/stages/coverage.stage.ts`.
 - A local run that leaves a class out has not measured the files only that class loads.
 
 ### Slow spec files

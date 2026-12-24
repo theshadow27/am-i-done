@@ -67,6 +67,13 @@ describe("parseConfig", () => {
     expect(() => at('base = "--all"')).toThrow("stages.fail-first.base: expected a git ref");
   });
 
+  it("wants an issue in a waiver's reason", () => {
+    const waive = (reason: string) =>
+      parseConfig(`[[suppression.waive]]\nrule = "a"\nfile = "b.json"\nreason = "${reason}"\n`, "/r");
+    expect(waive("generated (#1)").suppression.waive).toHaveLength(1);
+    expect(() => waive("generated")).toThrow('suppression.waive "a" in b.json: the reason must cite an issue');
+  });
+
   it("rejects text that is not TOML", () => {
     expect(() => parseConfig("[run\n", "/r")).toThrow(/not valid TOML/);
   });
