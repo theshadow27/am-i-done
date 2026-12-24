@@ -18,9 +18,15 @@ import { listFiles, matchesAny } from "./engine/files.js";
 export const TEST_CLASSES = ["unit", "integration", "e2e"] as const;
 export type TestClass = (typeof TEST_CLASSES)[number];
 
+/** Over the 6 s that the slowest spec file of this package takes, and under the 10 s that once went unnoticed in it. */
+const SLOW_FILE_MS = 8_000;
+
 const globs = z.array(z.string().min(1));
 
-const classShape = (timeoutSeconds: number, testTimeoutMs: number) => ({
+/** A spec file that takes longer is named in a warning, never a failure. 0 turns it off. See slow-files.ts. */
+const slowFileMs = (ms: number) => z.number().int().nonnegative().default(ms);
+
+const classShape = (timeoutSeconds: number, testTimeoutMs: number, slowMs: number) => ({
   /** The class's spec files. */
   files: globs.min(1),
   /** Spec files `files` matches that another class owns (`["**\/*.int.spec.ts"]`). */
@@ -31,13 +37,16 @@ const classShape = (timeoutSeconds: number, testTimeoutMs: number) => ({
   test_timeout_ms: z.number().int().positive().default(testTimeoutMs),
   /** Measure coverage here even where bunfig.toml does not turn it on. */
   coverage: z.boolean().default(false),
+  slow_file_ms: slowFileMs(slowMs),
 });
 
 export const testsSchema = z
   .strictObject({
+    /** For the `test` stage. Each class has its own; 0 here turns it off for them too. */
+    slow_file_ms: slowFileMs(SLOW_FILE_MS),
     unit: z
       .strictObject({
-        ...classShape(60, 5_000),
+        ...classShape(60, 5_000, SLOW_FILE_MS),
         /** Starting a process or opening a socket throws, however indirectly a spec does it: see io-fence.ts. */
         io_fence: z.boolean().default(false),
         rules: z
@@ -52,16 +61,22 @@ export const testsSchema = z
           .prefault({}),
       })
       .optional(),
-    integration: z.strictObject(classShape(300, 30_000)).optional(),
-    e2e: z.strictObject(classShape(900, 120_000)).optional(),
+    integration: z.strictObject(classShape(300, 30_000, 40_000)).optional(),
+    e2e: z.strictObject(classShape(900, 120_000, 120_000)).optional(),
   })
   .prefault({});
 
 export type TestsConfig = z.output<typeof testsSchema>;
+/** The configured classes alone, without what `[tests]` says of the whole suite. */
+export type TestClasses = Pick<TestsConfig, TestClass>;
 export type ClassConfig = NonNullable<TestsConfig[TestClass]>;
 
 /** The classes done.toml configures, in the order they run. */
-export const configuredClasses = (tests: TestsConfig): TestClass[] => TEST_CLASSES.filter((c) => tests[c]);
+export const configuredClasses = (tests: TestClasses): TestClass[] => TEST_CLASSES.filter((c) => tests[c]);
+
+/** `[tests]` as a rule sees it: one that goes over the entries must meet classes only. */
+export const classesOnly = (tests: TestClasses): TestClasses =>
+  Object.fromEntries(configuredClasses(tests).map((c) => [c, tests[c]]));
 
 const claims = (config: ClassConfig, path: string): boolean =>
   matchesAny(config.files, path) && !matchesAny(config.exclude, path);

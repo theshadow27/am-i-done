@@ -233,6 +233,32 @@ process, and nothing adds the processes up. So:
   class then writes over the one before.
 - A local run that leaves a class out has not measured the files only that class loads.
 
+### Slow spec files
+
+A spec file that takes longer than `slow_file_ms` is named in a warning, slowest first and at most
+five, with its time. It never fails the run. Split the file, share its setup between tests, or move it
+to the integration class.
+
+```toml
+[tests]
+slow_file_ms = 8000   # the `test` stage; 0 turns the warning off, in every class too
+
+[tests.integration]
+files = ["**/*.int.spec.ts"]
+slow_file_ms = 40000  # each class has its own: 8000 in unit, 40000 in integration, 120000 in e2e
+```
+
+- The time is the file's own, by the clock: loading it, its hooks and its tests. It comes from Bun's
+  JUnit report, which the stage asks for in a temp file; what `bun test` prints stays the same.
+- There is no warning in CI, where machines are slower and vary, nor after a failed run. When more is
+  waiting for the processor than it has cores, the same line goes to the run's log only.
+- Where bunfig.toml (`[test.reporter] junit`) or the stage's arguments already ask for a JUnit report,
+  that one is read, and nothing is added. With another `--reporter` in the stage's arguments there are
+  no times, so no warning.
+- A `test` stage of your own whose `command` is a string is not timed. To add an argument, keep the
+  built-in's command and set `args`.
+- A spec the spec cache skips takes no time, and is not named.
+
 ### Fail first (opt-in)
 
 A test written for a change should fail without it. One that already passes on the base ref tests
@@ -555,12 +581,16 @@ categories = { architecture = "…", conventions = "…", testing = "…", confi
 parser = "auto"                    # for ctx.ast(): the project's typescript, else oxc ("typescript", "oxc")
 slowRuleMs = 5000                  # warn when a rule takes longer than this; 0 turns the warning off
 
+[tests]
+slow_file_ms = 8000                # warn when a spec file takes longer than this; 0 turns the warning off
+
 # [tests.unit], [tests.integration], [tests.e2e]: none by default; see Test classes above.
 # files = ["src/**"]               # required
 # exclude = []
 # timeout_seconds = 60             # the stage; 0 disables. integration 300, e2e 900
 # test_timeout_ms = 5000           # each test. integration 30000, e2e 120000
 # coverage = false                 # true: bun test --coverage for this class
+# slow_file_ms = 8000              # integration 40000, e2e 120000
 # io_fence = false                 # unit only. true: processes and sockets throw
 
 [suppression]
