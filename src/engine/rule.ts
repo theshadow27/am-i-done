@@ -47,9 +47,10 @@ export interface RuleContext {
   /** This file is out of scope. Claims no work. */
   skipped(): Verdict;
   /**
-   * A file's syntax tree (TSESTree), parsed once and shared by every rule. Needs `ast: true`. With
-   * a path (relative to the root, as in `files`), another loaded file's: for a rule that follows an
-   * import or a re-export. Throws for a path that is not loaded.
+   * A file's syntax tree (TSESTree), parsed once and shared by every rule, then let go before the next
+   * file. Needs `ast: true`. With a path (relative to the root, as in `files`), another loaded file's: for
+   * a rule that follows an import or a re-export. That tree is kept until the run ends. Throws for a path
+   * that is not loaded.
    */
   ast(path?: string): Ast;
   /** The project's import graph, built once per run. */

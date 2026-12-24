@@ -76,7 +76,7 @@ describe("the rules stage", () => {
 
   it("names the slowest rules when the stage is slow even if no rule is over the budget", async () => {
     using dir = project("const a = 1;\n");
-    // On a clock that ticks 1ms per reading, each rule here takes 9ms and the stage 31ms (config and
+    // On a clock that ticks 1ms per reading, each rule here takes 4ms and the stage 26ms (config and
     // rule loading included), so a budget of 15ms is above every rule and below the stage, whatever
     // the machine's load.
     writeFileSync(join(dir.path, "done.toml"), "[rules]\nrecommended = false\nslowRuleMs = 15\n");

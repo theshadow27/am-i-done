@@ -104,7 +104,7 @@ export interface FileTiming {
   ms: number;
 }
 
-/** Wall time of one rule over the files it visits. */
+/** Wall time of one rule over the files it visits. The first rule to ask for a file's tree pays for parsing it. */
 export interface RuleTiming {
   id: string;
   ms: number;
@@ -248,7 +248,11 @@ function applyWaivers(
 /** How many slow files a timing line names. */
 const SLOWEST_FILES = 5;
 
-/** Every rule over every file it wants: violations, early warnings, how many files each rule inspected, and timings. */
+/**
+ * Every rule over every file it wants: violations, early warnings, how many files each rule inspected, and
+ * timings. One pass over the files, so that a file's tree is let go before the next is parsed; what comes
+ * out is in order of rule, then file.
+ */
 function scan(
   rules: readonly Rule[],
   ws: Workspace,
@@ -257,55 +261,43 @@ function scan(
   now: () => number,
   classes?: ClassSpecs,
 ) {
-  const violations: Violation[] = [];
-  const warnings: Violation[] = [];
-  const crashes: string[] = [];
-  const counts = new Map<string, number>();
-  const timings: RuleTiming[] = [];
-  for (const rule of rules) {
-    const result = runRule(rule, ws, rule.files ?? config.rules.include, now, classes);
-    (rule.warnUntil !== undefined && today < rule.warnUntil.date ? warnings : violations).push(...result.violations);
-    counts.set(rule.id, result.checked);
-    timings.push(result.timing);
-    const [first, ...rest] = result.failed;
-    if (first !== undefined)
-      crashes.push(
-        `rule "${rule.id}" failed on ${first}${rest.length > 0 ? ` (and ${rest.length} more file(s))` : ""}`,
-      );
-  }
-  return { violations, warnings, counts, crashes, timings };
-}
-
-/** One rule over the files its globs and `tests` setting select. */
-function runRule(rule: Rule, ws: Workspace, patterns: readonly string[], now: () => number, classes?: ClassSpecs) {
-  const started = now();
-  const violations: Violation[] = [];
-  const failed: string[] = [];
-  const slowest: FileTiming[] = [];
-  let checked = 0;
-  let visited = 0;
+  const runs = rules.map((rule) => ({
+    rule,
+    patterns: rule.files ?? config.rules.include,
+    violations: [] as Violation[],
+    failed: [] as string[],
+    files: [] as FileTiming[],
+    checked: 0,
+  }));
   for (const file of ws.files.values()) {
-    if (!matchesAny(patterns, file.relativePath) || !wantsTests(rule, file, classes)) continue;
-    visited++;
-    const at = now();
-    const result = evaluate(rule, file, ws);
-    slowest.push({ path: file.relativePath, ms: now() - at });
-    violations.push(...result.violations);
-    if (result.error !== undefined) failed.push(`${file.relativePath}: ${result.error}`);
-    if (result.checked) checked++;
+    for (const run of runs) {
+      if (!matchesAny(run.patterns, file.relativePath) || !wantsTests(run.rule, file, classes)) continue;
+      const at = now();
+      const result = evaluate(run.rule, file, ws);
+      run.files.push({ path: file.relativePath, ms: now() - at });
+      run.violations.push(...result.violations);
+      if (result.error !== undefined) run.failed.push(`${file.relativePath}: ${result.error}`);
+      if (result.checked) run.checked++;
+    }
+    ws.release(file);
   }
-  slowest.sort((a, b) => b.ms - a.ms);
+  const early = ({ warnUntil }: Rule) => warnUntil !== undefined && today < warnUntil.date;
   return {
-    violations,
-    failed,
-    checked,
-    timing: {
+    violations: runs.filter((r) => !early(r.rule)).flatMap((r) => r.violations),
+    warnings: runs.filter((r) => early(r.rule)).flatMap((r) => r.violations),
+    counts: new Map(runs.map((r) => [r.rule.id, r.checked])),
+    crashes: runs.flatMap(({ rule, failed: [first, ...rest] }) =>
+      first === undefined
+        ? []
+        : [`rule "${rule.id}" failed on ${first}${rest.length > 0 ? ` (and ${rest.length} more file(s))` : ""}`],
+    ),
+    timings: runs.map(({ rule, files, checked }): RuleTiming => ({
       id: rule.id,
-      ms: now() - started,
-      visited,
+      ms: files.reduce((sum, f) => sum + f.ms, 0),
+      visited: files.length,
       checked,
-      slowest: slowest.slice(0, SLOWEST_FILES),
-    },
+      slowest: files.sort((a, b) => b.ms - a.ms).slice(0, SLOWEST_FILES),
+    })),
   };
 }
 
