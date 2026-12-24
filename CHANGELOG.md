@@ -5,6 +5,8 @@ behaviour.
 
 ## Unreleased
 
+## 0.13.1 - 2026-12-23
+
 - Fixed: `bun check` failed inside this package (`no exported member 'Node'`) in a project that declares
   TypeScript 7.
 - Fixed: a rule with `ast: true` stopped the run where TypeScript 7 is installed above the project, as in a
