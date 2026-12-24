@@ -5,7 +5,7 @@ import { parseArgs } from "node:util";
 import { z } from "zod";
 
 import { accountPattern } from "../samples/stages/privacy-guard.stage.js";
-import { type Disposition, isReviewerName, readVerdict, reviewHeader } from "../src/review/record.js";
+import { type Disposition, parseRecord, reviewHeader } from "../src/review/record.js";
 import { endGroups } from "../src/spawn.js";
 import { tmpDir, tmpFile } from "../src/tmp.js";
 
@@ -38,10 +38,10 @@ Runs an unshared-priors review of a GitHub pull request with independent local c
 
 Or records a review that another reviewer wrote, so that the merge gate reads it:
 
-  --from <file>          The review: its text gives a verdict (Verdict: PASS or CHANGES_REQUESTED) and names the commit
+  --from <file>          Its output: "VERDICT: PASS" or "VERDICT: CHANGES_REQUESTED" once, then the review
   --reviewer <name>      Who wrote it. Their later record replaces it, and nobody else's does
   --material <n>         How many issues block, when it requests changes
-  --head <sha>           The full SHA it is of (default: the pull request's head)`;
+  --head <sha>           The full SHA it is of. Needed unless the text names the pull request's head`;
 
 export const REVIEWERS = ["claude", "codex"] as const;
 export type ReviewerId = (typeof REVIEWERS)[number];
@@ -191,8 +191,7 @@ function parseOutside(values: Partial<Record<OutsideOption, string | undefined>>
     return undefined;
   }
   if (reviewers !== undefined) throw new Error("--from records a review: it runs no --reviewers");
-  if (reviewer === undefined || !isReviewerName(reviewer))
-    throw new Error("--from needs --reviewer, one word: letters, digits, dots, dashes and underscores");
+  if (reviewer === undefined) throw new Error("--from needs --reviewer, the name of who wrote it");
   if (!/^\d+$/.test(material)) throw new Error("--material must be a whole number");
   if (head !== undefined && !/^[0-9a-f]{40}$/.test(head)) throw new Error("--head must be a full 40-character SHA");
   return { path, reviewer, material: Number(material), ...(head === undefined ? {} : { head }) };
@@ -825,34 +824,42 @@ export async function postComment(pr: number, repo: string | undefined, body: st
   if (failure !== undefined) throw new Error(failure);
 }
 
+/** An agent's output has its verdict once, often straight after what it said while it worked. */
+const OUTSIDE_VERDICT = /\bVERDICT: (PASS|CHANGES_REQUESTED)\b/;
+
 /**
- * The comment that records someone else's review. Its text is quoted, so that a verdict in it is not read as a second
- * one. Throws when the text does not say what the record would claim, or would publish who is posting it.
+ * The comment that records someone else's review: what the text says after its verdict. It is quoted, so that nothing
+ * in it is read as a second one. Throws when the record would claim what the text does not say, or would publish who
+ * is posting it.
  */
 export function outsideRecord(text: string, from: OutsideReview, pr: PullMeta, env: ReviewIo["env"]): string {
-  const verdict = readVerdict(text);
-  if (verdict === undefined)
-    throw new Error("the review gives no single verdict: a line `Verdict: PASS` or `Verdict: CHANGES_REQUESTED`");
-  const sha = from.head ?? pr.headRefOid;
-  const named = text.toLowerCase().match(/\b[0-9a-f]{7,40}\b/g) ?? [];
-  if (!named.some((commit) => sha.startsWith(commit)))
-    throw new Error(`the review does not name the commit it is of, ${sha.slice(0, 7)}: --head gives another one`);
+  const [, verdict, review = "", ...more] = text.split(OUTSIDE_VERDICT);
+  if ((verdict !== "PASS" && verdict !== "CHANGES_REQUESTED") || more.length > 0)
+    throw new Error("the review must hold `VERDICT: PASS` or `VERDICT: CHANGES_REQUESTED` once");
+  const named = text.match(/\b[0-9a-f]{7,40}\b/g) ?? [];
+  if (from.head === undefined && !named.some((commit) => pr.headRefOid.startsWith(commit)))
+    throw new Error(`the review does not name the head, ${pr.headRefOid.slice(0, 7)}: say with --head what it is of`);
   if ((verdict === "CHANGES_REQUESTED") !== from.material > 0)
     throw new Error(`a review that says ${verdict} has ${verdict === "PASS" ? "no" : "a count of"} --material issues`);
-  const lines = text.trim().split(/\r?\n/);
+  const lines = review.trim().split(/\r?\n/);
   const account = accountPattern(env);
   const leaks = lines.flatMap((line, i) => (account?.test(line) ? [i + 1] : []));
   if (leaks.length > 0)
-    throw new Error(`the review holds your account name or home directory, on line ${leaks.join(", ")} of its text`);
-  return [
+    throw new Error(
+      `the review holds your account name or home directory, on line ${leaks.join(", ")} after its verdict`,
+    );
+  const report = [
     `# Review of #${pr.number} by ${from.reviewer}`,
     "",
-    ...reviewHeader(verdict, sha, pr.baseRefName, from.material, [from.reviewer]),
+    ...reviewHeader(verdict, from.head ?? pr.headRefOid, pr.baseRefName, from.material, [from.reviewer]),
     `**PR:** ${safeReportText(pr.title)} (${safeReportText(pr.url)})`,
     "",
     ...lines.map((line) => `> ${line}`.trimEnd()),
     "",
   ].join("\n");
+  const record = parseRecord(report);
+  if (record?.kind !== "review") throw new Error(`the merge gate could not read the record: ${JSON.stringify(record)}`);
+  return report;
 }
 
 async function recordOutside(args: ParsedArgs, from: OutsideReview, io: ReviewIo): Promise<number> {

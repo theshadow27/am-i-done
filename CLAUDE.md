@@ -34,8 +34,8 @@ convince a reviewer. If a rule is wrong, say so and change the rule, with a fixt
 - `src/spawn.ts`: children in their own process groups, output to unlinked files, a watchdog.
 - `src/stage-process.ts`: where a function stage runs, a `bun` process of its own.
 - `src/stages/`: autoload (`load.ts`), derived order (`order.ts`), built-ins (`builtin/*.stage.ts`),
-  test class stages (`classes/*.stage.ts`, run by `class-run.ts`; config and assignment in
-  `src/test-classes.ts`).
+  test class stages (`classes/*.stage.ts`, run by `class-run.ts`, held to `class-hygiene.ts`; config and
+  assignment in `src/test-classes.ts`).
 - `src/discover-specs.ts`: the spec files `bun test` runs, held to a real run by its spec.
 - `src/fail-first.ts`: the opt-in `fail-first` stage's work; `src/scratch-tree.ts` its base worktree, `src/junit.ts` Bun's report.
 - `src/engine/`: rule DSL (`rule.ts`), dispatch and suppression (`evaluate.ts`, `suppress.ts`),
@@ -43,7 +43,9 @@ convince a reviewer. If a rule is wrong, say so and change the rule, with a fixt
   `ast-corpus/`), what names are bound to (`bindings.ts`), import graph (`graph.ts`), parsed-import
   cache (`graph-cache.ts`), fixtures, liveness and the run (`engine.ts`), report.
 - `src/rules/`: built-in rules; `src/rules/fixtures/` their fixtures.
-- `src/fingerprint.ts`: hashing and git, shared by the caches. `src/cache.ts`: the local skip. `src/spec-cache.ts`: the per-spec cache the `test` stage uses. `src/tmp.ts`, `src/tmp-preload.ts`: the temp-file helper.
+- `src/fingerprint.ts`: hashing and git, shared by the caches. `src/cache.ts`: the local skip. `src/spec-cache.ts`: the per-spec cache the `test` stage uses, and
+  `src/spec-inputs.ts` the files a spec loads. `src/tmp.ts`, `src/tmp-preload.ts`: the temp-file helper. `src/io-fence.ts`,
+  `src/io-fence-preload.ts`: the unit class's I/O fence.
 - `src/cli/`: the commands; `bin/` the two-line entry points.
 - `src/review/`: the merge gate behind `am-i-done review-status`: what a review comment looks like
   (`record.ts`, which `scripts/review-pr.ts` writes with), the verdict (`evaluate.ts`, pure), and reading

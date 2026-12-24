@@ -181,7 +181,6 @@ describe("parseReviewArgs", () => {
     const head = "a".repeat(40);
     expect(parseReviewArgs([...from, "--material", "2", "--head", head]).from).toMatchObject({ material: 2, head });
     expect(() => parseReviewArgs(["12", "--from", "r.md"])).toThrow("needs --reviewer");
-    expect(() => parseReviewArgs(["12", "--from", "r.md", "--reviewer", "a, b"])).toThrow("needs --reviewer");
     expect(() => parseReviewArgs([...from, "--material", "some"])).toThrow("whole number");
     expect(() => parseReviewArgs([...from, "--head", "abc1234"])).toThrow("40-character");
     expect(() => parseReviewArgs([...from, "--reviewers", "claude"])).toThrow("no --reviewers");
@@ -1074,8 +1073,9 @@ describe("reviewPr --from", () => {
   const HEAD = "61eede6".padEnd(40, "0");
   // Built here, so that this file holds no path of its own to match.
   const HOME = ["", "home", "someone"].join("/");
+  // The shape such an agent's output has: what it said while it worked, and the verdict with no line of its own.
   const text = (verdict: string, more = "") =>
-    `## Second review, round 2: codex, with a checkout of \`61eede6\`\n\nVerdict: ${verdict}\n\n**Material.**${more}\n\n\`\`\`ts\nVerdict: PASS\n\`\`\`\n`;
+    `I'll read the pull request at \`61eede6\`.The gate passes.VERDICT: ${verdict}\n\n## Material\n\n**Verdict:** as above.${more}\n\n## What I ran\n`;
   const record = async (review: string | undefined, ...flags: string[]) => {
     const calls: { argv: readonly string[]; stdin?: string; cwd: string }[] = [];
     const files: Record<string, string> = review === undefined ? {} : { "review.md": review };
@@ -1092,7 +1092,8 @@ describe("reviewPr --from", () => {
       ...{ kind: "review", disposition: "CHANGES_REQUESTED", sha: HEAD, base: "main", material: 2 },
       reviewers: ["codex"],
     });
-    expect(log).toContain("> Verdict: CHANGES_REQUESTED\n>\n> **Material.** It throws.");
+    expect(log).toContain("\n\n> ## Material\n>\n> **Verdict:** as above. It throws.\n");
+    expect(log).not.toContain("The gate passes");
     expect(ran).toEqual([
       ["gh", "pr", "view"],
       ["gh", "pr", "comment"],
@@ -1110,23 +1111,27 @@ describe("reviewPr --from", () => {
     const old = "abcdef1".padEnd(40, "2");
     const review = text("PASS").replace("61eede6", "abcdef1");
     expect(parseRecord((await record(review, "--head", old)).log)).toMatchObject({ sha: old });
-    expect((await record(review)).errors).toContain("does not name the commit it is of, 61eede6");
+    expect((await record(review)).errors).toContain("does not name the head, 61eede6");
   });
 
   it.each([
     ["a file that is not there", undefined, "no such file"],
-    ["a text without a verdict", "Reviewed `61eede6`: it looks fine.", "no single verdict"],
-    ["a text with two", `${text("PASS")}\nVerdict: CHANGES_REQUESTED`, "no single verdict"],
-    ["a text that names no commit", "Verdict: PASS", "does not name the commit"],
+    ["a text without a verdict", "Reviewed `61eede6`: it looks fine.", "once"],
+    ["a text with two", `${text("PASS")}\nVERDICT: CHANGES_REQUESTED`, "once"],
+    ["a text that names no commit", "VERDICT: PASS", "does not name the head"],
     ["a change request with no count", text("CHANGES_REQUESTED"), "has a count of --material"],
-    ["the home directory", text("PASS", ` In ${HOME}/project.`), "home directory, on line 5"],
-    ["the account name", text("PASS", " Run by someone."), "on line 5"],
+    ["the home directory", text("PASS", ` In ${HOME}/project.`), "home directory, on line 3"],
+    ["the account name", text("PASS", " Run by someone."), "on line 3"],
   ])("refuses %s, and posts nothing", async (_name, review, why) => {
     const { code, log, errors, ran } = await record(review, "--post");
     expect(code).toBe(2);
     expect(log).toBe("");
     expect(errors).toContain(why);
     expect(ran).not.toContainEqual(["gh", "pr", "comment"]);
+  });
+
+  it("refuses a reviewer that the merge gate could not read as a name", async () => {
+    expect((await record(text("PASS"), "--reviewer", "the other one")).errors).toContain("could not read the record");
   });
 
   it("refuses a pass with material issues", async () => {

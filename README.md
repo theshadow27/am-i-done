@@ -73,10 +73,10 @@ A review that someone else's agent wrote goes through the same script, so that t
 bun run review-pr 12 --from review.md --reviewer someone --material 2 --post
 ```
 
-It writes the record above the text, which it quotes. The text must give one verdict (`Verdict: PASS` or
-`Verdict: CHANGES_REQUESTED`) and name the commit it is of: the pull request's head, or the full SHA in
-`--head`. A change request needs `--material`, its count of blocking issues. A text that holds your account
-name or home directory is refused. Without `--post` it only shows the comment.
+It writes the record, and quotes what the text says after `VERDICT: PASS` or `VERDICT: CHANGES_REQUESTED`, which it must
+hold once. When the text does not name the pull request's head, say with `--head` which commit it is of, by its full
+SHA. A change request needs `--material`, its count of blocking issues. A text that holds your account name or home
+directory is refused. Without `--post` it only shows the comment.
 
 ## What it runs
 
@@ -131,21 +131,29 @@ fails. A passing run costs a few lines of context.
 ### The local skip
 
 A local rerun of a state that passed in the last hour is skipped. The state is HEAD and every
-changed or untracked file git does not ignore (read from `git status`, so nothing is written to the
-repository). What is staged counts as well, so staging another version of a file is a change. So do
-Bun's version, the OS and time zone, what `bun install` resolved, every `.env*` file, the environment
-and the date. Any change runs the gate again. It never applies in CI. `--no-cache` runs anyway;
-`[cache] skip = false` turns it off.
+changed or untracked file of the repository that git does not ignore (read from `git status`, so
+nothing is written to it), also where done.toml is in a folder of it; every spec `bun test` runs
+although git ignores it, Bun's version, the OS and time zone, what `bun install` resolved, every
+`.env*` file, the environment and the date. What is staged counts as well, so staging another
+version of a file is a change. Any change runs the gate again. Other ignored files are not part of
+it, nor is what a link inside a submodule, or another repository inside this one, leads to outside
+it: after changing one a stage reads, use `--no-cache`. A project in a folder that its repository
+ignores is never skipped, nor is a repository with a link to a directory outside it or to an ignored
+one, nor a run in CI. `--no-cache` runs anyway; `[cache] skip = false` turns it off.
 
 ### The spec cache (opt-in)
 
 With `[cache] specs = true`, the `test` stage runs only the specs whose inputs changed since they
-last passed. A spec's inputs are every project file it imports, transitively (JSON and other data
-included), plus any project-local test preload, Bun's version, the lockfile, `bunfig.toml`,
-`package.json`, `tsconfig.json`, `done.toml`, every `.env*` file and the environment. A spec
-git ignores is run every time. The cache cannot see a file a spec reads without importing it (a
-fixture opened with `fs`), which is why it is off by default. It never applies in CI, nor when the
-stage has arguments of its own, nor when `bunfig.toml` measures coverage, which needs the whole suite.
+last passed. A spec's inputs are every project file it or a test preload imports, transitively (JSON
+and other data included), the lockfile, `bunfig.toml`, `package.json`, `done.toml` and
+`tsconfig*.json` with what it extends (those above the project in its repository too), every `.env*`
+file, Bun's version and the environment. A spec is run every time if git ignores it, or if it
+imports anything that is no file of the project, no builtin and no installed package: an ignored
+file, a package beside the project (also by its name in a workspace), a linked package, one
+installed above the repository, a path that does not resolve. The cache cannot see a file a spec
+loads in another way (a fixture opened with `fs`, a script it runs, a path worked out at run time),
+which is why it is off by default. It never applies in CI, nor when the stage has arguments of its
+own, nor when `bunfig.toml` measures coverage, which needs the whole suite.
 
 ### Test classes (opt-in)
 
@@ -176,8 +184,11 @@ timeout_seconds = 1200
 
 A run that leaves a class out says so (`left out: integration (…)`). `[stages.modes]` changes when a
 class runs, and `[stages] skip`, with its reason, turns one off; `load` and `recommended` do not
-affect them. A stage that names `test` in `after` or `before` then means every class, unless the
-project has a `test` stage of its own, which keeps the name.
+affect them. With only `integration` or `e2e` configured, the local modes run no specs at all.
+
+A stage that names `test` in `after` or `before` means every class, unless the project has a `test`
+stage of its own, which keeps the name. In a project stage that replaces a class it means the classes
+before it, or after it, in the order of the table.
 
 - **Nothing goes untested unnoticed.** Every spec file must be in exactly one class. A spec in none or
   in two, a class that matches no spec, and a run in which Bun ran fewer files than it was given each
@@ -187,12 +198,35 @@ project has a `test` stage of its own, which keeps the name.
 - **`no-spawn-in-unit-tests`** flags a unit spec that takes hold of `Bun.spawn`, `Bun.spawnSync`,
   `Bun.$` or `node:child_process`, or runs `new Worker`, through aliases and namespace imports too.
   It reads the spec, not what the spec imports: name your own process helpers in `helpers`, a file by
-  its path with the extension, a package by its name. An entry that is neither fails. Like every rule
-  it does not see a file git ignores, and it does not follow a parameter
-  (`({ spawn } = Bun) => …`, `import("bun").then((m) => m.spawn())`).
+  its path with the extension, a package by its name. A glob matches a file in `node_modules` only if
+  it says `node_modules`. An entry that is none of these fails. Like every rule it does not see a file
+  git ignores, and it does not follow a parameter
+  (`({ spawn } = Bun) => …`, `import("bun").then((m) => m.spawn())`). A spy counts as replaced wherever
+  its `mockImplementation` is written, also where nothing calls it, or only after the spawn.
 - **A rule for one class.** Any rule of yours can set `testClass: "unit"` to see only that class's
   specs. It fails to load if the class is not configured.
 - **The spec cache** applies to `unit` only. Integration and e2e specs run things they do not import.
+
+**What integration and e2e specs are held to.** They make real directories and start real processes,
+so they are the ones that leave them behind. Their stages fail on:
+
+- **A temp directory that outlives its scope.** The stage loads `am-i-done/tmp/preload` with
+  `AM_I_DONE_TMP_STRICT=1`; your bunfig.toml need not.
+- **A temp file made by hand.** `no-raw-temp` runs over these specs whatever `[rules]` skips, excludes
+  or turns off, because the strict preload sees only what goes through the helper. A suppression that
+  gives its reason still counts. A spec git ignores runs, but no rule reads it.
+- **A process still running a second after `bun test` exits.** The failure names it, and it is ended.
+  The stage looks only at the process group its own `bun test` leads. An orphan handed to pid 1 stays
+  in that group, and nothing from outside can be in it. A process that leaves the group on purpose
+  (`detached: true`, `setsid`) is not seen. In a unit class a leftover is a warning.
+
+**The unit I/O fence.** `no-spawn-in-unit-tests` reads the spec; `io_fence = true` under
+`[tests.unit]` also catches what a spec does through its helpers, a dynamic import or a dependency.
+Starting a process or a worker, `fetch`, `WebSocket`, and opening or listening on a socket (Bun's own
+API and `node:net`, `tls`, `http`, `https`, `http2`, `dgram`) throw, and the message says what to do.
+A spec can still replace any of them with a mock. The file system is not fenced. Bun does not let
+`Bun.fetch`, `fetch.preconnect` or `new Bun.$.Shell()` be replaced, and its database and S3 clients
+open sockets out of reach, so those get through.
 
 **Coverage across classes.** Bun holds `coverageThreshold` against each file, in each `bun test`
 process, and nothing adds the processes up. So:
@@ -203,6 +237,8 @@ process, and nothing adds the processes up. So:
 - To hold only some classes to it, leave `coverage` out of bunfig.toml and set `coverage = true` on
   those classes in done.toml. A file that only an unmeasured class loads is then held to nothing, and
   every measured run warns of it.
+- A preload from a copy of this package linked from outside `node_modules` counts as a file to cover.
+  An installed one does not.
 - Where Bun writes a report (`coverageReporter = ["lcov"]`) and more than one class is measured, each
   writes its own: `coverage/unit/lcov.info`. A `coverageDir` in bunfig.toml overrides that, and each
   class then writes over the one before.
@@ -241,10 +277,10 @@ reporter lists here and not on the base, by file and full `describe` path:
 It runs in `pre-push` and `ci`, after `test`, or after every test class. A test gets its class's
 `test_timeout_ms` there. Only the classes this run includes are judged: where one is left out, by the
 mode or by `--skip`, what its specs need may be missing, and a test that fails there for that reason
-would look proven. The output names each spec it left for that. What stops it from judging fails it in either mode: a
-base that is not there, a base whose dependencies do not install, a changed spec that does not load
-here. A shallow CI clone has no base: set `fetch-depth: 0` on `actions/checkout`. No changed specs is
-a pass that says so. A changed spec that `bun test` would not run here (outside `[test] root`, under
+would look proven. The output names each spec it left for that. What stops it from judging fails it in
+either mode: a base that is not there, a base whose dependencies do not install, a changed spec that
+does not load here. A shallow CI clone has no base: set `fetch-depth: 0` on `actions/checkout`. No
+changed specs is a pass that says so. A changed spec that `bun test` would not run here (outside `[test] root`, under
 `pathIgnorePatterns`, another runner's) is left alone, and the output says so.
 
 What it cannot tell:
@@ -536,6 +572,7 @@ slowRuleMs = 5000                  # warn when a rule takes longer than this; 0 
 # timeout_seconds = 60             # the stage; 0 disables. integration 300, e2e 900
 # test_timeout_ms = 5000           # each test. integration 30000, e2e 120000
 # coverage = false                 # true: bun test --coverage for this class
+# io_fence = false                 # unit only. true: processes and sockets throw
 
 [suppression]
 require_issue = true               # every waiver (suppression, skip, warnUntil) cites an issue
@@ -568,7 +605,12 @@ The built-in stages read the working tree, not the commit. After `git add -p`, o
 unstaged, a pre-commit run checks files as they are on disk: a commit whose fix is not staged passes, and can
 fail in CI. Before a push it is the same with uncommitted work. The samples `no-large-files` and `privacy-guard` do
 read what is being committed: with `--amend` that is only what is new compared with the commit being amended, not what
-that one already holds. `git merge` does not run the pre-commit hook, so a merge is first checked before the push.
+that one already holds.
+
+`git merge` does not run the pre-commit hook when it makes the merge commit itself, and nor does
+`git rebase --continue`: both are first checked before the push. A merge that stops at a conflict, and that you finish
+with `git commit` or `git merge --continue`, does run it. The sample `conflict-markers` then stops a commit that still
+has the markers in it.
 
 **CLAUDE.md** (or AGENTS.md). Tell agents the one command, and what not to do with it:
 
@@ -609,15 +651,13 @@ The other dispositions are `PASS`, and `NO_VERDICT` for a review that failed: it
 change request. `**Material:**`, the number of blocking issues, is optional. When one reviewer's change requests on two
 commits in a row do not bring that number down, the verdict is `decide`: more rounds are not settling it. A maintainer can overrule a review with `**Decision:** merge`, the same `**Head:**` and `**Base:**`
 lines, and a reason. It covers that commit only, and never the checks. The record must be the first thing in
-its comment, below at most a heading. One further down, or a line that starts
-with `Disposition:`, `Decision:` or `Verdict:` in any other form, gives `decide`, unless it is quoted or in a code block. Editing one voids it, even if it no longer looks like a record, since others can edit a comment that still
-shows its author's name: post a new one. Deleting one leaves no trace, and the record before it counts again.
+its comment, below at most a heading. Deleting one leaves no trace, and the record before it counts again.
 
 `**Reviewer:**` says whose verdict it is, by one name or several with commas. Each reviewer's last record counts:
 
 - A pass replaces the same reviewer's change request, on the same commit too. It never replaces another's.
-- Who requested changes has to pass a later commit, or the same one. A pass of an older commit does not take back a
-  change request on the head.
+- Who requested changes has to pass the same commit or a later one. A pass of an earlier commit takes nothing back.
+  Where a force push has removed the order, only a pass of the head does.
 - Who passed an earlier commit need not read the head again, as long as one reviewer passes it.
 - Records without the line count as one reviewer for each person who posts them. Their change request on an earlier
   commit gives way to any later review of the head.
@@ -625,10 +665,20 @@ shows its author's name: post a new one. Deleting one leaves no trace, and the r
 The name is taken at its word: whoever can write to the repository can post for any reviewer, as they can post a
 decision. Comments by anyone else are not read at all.
 
-A change request that is not a record (`Verdict: CHANGES_REQUESTED` in a comment written by hand, say) gives
-`decide`. If it names the head's commit, or no commit that is known here, no review settles it, since nothing says
-whose it is: that takes a decision, or posting it as a record and deleting it. If it names only other commits, a
-later review of the head settles it.
+A verdict that is not a record gives `decide`, whichever way it went: the gate does not try to tell a pass from a
+change request in prose. What counts is a line or heading that starts with the word `Verdict`, `Disposition` or
+`Decision`, with the value on that line or below it, as in `Verdict: PASS, I no longer request changes`. A sentence that
+mentions a verdict, or a line that goes on in lower case ("Decision makers"), is an ordinary comment, and so is a
+quote or a code block. An edited record is such a verdict too, even if it no longer looks like one, since others can
+edit a comment that still shows its author's name. It blocks until one of these:
+
+- a decision on the head
+- the comment is deleted; post what it said as a record first
+- each reviewer it names in a `**Reviewer:**` line posts a record of the same commit or a later one. Without a
+  `**Head:**` line that says its commit, that has to be the head.
+- when it names no reviewer, a review by anyone of a head that was pushed after it. Another review of the commit it
+  was written about does not settle it. The time is from GitHub's log of the branch, not the commit's own date.
+  Where that log cannot be read, this way out is closed.
 
 Every check on the head counts, two with one name included. Only rerunning a workflow's job replaces its result: a
 failure in an earlier run of the workflow stands until that run is rerun, or a commit is pushed. Of the results an

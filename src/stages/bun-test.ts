@@ -5,13 +5,26 @@ import { spawnCaptured } from "../spawn.js";
 import { measuresCoverage, planSpecs, type SpecShare } from "../spec-cache.js";
 import type { StageOptions, StageResult } from "../types.js";
 
-/** `bun test` over `paths` (none: whatever Bun finds). */
-export async function bunTest(options: StageOptions, paths: readonly string[]): Promise<StageResult> {
+/** How long a process a suite has just killed gets to go before it counts as left running. */
+export const SETTLE_MS = 1000;
+
+/** `bun test` over `paths`, and the processes it left running (`undefined`: none). */
+export async function bunTestAndLeftovers(
+  options: StageOptions,
+  paths: readonly string[],
+  settleMs?: number,
+): Promise<{ result: StageResult; survivors?: string[] }> {
   const argv = ["bun", "test", ...options.args, ...paths.map((p) => `./${p}`)];
-  const r = await spawnCaptured(argv, { cwd: options.root, env: options.env, signal: options.signal });
-  if (r.code === 0) return { success: true, output: r.output };
-  return { success: false, output: r.output, error: r.error ?? `exit code ${r.code ?? r.signal}` };
+  const { root: cwd, env, signal } = options;
+  const r = await spawnCaptured(argv, { cwd, env, signal, ...(settleMs === undefined ? {} : { settleMs }) });
+  const left = r.leftovers && r.survivors !== undefined ? { survivors: r.survivors } : {};
+  if (r.code === 0) return { result: { success: true, output: r.output }, ...left };
+  return { result: { success: false, output: r.output, error: r.error ?? `exit code ${r.code ?? r.signal}` }, ...left };
 }
+
+/** `bun test` over `paths` (none: whatever Bun finds). */
+export const bunTest = async (options: StageOptions, paths: readonly string[]): Promise<StageResult> =>
+  (await bunTestAndLeftovers(options, paths)).result;
 
 /**
  * Bun treats a path as a filter over the files it scans, and says nothing about one that matched no
@@ -43,6 +56,10 @@ export function cacheOff(config: Config, options: StageOptions): string | undefi
     return `off: Bun runs ${unnamed} only in a run of every spec (its extension is in capitals)`;
   return undefined;
 }
+
+/** `result` with a line on why the cache sat the run out, for a project that turned it on. */
+export const noteCacheOff = (result: StageResult, off: string): StageResult =>
+  off === "off" ? result : { ...result, output: `${result.output}\nspec cache ${off}` };
 
 /** `run` over the specs whose inputs changed since they last passed: the whole suite's, or one class's. */
 export async function cachedRun(

@@ -1,0 +1,18 @@
+// @expect 0
+// A namespace stands at module level or in another one. A dotted name declares its first part.
+namespace Bun.Inner.Most {
+  export const one = 1;
+}
+Bun.spawn(["ls"]);
+
+namespace Worker.Pool {
+  export const size = 1;
+}
+new Worker("./w.ts");
+
+namespace Outer {
+  namespace globalThis {
+    export const Bun = { spawn: () => 1 };
+  }
+  globalThis.Bun.spawn();
+}

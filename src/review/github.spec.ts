@@ -34,6 +34,9 @@ const checks = [
 const view = {
   headRefOid: HEAD,
   baseRefName: "release/1",
+  headRefName: "fix/it",
+  headRepository: { name: "fork" },
+  headRepositoryOwner: { login: "someone" },
   state: "OPEN",
   isDraft: false,
   commits: [{ oid: HEAD }],
@@ -50,6 +53,8 @@ interface Replies {
   reviews?: unknown[];
   compare?: unknown;
   open?: string;
+  /** The branch's log, as `--jq` prints it. */
+  activity?: string;
   permission?: (login: string) => string;
 }
 function fakeGh(replies: Replies = {}) {
@@ -70,6 +75,7 @@ function fakeGh(replies: Replies = {}) {
       if (args[3]?.includes("items:reviewThreads(")) return JSON.stringify(pages.reviewThreads.shift());
       return JSON.stringify((args[3]?.includes("items:comments(") ? pages.comments : pages.reviews).shift());
     }
+    if (args[2]?.includes("/activity?")) return replies.activity ?? "";
     if (args[1] === "--paginate") return replies.open ?? "7\n";
     const login = /collaborators\/(.*)\/permission/.exec(args[1] ?? "")?.[1];
     if (login !== undefined) return JSON.stringify({ permission: replies.permission?.(login) ?? "none" });
@@ -99,8 +105,8 @@ describe("readPull", () => {
       draft: false,
       comments: [
         {
-          ...{ body: "hi", author: "someone", trusted: false, voided: false, earlier: [] },
-          createdAt: "2026-01-01T00:00:00Z",
+          ...{ body: "hi", author: "someone", trusted: false, voided: false, texts: [] },
+          at: "2026-01-02T00:00:00Z",
         },
       ],
       checks: [
@@ -108,6 +114,7 @@ describe("readPull", () => {
         { name: "deploy", conclusion: "" },
         { name: "scan", conclusion: "SUCCESS" },
       ],
+      headPushedAt: undefined,
       commits: [HEAD],
       reviews: [
         { login: "review-bot", sha: HEAD },
@@ -119,6 +126,45 @@ describe("readPull", () => {
       behindBy: 4,
     });
     expect(calls).toContainEqual(["api", `repos/example/repo/compare/refs%2Fheads%2Frelease%2F1...${HEAD}`]);
+  });
+
+  describe("when the head was pushed", () => {
+    const pushed = async (over: Replies) => (await readPull(fakeGh(over).gh, "example/repo", 7)).headPushedAt;
+
+    it("is the first time its branch was at it, in the repository the branch is in", async () => {
+      const { gh, calls } = fakeGh({
+        activity: "2026-01-03T00:00:00Z force_push\n2026-01-02T00:00:00Z push\n2026-01-04T00:00:00Z branch_creation\n",
+      });
+      expect((await readPull(gh, "example/repo", 7)).headPushedAt).toBe("2026-01-02T00:00:00Z");
+      const [call] = calls.filter((c) => c[2]?.includes("/activity?"));
+      expect(call?.[2]).toBe("repos/someone/fork/activity?ref=refs%2Fheads%2Ffix%2Fit&per_page=100");
+      expect(call?.at(-1)).toBe(`.[] | select(.after == "${HEAD}") | "\\(.timestamp) \\(.activity_type)"`);
+    });
+
+    it("is not known when the branch began with it, the log does not say, or the fork is gone", async () => {
+      expect(await pushed({ activity: "2026-01-02T00:00:00Z branch_creation\n2026-01-03T00:00:00Z push\n" })).toBe(
+        undefined,
+      );
+      expect(await pushed({ activity: "" })).toBe(undefined);
+      expect(await pushed({ activity: "<html> push" })).toBe(undefined);
+      const activity = "2026-01-02T00:00:00Z push";
+      expect(await pushed({ activity, view: { ...view, headRepository: null } })).toBe(undefined);
+      expect(await pushed({ activity, view: { ...view, headRepositoryOwner: null } })).toBe(undefined);
+    });
+
+    it("is not known when the token may not read the log, and throws on any other failure", async () => {
+      const failing = (message: string) => {
+        const { gh: plain } = fakeGh();
+        const gh: Gh = async (args) => {
+          if (args[2]?.includes("/activity?")) throw new GhError(message);
+          return plain(args);
+        };
+        return readPull(gh, "example/repo", 7);
+      };
+      expect((await failing("HTTP 403")).headPushedAt).toBe(undefined);
+      expect((await failing("HTTP 404")).headPushedAt).toBe(undefined);
+      await expect(failing("HTTP 502")).rejects.toThrow("HTTP 502");
+    });
   });
 
   it("reads a commit with no checks yet", async () => {
@@ -181,7 +227,7 @@ describe("readPull", () => {
     const pull = await readPull(gh, "example/repo", 7);
     expect(pull.comments.map((c) => c.voided)).toEqual([false, true, true, true, true, true, false, true]);
     expect(pull.comments.map((c) => c.trusted)).toEqual([true, true, true, true, true, true, true, false]);
-    expect(pull.comments.map((c) => c.earlier)).toEqual([
+    expect(pull.comments.map((c) => c.texts)).toEqual([
       [],
       ["hi", record],
       ["never mind", record],
@@ -245,7 +291,7 @@ describe("readPull", () => {
   it("finds other open pull requests with the same head", async () => {
     const { gh, calls } = fakeGh({ open: "7\n12\n" });
     expect((await readPull(gh, "example/repo", 7)).sameHead).toEqual([12]);
-    expect(calls.find((c) => c[1] === "--paginate")?.at(-1)).toContain(`"${HEAD}"`);
+    expect(calls.find((c) => c[2]?.includes("/pulls?"))?.at(-1)).toContain(`"${HEAD}"`);
     await expect(readPull(fakeGh({ open: "<html>" }).gh, "example/repo", 7)).rejects.toThrow("open pull requests");
   });
 

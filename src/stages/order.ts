@@ -11,7 +11,8 @@ const phaseOf = (stage: Stage): Phase => stage.phase ?? "check";
  * `after`/`before` add edges, and ties break by id, so the order is the same on every machine. An
  * edge to a stage that exists but is not in this run (another mode, skipped, disabled) is ignored;
  * an edge to an id nothing defines is a typo and throws, as do cycles and edges that point against
- * the phase order. `standIns` are the stages an id means when others have taken its place.
+ * the phase order. `standIns` are the stages an id means when others have
+ * taken its place, in the order they run.
  */
 export function order(
   stages: readonly Stage[],
@@ -42,9 +43,15 @@ function edges(
     if (target === undefined && !known.has(id)) throw new Error(`stage "${owner.id}" names unknown stage "${id}"`);
     return target;
   };
-  // A stand-in may itself name the id it stands in for, meaning the others.
-  const meant = (owner: Stage, ids: readonly string[] = []) =>
-    ids.flatMap((id) => standIns.get(id)?.filter((other) => other !== owner.id) ?? [id]);
+  // A stand-in may itself name the id it stands in for. Its place among the others then says which
+  // it means: all of them would close a circle with the one that waits for it.
+  const meant = (owner: Stage, side: "after" | "before") =>
+    (owner[side] ?? []).flatMap((id) => {
+      const others = standIns.get(id) ?? [id];
+      const place = others.indexOf(owner.id);
+      if (place === -1 || id === owner.id) return others;
+      return side === "after" ? others.slice(0, place) : others.slice(place + 1);
+    });
   const edge = (from: Stage | undefined, to: Stage | undefined) => {
     if (from === undefined || to === undefined) return;
     if (rank(from) > rank(to)) {
@@ -55,8 +62,8 @@ function edges(
     preds.get(to.id)?.add(from.id);
   };
   for (const stage of stages) {
-    for (const id of meant(stage, stage.after)) edge(resolve(stage, id), stage);
-    for (const id of meant(stage, stage.before)) edge(stage, resolve(stage, id));
+    for (const id of meant(stage, "after")) edge(resolve(stage, id), stage);
+    for (const id of meant(stage, "before")) edge(stage, resolve(stage, id));
   }
   return preds;
 }
