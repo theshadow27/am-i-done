@@ -1,8 +1,8 @@
 [test]
 preload = ["./src/tmp-preload.ts"]
-coverageThreshold = { lines = 1.0, functions = 1.0 }
+coverageReporter = ["lcov"] # scripts/stages/coverage.stage.ts holds the sum over the test classes to 100%
 coverageSkipTestFiles = true
-coveragePathIgnorePatterns = ["**/fixtures/**", "templates/**", "../**"]
+coveragePathIgnorePatterns = ["**/fixtures/**", "../**"]
 
 [lint]
 # A warning fails the run, as Biome's --error-on-warnings did.

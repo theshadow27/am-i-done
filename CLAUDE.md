@@ -6,10 +6,15 @@ A definition-of-done gate for Bun projects: a stage runner (`am-i-done`) and a r
 ## Done means
 
 `bun run am-i-done` passes. It runs this package on itself: bun-version, bun-lint, bun-fmt, the rules,
-`bun check`, and `bun test --coverage` with a 100% line and function threshold (`bunfig.toml`).
+`bun check`, and the unit specs, which take about a second. CI adds the integration specs, holds both
+together to 100% of lines and functions (`scripts/stages/coverage.stage.ts`), and reports tests that
+pass without the change (`fail-first`). `CI=true bun run am-i-done` runs all of that here: do it before
+you push. A spec that starts a process, itself or through what it tests, is integration: name it in
+done.toml, under both classes. The I/O fence fails it otherwise.
 The Biome `lint` stage stays for consumers that still have a `biome.json`; this tree has none.
-Nothing is left uncovered or excluded to reach it; if a line cannot be covered, restructure it.
-`.githooks/` runs it before a commit (without the tests) and before a push, once someone has run
+Nothing is left uncovered to reach it; if a line cannot be covered, restructure it. The two-line `bin/`
+files and five sample stages run only in processes of their own, which nothing measures: the stage names them.
+`.githooks/` runs it before a commit and before a push, once someone has run
 `git config core.hooksPath .githooks` in the clone. Its files are the ones in `templates/hooks/`.
 
 Never loosen the gate to get past it: no skip, exclusion, raised limit or suppression whose reason would not
@@ -39,6 +44,7 @@ convince a reviewer. If a rule is wrong, say so and change the rule, with a fixt
   test class stages (`classes/*.stage.ts`, run by `class-run.ts`, held to `class-hygiene.ts`; config and
   assignment in `src/test-classes.ts`).
 - `src/discover-specs.ts`: the spec files `bun test` runs, held to a real run by its spec.
+- `src/slow-files.ts`: the warning about slow spec files, from Bun's JUnit report.
 - `src/fail-first.ts`: the opt-in `fail-first` stage's work; `src/scratch-tree.ts` its base worktree, `src/junit.ts` Bun's report.
 - `src/engine/`: rule DSL (`rule.ts`), dispatch and suppression (`evaluate.ts`, `suppress.ts`),
   lexer (`mask.ts`), syntax trees (`ast.ts`, held to one shape across parsers by `ast.spec.ts` over
