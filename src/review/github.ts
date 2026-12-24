@@ -48,6 +48,10 @@ const check = z
 const view = z.object({
   headRefOid: z.string().regex(/^[0-9a-f]{40}$/),
   baseRefName: z.string().min(1),
+  headRefName: z.string(),
+  /** Null once the fork is deleted. */
+  headRepository: z.object({ name: z.string() }).nullable(),
+  headRepositoryOwner: z.object({ login: z.string() }).nullable(),
   state: z.string(),
   isDraft: z.boolean(),
   commits: z.array(z.object({ oid: z.string() })),
@@ -88,30 +92,37 @@ export async function readPull(gh: Gh, repo: string, pr: number): Promise<PullSt
   ]);
   const onHead = (items: string) =>
     `found:object(oid:"${pull.headRefOid}"){... on Commit{rollup:statusCheckRollup{${items}}}}`;
-  const [compare, sameHead, checks] = await Promise.all([
+  const [compare, sameHead, checks, headPushedAt] = await Promise.all([
     // refs/heads: a tag may have the branch's name.
     gh(["api", `repos/${repo}/compare/${encodeURIComponent(`refs/heads/${pull.baseRefName}`)}...${pull.headRefOid}`]),
     othersWithHead(gh, repo, pr, pull.headRefOid),
     connection(gh, repo, onHead, "contexts", CHECK, check),
+    pushedAt(gh, pull),
   ]);
   const requesters = requestingChanges(reviews);
-  const records = comments.filter((c) => parseRecord(c.body) !== undefined || wasRecord(c));
+  const records = comments.filter(isRecord);
   const writers = await canWrite(gh, repo, new Set([...records.flatMap((c) => person(c.author)), ...requesters]));
   return {
     headSha: pull.headRefOid,
     base: pull.baseRefName,
     open: pull.state === "OPEN",
     draft: pull.isDraft,
-    comments: comments.map((c) => ({
-      body: c.body,
-      trusted: person(c.author).some((login) => writers.has(login)),
-      voided: c.lastEditedAt !== null && (parseRecord(c.body) !== undefined || wasRecord(c)),
-      createdAt: c.createdAt,
-    })),
+    comments: comments.map((c) => {
+      const voided = c.lastEditedAt !== null && isRecord(c);
+      return {
+        body: c.body,
+        author: c.author?.login ?? "",
+        trusted: person(c.author).some((login) => writers.has(login)),
+        voided,
+        texts: voided ? (allTexts(c) ?? []) : [],
+        at: c.lastEditedAt ?? c.createdAt,
+      };
+    }),
     // All of them. When a workflow's job is rerun, GitHub's rollup leaves out the attempt it replaced and keeps
     // other jobs of the same name, so two entries are two jobs and neither says anything about the other. Of an
     // app's checks it keeps the newest of each name, as for a required check: the app has corrected itself.
     checks: checks.filter((c) => !c.own).map(({ name, conclusion }) => ({ name, conclusion })),
+    headPushedAt,
     commits: pull.commits.map((c) => c.oid),
     reviews: reviews.flatMap((r) =>
       r.author?.__typename === "Bot" && r.state !== "DISMISSED"
@@ -127,11 +138,36 @@ export async function readPull(gh: Gh, repo: string, pr: number): Promise<PullSt
 
 const person = (who: z.infer<typeof author>) => (who?.__typename === "User" ? [who.login] : []);
 
-/** Whether an earlier text of this comment was a record, or cannot be known not to be. */
-function wasRecord({ lastEditedAt, userContentEdits: edits }: z.infer<typeof comment>): boolean {
-  if (lastEditedAt === null) return false;
-  if (edits === null || edits.pageInfo.hasNextPage) return true;
-  return edits.nodes.some(({ diff }) => diff === null || parseRecord(diff) !== undefined);
+/** Every text an edited comment has had, or `undefined` when GitHub does not have them all. */
+function allTexts({ userContentEdits: edits }: z.infer<typeof comment>): string[] | undefined {
+  const texts = edits?.nodes.flatMap(({ diff }) => diff ?? []);
+  return edits?.pageInfo.hasNextPage === false && texts?.length === edits.nodes.length ? texts : undefined;
+}
+
+/** Whether a comment gives a verdict, or an earlier text of it did, or cannot be known not to have. */
+function isRecord(c: z.infer<typeof comment>): boolean {
+  if (parseRecord(c.body) !== undefined) return true;
+  return c.lastEditedAt !== null && (allTexts(c)?.some((text) => parseRecord(text) !== undefined) ?? true);
+}
+
+/**
+ * When the head was first pushed to its branch. A commit's own dates are the clock of whoever made it; GitHub's log of
+ * the branch is GitHub's. `undefined` when that log does not say: another token than ours may not read it.
+ */
+async function pushedAt(gh: Gh, pull: z.infer<typeof view>): Promise<string | undefined> {
+  if (pull.headRepository === null || pull.headRepositoryOwner === null) return undefined;
+  const repo = `${pull.headRepositoryOwner.login}/${pull.headRepository.name}`;
+  const ref = encodeURIComponent(`refs/heads/${pull.headRefName}`);
+  const text = await gh([
+    ...["api", "--paginate", `repos/${repo}/activity?ref=${ref}&per_page=100`],
+    ...["--jq", `.[] | select(.after == "${pull.headRefOid}") | "\\(.timestamp) \\(.activity_type)"`],
+  ]).catch((error: unknown) => {
+    if (error instanceof GhError && [403, 404].includes(error.httpStatus)) return "";
+    throw error;
+  });
+  const [time = "", type] = text.split("\n").filter(Boolean).sort()[0]?.split(" ") ?? [];
+  // A branch starts at its first push, before its pull request and any comment there. Later than one, it was renamed.
+  return type === "branch_creation" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(time) ? undefined : time;
 }
 
 /** People whose last review that took a side requests changes. A later plain comment does not withdraw it. */

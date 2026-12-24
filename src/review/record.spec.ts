@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { parseRecord, reviewHeader } from "./record.js";
+import { namedIn, parseRecord, reviewHeader } from "./record.js";
 
 const SHA = "a".repeat(40);
 const head = `**Head:** \`${SHA}\`\n**Base:** \`main\``;
@@ -16,10 +16,12 @@ describe("parseRecord", () => {
       sha: SHA,
       base: "main",
       material: 3,
+      reviewers: [],
     });
-    expect(parseRecord(reviewHeader("PASS", SHA, "main", 0).join("\r\n"))).toMatchObject({
+    expect(parseRecord(reviewHeader("PASS", SHA, "main", 0, ["claude", "Codex"]).join("\r\n"))).toMatchObject({
       disposition: "PASS",
       material: 0,
+      reviewers: ["claude", "codex"],
     });
   });
 
@@ -46,6 +48,14 @@ describe("parseRecord", () => {
   it("reads the fields as leniently as Markdown shows them", () => {
     const body = `  **disposition**: CHANGES_REQUESTED\n **Head**: ${SHA}\n**base:** main`;
     expect(parseRecord(body)).toMatchObject({ kind: "review", disposition: "CHANGES_REQUESTED" });
+  });
+
+  it("takes a heading with only the word for the record's title, and one that says more for a second verdict", () => {
+    expect(parseRecord(`## Verdict\n\n**Disposition:** PASS\n${head}`)).toMatchObject({ disposition: "PASS" });
+    for (const body of ["## Verdict: CHANGES_REQUESTED\n@", "@\n\n## Verdict\n\nRequest changes"])
+      expect(parseRecord(body.replace("@", `**Disposition:** PASS\n${head}`))).toMatchObject({
+        why: expect.stringContaining("more than one"),
+      });
   });
 
   it("lets the findings below a record name a mark in their text", () => {
@@ -82,6 +92,23 @@ describe("parseRecord", () => {
     "\u2192 Disposition: CHANGES_REQUESTED",
     '"Disposition: CHANGES_REQUESTED"',
     "- > Disposition: CHANGES_REQUESTED",
+    "Verdict: CHANGES_REQUESTED",
+    "VERDICT: CHANGES_REQUESTED",
+    "verdict : changes requested",
+    "**VERDICT: CHANGES_REQUESTED**",
+    "**Verdict:** CHANGES_REQUESTED",
+    "**Verdict**: `CHANGES_REQUESTED`",
+    "## Verdict: CHANGES_REQUESTED",
+    "### 2. __Verdict:__ CHANGES_REQUESTED",
+    "- Verdict: CHANGES_REQUESTED",
+    "Verdict: PASS",
+    "Verdict: PASS, I no longer request changes",
+    "Verdict PASS",
+    "Disposition PASS",
+    "Verdict \u2014 request changes",
+    "| Verdict | CHANGES_REQUESTED |",
+    "## Verdict\n\nRequest changes",
+    "**Verdict**\nblocked",
   ])("takes %j for a verdict, alone and below a pass", (line) => {
     expect(parseRecord(line)).toMatchObject({ why: expect.stringContaining("must start") });
     expect(parseRecord(PASSED + line)).toMatchObject({ why: expect.stringContaining("more than one") });
@@ -98,13 +125,27 @@ describe("parseRecord", () => {
     "The disposition: unclear",
     "My decision is to wait",
     "\u00c9. Disposition: PASS",
-    "Disposition PASS",
     "Dispositions: PASS",
     "> Disposition: PASS",
     "  > - __Disposition:__ PASS",
     "`Disposition: PASS`",
     "- `Decision: merge` is the form",
     "<!-- Disposition: PASS -->",
+    "The verdict: unclear",
+    "My verdict is to wait",
+    "Verdicts: PASS",
+    "Decision makers read this.",
+    "verdict was that it throws.",
+    "My verdict: **Disposition:** CHANGES_REQUESTED",
+    "Round 2, their verdict: CHANGES_REQUESTED",
+    "The verdict is CHANGES_REQUESTED.",
+    "once the disposition is CHANGES_REQUESTED, the gate waits",
+    "e.g. Verdict: PASS",
+    "The verdict was that the changes requested earlier are in.",
+    "> Verdict: CHANGES_REQUESTED",
+    "`Verdict: CHANGES_REQUESTED` was not read.",
+    "the verdict `CHANGES_REQUESTED` blocks",
+    "| Reviewer | Verdict | Material |",
   ])("takes %j for text, alone and below a pass", (line) => {
     expect(parseRecord(line)).toBeUndefined();
     expect(parseRecord(PASSED + line)).toMatchObject({ kind: "review", disposition: "PASS" });
@@ -112,7 +153,6 @@ describe("parseRecord", () => {
 
   it.each([
     ["a record below eight lines of text", `${"text\n".repeat(8)}**Disposition:** PASS\n${head}`, "must start"],
-    ["a mark inside a line", `My verdict: **Disposition:** CHANGES_REQUESTED`, "must start"],
     ["a record in a list item", `- **Disposition:** CHANGES_REQUESTED\n- **Head:** ${SHA}`, "must start"],
     ["other emphasis", `__Disposition:__ CHANGES_REQUESTED\n__Head:__ ${SHA}`, "must start"],
     [
@@ -147,9 +187,35 @@ describe("parseRecord", () => {
     ["a count that is not a number", `**Disposition:** PASS\n${head}\n**Material:** none`, "whole number"],
     ["a pass with material issues", `**Disposition:** PASS\n${head}\n**Material:** 2`, "PASS with material"],
     ["a count on a review with no verdict", `**Disposition:** NO_VERDICT\n${head}\n**Material:** 1`, "NO_VERDICT with"],
+    ["a reviewer without a name", `**Disposition:** PASS\n${head}\n**Reviewer:** , claude`, "**Reviewer:**"],
+    ["a reviewer that is not a name", `**Disposition:** PASS\n${head}\n**Reviewer:** the other one`, "**Reviewer:**"],
+    ["two reviewer lines", `**Disposition:** PASS\n${head}\n**Reviewer:** a\n**Reviewer:** b`, "**Reviewer:**"],
     ["another decision", `**Decision:** ship it\n${head}\nwhy`, "only decision"],
     ["a decision with no reason", `# Decision\n**Decision:** merge\n${head}\n`, "reason"],
   ])("reports %s", (_name, body, why) => {
-    expect(parseRecord(body)).toEqual({ kind: "malformed", why: expect.stringContaining(why) });
+    expect(parseRecord(body)).toEqual({ kind: "unreadable", why: expect.stringContaining(why) });
+  });
+});
+
+describe("namedIn", () => {
+  const body = "**Disposition:** LGTM\n**Head:** `ABC1234`\n**Reviewer:** Codex";
+
+  it("reads whose verdict it is and of which commit, wherever the lines stand", () => {
+    expect(namedIn([body])).toEqual({ reviewers: ["codex"], commit: "abc1234" });
+    expect(namedIn([`${"text\n".repeat(9)}${body}, claude`])).toMatchObject({ reviewers: ["codex", "claude"] });
+  });
+
+  it("takes every name of an edited one, and no commit when its texts differ", () => {
+    const texts = [body, body.replace("Codex", "claude").replace("ABC", "def"), "never mind"];
+    expect(namedIn(texts)).toEqual({ reviewers: ["codex", "claude"], commit: undefined });
+  });
+
+  it("names nobody when a line is no list of names, or only shows one", () => {
+    expect(namedIn([`${body}, the other one`])).toMatchObject({ reviewers: [] });
+    expect(namedIn(["Verdict: PASS\n> **Reviewer:** codex\n```\n**Head:** abc1234\n```"])).toEqual({
+      reviewers: [],
+      commit: undefined,
+    });
+    expect(namedIn(["**Head:** the newest"])).toMatchObject({ commit: undefined });
   });
 });
