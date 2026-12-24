@@ -70,5 +70,5 @@ export default {
     if (missing.length === 0) return { success: true, output: `${sources.length} files, every line and function` };
     return { success: false, error: `not covered:\n${missing.map((m) => `  ${m}`).join("\n")}` };
   },
-  onFailure: ["Add a spec for what is named above. Nothing is excluded to reach 100%."],
+  onFailure: ["Add a spec for what is named above, or restructure it. Excluding it is not a fix."],
 } satisfies Stage;
