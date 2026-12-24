@@ -70,22 +70,22 @@ branch. Posted failure comments name only the exit status, never raw CLI output.
 
 Stages, in an order derived from what each declares. The built-ins load where their tool is set up:
 
-| Stage         | Runs                                                                           | When                          |
-| ------------- | ------------------------------------------------------------------------------ | ----------------------------- |
-| `bun-version` | the running Bun equals `packageManager`                                        | package.json pins `bun@x.y.z` |
-| `lint`        | `biome check --write --error-on-warnings` (check only in CI and pre-commit)    | there is a `biome.json`       |
-| `bun-lint`    | `bun lint --max-warnings 0` (`--fix` locally; check only in CI and pre-commit) | bunfig.toml has `[lint]`      |
-| `bun-fmt`     | `bun fmt` (writes locally; `--check` in CI and pre-commit)                     | bunfig.toml has `[fmt]`       |
-| `typecheck`   | `bun check --no-script`                                                        | there is a `tsconfig.json`    |
-| `rules`       | the rule engine (below)                                                        | always                        |
-| `test`        | `bun test`, or a stage per class (see Test classes)                            | not in `pre-commit`           |
-| `fail-first`  | tests the change adds, on the base ref, where they must fail (below)           | opted in; `pre-push`, `ci`    |
+| Stage         | Runs                                                                          | When                          |
+| ------------- | ----------------------------------------------------------------------------- | ----------------------------- |
+| `bun-version` | the running Bun equals `packageManager`                                       | package.json pins `bun@x.y.z` |
+| `lint`        | `biome check --write --error-on-warnings` (check only in CI and the hooks)    | there is a `biome.json`       |
+| `bun-lint`    | `bun lint --max-warnings 0` (`--fix` locally; check only in CI and the hooks) | bunfig.toml has `[lint]`      |
+| `bun-fmt`     | `bun fmt` (writes locally; `--check` in CI and the hooks)                     | bunfig.toml has `[fmt]`       |
+| `typecheck`   | `bun check --no-script`                                                       | there is a `tsconfig.json`    |
+| `rules`       | the rule engine (below)                                                       | always                        |
+| `test`        | `bun test`, or a stage per class (see Test classes)                           | not in `pre-commit`           |
+| `fail-first`  | tests the change adds, on the base ref, where they must fail (below)          | opted in; `pre-push`, `ci`    |
 
 A built-in whose tool is missing is left out, and every run says so (`left out: typecheck (no
 tsconfig.json)`); one named in `[stages] load` must have its tool. `bun lint` is Bun 1.5; a job
 still on 1.4.5 skips `bun-lint`. `lint` stays for a project that still has a `biome.json`.
-`bun run am-i-done --list` prints the plan. Modes pick stages: `--pre-commit`, `--pre-push`,
-`--ci` (the default under CI), or `--mode <name>` for your own. `--ci` does not make the fixers check
+`bun run am-i-done --list` prints the plan, and marks a stage that a context leaves out (`skipped in ci`).
+Modes pick stages: `--pre-commit`, `--pre-push`, `--ci` (the default under CI), or `--mode <name>` for your own. `--ci` does not make the fixers check
 only; `CI` or `GITHUB_ACTIONS` in the environment does. A CI system that sets neither needs `CI=true`.
 `--only <stage>` and `--from <stage>` rerun part of it; the failure message prints the exact command.
 `--skip <stage>` (repeatable) leaves a stage out where it cannot run (a CI job without the data it
@@ -125,9 +125,10 @@ although git ignores it, Bun's version, the OS and time zone, what `bun install`
 `.env*` file, the environment and the date. What is staged counts as well, so staging another
 version of a file is a change. Any change runs the gate again. Other ignored files are not part of
 it, nor is what a link inside a submodule, or another repository inside this one, leads to outside
-it: after changing one a stage reads, use `--no-cache`. A project in a folder that its repository
-ignores is never skipped, nor is a repository with a link to a directory outside it or to an ignored
-one, nor a run in CI. `--no-cache` runs anyway; `[cache] skip = false` turns it off.
+it: after changing one a stage reads, use `--no-cache`. Never skipped are a run in CI, a project in
+a folder that its repository ignores, and a repository with a link to a directory outside it or to
+an ignored one. A package linked with `bun link` or `link:` is such a link; one in Bun's own store
+is not, since it never changes there. `--no-cache` runs anyway; `[cache] skip = false` turns it off.
 
 ### The spec cache (opt-in)
 
@@ -648,6 +649,7 @@ every commit. It runs typecheck, lint, the architecture rules and the tests.
 **A merge gate.** `am-i-done review-status <pr>` says whether a pull request may merge. It needs all of:
 
 - a passing review of the head commit, posted as a comment by someone who can write to the repository
+- no reviewer whose last review requests changes, whoever else has passed it
 - every check in `[review] checks` succeeded, and no other check failed or still running
 - no open review threads, not a draft, and not behind the base branch
 - no GitHub review by someone who can write still requesting changes, and no other open pull request with
@@ -661,15 +663,41 @@ A review is a comment that starts like this. `review-pr --post` in this reposito
 **Head:** `<full commit SHA>`
 **Base:** `main`
 **Material:** 2
+**Reviewer:** claude
 ```
 
 The other dispositions are `PASS`, and `NO_VERDICT` for a review that failed: it allows nothing and is not a
-change request. `**Material:**`, the number of blocking issues, is optional. When change requests on two
+change request. `**Material:**`, the number of blocking issues, is optional. When one reviewer's change requests on two
 commits in a row do not bring that number down, the verdict is `decide`: more rounds are not settling it. A maintainer can overrule a review with `**Decision:** merge`, the same `**Head:**` and `**Base:**`
 lines, and a reason. It covers that commit only, and never the checks. The record must be the first thing in
-its comment, below at most a heading. One further down, or a line that starts
-with `Disposition:` or `Decision:` in any other form, gives `decide`, unless it is quoted or in a code block. Editing one voids it, even if it no longer looks like a record, since others can edit a comment that still
-shows its author's name: post a new one. Deleting one leaves no trace, and the record before it counts again.
+its comment, below at most a heading. Deleting one leaves no trace, and the record before it counts again.
+
+`**Reviewer:**` says whose verdict it is, by one name or several with commas. Each reviewer's last record counts:
+
+- A pass replaces the same reviewer's change request, on the same commit too. It never replaces another's.
+- Who requested changes has to pass the same commit or a later one. A pass of an earlier commit takes nothing back.
+  Where a force push has removed the order, only a pass of the head does.
+- Who passed an earlier commit need not read the head again, as long as one reviewer passes it.
+- Records without the line count as one reviewer for each person who posts them. Their change request on an earlier
+  commit gives way to any later review of the head.
+
+The name is taken at its word: whoever can write to the repository can post for any reviewer, as they can post a
+decision. Comments by anyone else are not read at all.
+
+A verdict that is not a record gives `decide`, whichever way it went: the gate does not try to tell a pass from a
+change request in prose. What counts is a line or heading that starts with the word `Verdict`, `Disposition` or
+`Decision`, with the value on that line or below it, as in `Verdict: PASS, I no longer request changes`. A sentence that
+mentions a verdict, or a line that goes on in lower case ("Decision makers"), is an ordinary comment, and so is a
+quote or a code block. An edited record is such a verdict too, even if it no longer looks like one, since others can
+edit a comment that still shows its author's name. It blocks until one of these:
+
+- a decision on the head
+- the comment is deleted; post what it said as a record first
+- each reviewer it names in a `**Reviewer:**` line posts a record of the same commit or a later one. Without a
+  `**Head:**` line that says its commit, that has to be the head.
+- when it names no reviewer, a review by anyone of a head that was pushed after it. Another review of the commit it
+  was written about does not settle it. The time is from GitHub's log of the branch, not the commit's own date.
+  Where that log cannot be read, this way out is closed.
 
 Every check on the head counts, two with one name included. Only rerunning a workflow's job replaces its result: a
 failure in an earlier run of the workflow stands until that run is rerun, or a commit is pushed. Of the results an
@@ -688,6 +716,9 @@ Exit codes: 0 may merge, 1 not yet, 2 usage or configuration, 3 could not be rea
 4. Merge it, then require that status on the default branch, from GitHub Actions only, with branches up to date
    and conversations resolved before merging. The status is re-evaluated when the base moves, but not in the
    same instant, and not at all when a thread is reopened.
+
+Do not require it together with a merge queue yet: it does not report on the commit the queue tests, so
+nothing would merge.
 
 It runs the default branch's code, never the pull request's, and works in a public repository, where GitHub
 blocks `pull_request_target` by default. So nothing tells it that a pull request was pointed at another branch or
