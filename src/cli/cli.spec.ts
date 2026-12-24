@@ -215,6 +215,14 @@ describe("select", () => {
   it("lists a stage with no dependencies plainly", () => {
     expect(listPlan([{ stage: s("a"), deps: [] }], "m")).toBe(`Mode "m":\n  1. ${"a".padEnd(20)} check   a`);
   });
+
+  it("marks a stage that sits a context out, but not one whose function decides that when it runs", () => {
+    const marks = (stage: Partial<Stage>) =>
+      listPlan([{ stage: { ...s("a"), ...stage }, deps: [] }], "ci").split("check   a")[1];
+    expect(marks({ ci: false })).toBe("  skipped in ci");
+    expect(marks({ sh: false, ai: false })).toBe("  skipped in sh, ai");
+    expect(marks({ ci: true, sh: () => false })).toBe("");
+  });
 });
 
 describe("stripEnv", () => {

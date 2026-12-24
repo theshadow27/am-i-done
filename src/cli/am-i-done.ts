@@ -215,7 +215,10 @@ export function without(plan: readonly PlannedStage[], ids: readonly string[]): 
 export function listPlan(plan: readonly PlannedStage[], mode: string): string {
   const lines = plan.map(({ stage, deps }, i) => {
     const after = deps.length > 0 ? `  after ${deps.map((d) => plan[d]?.stage.id).join(", ")}` : "";
-    return `${String(i + 1).padStart(3)}. ${stage.id.padEnd(20)} ${(stage.phase ?? "check").padEnd(7)} ${stage.description}${after}`;
+    // `--list --ci` is read far from CI, so what it says does not depend on where it runs.
+    const out = (["ci", "sh", "ai"] as const).filter((context) => stage[context] === false);
+    const skipped = out.length > 0 ? `  skipped in ${out.join(", ")}` : "";
+    return `${String(i + 1).padStart(3)}. ${stage.id.padEnd(20)} ${(stage.phase ?? "check").padEnd(7)} ${stage.description}${after}${skipped}`;
   });
   return [`Mode "${mode}":`, ...lines].join("\n");
 }

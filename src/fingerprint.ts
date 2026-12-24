@@ -32,6 +32,12 @@ export const gitlessEnv = (env: Record<string, string | undefined> = process.env
     Object.entries(env).filter((e): e is [string, string] => !e[0].startsWith("GIT_") && e[1] !== undefined),
   );
 
+/** `directory` and every one above it. */
+export function directoriesUp(directory: string): string[] {
+  const above = dirname(directory);
+  return above === directory ? [directory] : [directory, ...directoriesUp(above)];
+}
+
 export interface Git {
   /** stdout, trimmed, or `undefined` on a non-zero exit. */
   run(args: string[], env?: Record<string, string>): string | undefined;
@@ -71,8 +77,7 @@ export function hookIndex(root: string, env: Record<string, string | undefined>)
   const given = env["GIT_INDEX_FILE"];
   if (!given) return undefined;
   const git = gitIn(root);
-  const top = git.run(["rev-parse", "--show-toplevel"]);
-  const own = git.run(["rev-parse", "--absolute-git-dir"]);
+  const [top, own] = git.run(["rev-parse", "--show-toplevel", "--absolute-git-dir"])?.split("\n") ?? [];
   if (top === undefined || own === undefined) return undefined;
   const path = resolve(top, given);
   // Git reads an index that is not there as an empty one, in which nothing is staged.
