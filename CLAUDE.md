@@ -33,6 +33,8 @@ convince a reviewer. If a rule is wrong, say so and change the rule, with a fixt
 - `bun bin/am-i-done.ts review-status <n>` says what is missing. When rounds stop converging it says `decide`: a
   maintainer decides, never the agent that wrote the change.
 - Whoever wrote a change does not merge it unreviewed.
+- `main` refuses a merge without a green `gate` and `review-status`, from a branch behind it, or with an open
+  conversation. That holds for admins too.
 
 ## Layout
 
