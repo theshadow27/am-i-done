@@ -15,6 +15,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 } # fail-first needs the merge-base
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ matrix.bun }}
@@ -22,7 +23,7 @@ jobs:
       # packageManager pins 1.5.0, so bun-version only passes there. That job is the definition of
       # done. 1.4.5 is the oldest engines.bun allows: it has bun fmt, and not bun lint (added in
       # 1.5.0). Skip the pin and bun-lint, and still run bun-fmt, the rules (doing-it-wrong),
-      # typecheck and test. A consumer on 1.4.5 pins their own packageManager.
+      # typecheck, both test classes, their coverage and fail-first. A consumer on 1.4.5 pins their own packageManager.
       - name: Full gate
         if: matrix.bun == '1.5.0'
         run: bun run am-i-done

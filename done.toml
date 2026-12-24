@@ -29,6 +29,41 @@ skip = [
 ]
 # slowRuleMs = 5000 # warn when a rule takes longer than this; 0 turns the warning off
 
+# Two test classes. A new spec is a unit spec until it is named here, twice: a spec that starts a process,
+# itself or through what it tests, is integration, which runs in CI or with `--only integration`.
+[tests.unit]
+files = ["**"]
+exclude = [
+  "samples/samples.spec.ts",
+  "samples/stages/{conflict-markers,coverage-ratchet,no-large-files,privacy-guard,specs-ran,stale-todos,zero-orphan-process,zone-matrix}.stage.spec.ts",
+  "scripts/review-pr.spec.ts",
+  "src/{cache,consumer,discover-specs,fail-first,hook-index,io-fence,junit,runner,spawn,spec-cache,stage-process,test-classes,testing,tmp}.spec.ts",
+  "src/cli/{cli,review-status}.spec.ts",
+  "src/engine/{engine,files,graph-cache}.spec.ts",
+  "src/rules/no-spawn-in-unit-tests.rule.spec.ts",
+  "src/stages/class-run.spec.ts",
+  "src/stages/builtin/rules.stage.spec.ts",
+]
+coverage = true # the coverage stage adds the two reports up
+io_fence = true
+
+[tests.integration]
+files = [
+  "samples/samples.spec.ts",
+  "samples/stages/{conflict-markers,coverage-ratchet,no-large-files,privacy-guard,specs-ran,stale-todos,zero-orphan-process,zone-matrix}.stage.spec.ts",
+  "scripts/review-pr.spec.ts",
+  "src/{cache,consumer,discover-specs,fail-first,hook-index,io-fence,junit,runner,spawn,spec-cache,stage-process,test-classes,testing,tmp}.spec.ts",
+  "src/cli/{cli,review-status}.spec.ts",
+  "src/engine/{engine,files,graph-cache}.spec.ts",
+  "src/rules/no-spawn-in-unit-tests.rule.spec.ts",
+  "src/stages/class-run.spec.ts",
+  "src/stages/builtin/rules.stage.spec.ts",
+]
+coverage = true
+
+[stages.fail-first]
+enabled = true # a test a change adds must fail without it; "report": one that does not is a warning
+
 [suppression]
 require_issue = true # every waiver cites an issue: // doing-it-wrong-ignore <rule>: <reason> (#<issue>)
 # A file that cannot carry that comment (generated, JSON) is waived here instead:

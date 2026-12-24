@@ -135,7 +135,12 @@ Stages beyond the built-ins that projects kept, roughly in order of how often:
   install script, a regression replay. Wrap each existing script in a stage, don't rewrite it.
   A stage for a tool that is missing fails, it does not skip: leave out `enabled` for those.
 
-Modes decide when each runs. Keep each check in the mode it was in: pre-commit is static and fast,
+**Split a slow suite into test classes** once some specs start processes and most do not: the unit specs
+then run before every commit, and the rest in CI. This package's own suite took 54 seconds; its unit
+class takes one. A coverage threshold needs a stage that adds the classes up (the README says how).
+
+Modes decide when each runs. Keep each check in the mode it was in: pre-commit is fast (static
+checks, and a unit class that takes a second or so),
 pre-push adds tests, CI adds the slow and the networked. Before changing a check's mode, write down
 why.
 
@@ -320,7 +325,7 @@ AGENTS.md, or a skill they load) so every agent does the same thing. The baselin
   when" is met. Reviewers check the list, and the diff.
 - **Fail-first tests.** Fail-first applies to tests for bug fixes and new behaviour: those tests
   should fail on the base ref without the change. A test that already passes there tests something
-  that was already true. Write that test first. Characterization tests written to pin existing
+  that was already true. The `fail-first` stage checks this; start it in report mode. Write that test first. Characterization tests written to pin existing
   behaviour before a refactor are expected to pass on the base ref.
 - **CI jobs that pass without doing the work.** A scheduled job that exits 0 when credentials
   are missing, a check skipped because a secret is unset, a matrix cell that never runs: these
