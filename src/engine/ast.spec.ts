@@ -1,9 +1,18 @@
 import { describe, expect, it } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import { tmpDir } from "../tmp.js";
-import { type Ast, chooseParser, parse, ParseError, projectHasTypescript, type TSESTree, walk } from "./ast.js";
+import {
+  type Ast,
+  chooseParser,
+  noTypescriptParser,
+  parse,
+  ParseError,
+  projectHasTypescript,
+  type TSESTree,
+  walk,
+} from "./ast.js";
 
 const ROOT = join(import.meta.dir, "..", "..");
 const CORPUS = join(import.meta.dir, "ast-corpus");
@@ -108,5 +117,23 @@ describe("projectHasTypescript / chooseParser", () => {
       "oxc",
       "oxc",
     ]);
+  });
+
+  it("takes oxc under TypeScript 7, also where a workspace installs it above the project", () => {
+    using dir = tmpDir();
+    const root = join(dir.path, "packages", "a");
+    mkdirSync(root, { recursive: true });
+    mkdirSync(join(dir.path, "node_modules", "typescript"), { recursive: true });
+    writeFileSync(join(root, "package.json"), JSON.stringify({ devDependencies: { typescript: "*" } }));
+    const chosen = ["6.0.3", "7.1.2"].map((version) => {
+      writeFileSync(join(dir.path, "node_modules", "typescript", "package.json"), JSON.stringify({ version }));
+      return chooseParser("auto", root);
+    });
+    expect(chosen).toEqual(["typescript", "oxc"]);
+  });
+
+  it("says what is missing when the typescript parser does not load", () => {
+    const cause = new TypeError("undefined is not an object");
+    expect(() => noTypescriptParser(cause)).toThrow(/undefined is not an object.*TypeScript 7 cannot be used/);
   });
 });

@@ -1,0 +1,7 @@
+// @expect 5
+// @path src/engine/a.ts
+import type { Node } from "typescript";
+import ts from "typescript";
+type Compiler = typeof import("typescript");
+const { forEachChild } = await import("typescript");
+export { SyntaxKind } from "typescript/lib/typescript";
