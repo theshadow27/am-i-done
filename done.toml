@@ -62,8 +62,9 @@ files = [
 ]
 coverage = true
 
-[stages.fail-first]
-enabled = true # a test a change adds must fail without it; "report": one that does not is a warning
+[stages.fail-first] # does a test that a change adds fail without it?
+enabled = true
+mode = "report" # one that does not is a warning, since some pin what already works
 
 [suppression]
 require_issue = true # every waiver cites an issue: // doing-it-wrong-ignore <rule>: <reason> (#<issue>)

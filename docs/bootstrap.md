@@ -325,7 +325,8 @@ AGENTS.md, or a skill they load) so every agent does the same thing. The baselin
   when" is met. Reviewers check the list, and the diff.
 - **Fail-first tests.** Fail-first applies to tests for bug fixes and new behaviour: those tests
   should fail on the base ref without the change. A test that already passes there tests something
-  that was already true. The `fail-first` stage checks this; start it in report mode. Write that test first. Characterization tests written to pin existing
+  that was already true. Write that test first. The `fail-first` stage
+  checks this; start it in report mode. Characterization tests written to pin existing
   behaviour before a refactor are expected to pass on the base ref.
 - **CI jobs that pass without doing the work.** A scheduled job that exits 0 when credentials
   are missing, a check skipped because a secret is unset, a matrix cell that never runs: these
