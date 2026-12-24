@@ -108,6 +108,8 @@ export interface LinkedIssue {
   url?: string;
   /** Its text, or why it is not here. */
   body?: string;
+  /** Merging closes it. Others are only mentioned. */
+  closes?: boolean;
 }
 
 export interface PullRequest {
@@ -260,8 +262,9 @@ Such a hole is a material problem.
 
 `;
 
-function issueBrief({ number, title, url, body }: LinkedIssue): string {
-  const head = [`- #${number}`, title, url].filter((part) => part !== undefined).join(" ");
+function issueBrief({ number, title, url, body, closes }: LinkedIssue): string {
+  const mark = closes ? "(closed by this pull request)" : "(only mentioned)";
+  const head = [`- #${number}`, title, url, mark].filter((part) => part !== undefined).join(" ");
   return `${head}\n${body ?? "(its text was not read)"}`;
 }
 
@@ -653,7 +656,7 @@ export async function fetchPullRequest(pr: number, repo: string | undefined, io:
   const closes = new Set(linkedIssues("", "", closing).map((issue) => issue.number));
   const issues = await Promise.all(
     linkedIssues(meta.title, meta.body, closing).map((issue) =>
-      fetchIssue(issue, closes.has(issue.number), targetRepo, io),
+      fetchIssue(closes.has(issue.number) ? { ...issue, closes: true } : issue, targetRepo, io),
     ),
   );
   const pull: PullRequest = { ...meta, issues, diff: diff.output };
@@ -665,7 +668,7 @@ export async function fetchPullRequest(pr: number, repo: string | undefined, io:
  * The issue with its text. One the pull request closes must be read, since the change is reviewed against it. One it
  * only mentions may not exist, or be a pull request, whose text would only distract.
  */
-async function fetchIssue(issue: LinkedIssue, closes: boolean, repo: string, io: ReviewIo): Promise<LinkedIssue> {
+async function fetchIssue(issue: LinkedIssue, repo: string, io: ReviewIo): Promise<LinkedIssue> {
   const home = /github\.com\/([^/]+\/[^/]+)\/issues\//.exec(issue.url ?? "")?.[1] ?? repo; // default-ok: a bare #12 is of this repository
   // The brief goes to other services and its review is published, and the other repository may be private.
   if (home.toLowerCase() !== repo.toLowerCase()) return { ...issue, body: "(in another repository: not read)" };
@@ -679,7 +682,7 @@ async function fetchIssue(issue: LinkedIssue, closes: boolean, repo: string, io:
     .object({ title: z.string(), body: z.string().nullable(), pull_request: z.unknown().optional() })
     .safeParse(tryParse(result.output));
   if (failure !== undefined || !found.success) {
-    if (closes) throw new Error(failure ?? `gh api issue #${issue.number} returned an unexpected reply`);
+    if (issue.closes) throw new Error(failure ?? `gh api issue #${issue.number} returned an unexpected reply`);
     return issue;
   }
   const { title, body, pull_request: pull } = found.data;
