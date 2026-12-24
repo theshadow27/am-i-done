@@ -18,7 +18,7 @@ import { listFiles, matchesAny } from "./engine/files.js";
 export const TEST_CLASSES = ["unit", "integration", "e2e"] as const;
 export type TestClass = (typeof TEST_CLASSES)[number];
 
-/** Well over what the slowest spec file of this package takes, and under the 10 s that once went unnoticed in it. */
+/** Over the 6 s that the slowest spec file of this package takes, and under the 10 s that once went unnoticed in it. */
 const SLOW_FILE_MS = 8_000;
 
 const globs = z.array(z.string().min(1));
