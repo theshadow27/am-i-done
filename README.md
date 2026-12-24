@@ -617,6 +617,9 @@ Exit codes: 0 may merge, 1 not yet, 2 usage or configuration, 3 could not be rea
    and conversations resolved before merging. The status is re-evaluated when the base moves, but not in the
    same instant, and not at all when a thread is reopened.
 
+Do not require it together with a merge queue yet: it does not report on the commit the queue tests, so
+nothing would merge.
+
 It runs the default branch's code, never the pull request's, and works in a public repository, where GitHub
 blocks `pull_request_target` by default. So nothing tells it that a pull request was pointed at another branch or
 became ready. A status stays on its commit, so only a pull request into the default branch can get a
