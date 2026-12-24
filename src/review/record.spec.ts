@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { asksForChanges, parseRecord, reviewHeader } from "./record.js";
+import { namedIn, parseRecord, reviewHeader } from "./record.js";
 
 const SHA = "a".repeat(40);
 const head = `**Head:** \`${SHA}\`\n**Base:** \`main\``;
@@ -50,6 +50,14 @@ describe("parseRecord", () => {
     expect(parseRecord(body)).toMatchObject({ kind: "review", disposition: "CHANGES_REQUESTED" });
   });
 
+  it("takes a heading with only the word for the record's title, and one that says more for a second verdict", () => {
+    expect(parseRecord(`## Verdict\n\n**Disposition:** PASS\n${head}`)).toMatchObject({ disposition: "PASS" });
+    for (const body of ["## Verdict: CHANGES_REQUESTED\n@", "@\n\n## Verdict\n\nRequest changes"])
+      expect(parseRecord(body.replace("@", `**Disposition:** PASS\n${head}`))).toMatchObject({
+        why: expect.stringContaining("more than one"),
+      });
+  });
+
   it("lets the findings below a record name a mark in their text", () => {
     const body = `**Disposition:** PASS\n${head}${"\n".repeat(8)}- the **Decision:** merge line is unclear`;
     expect(parseRecord(body)).toMatchObject({ kind: "review", disposition: "PASS" });
@@ -94,6 +102,13 @@ describe("parseRecord", () => {
     "### 2. __Verdict:__ CHANGES_REQUESTED",
     "- Verdict: CHANGES_REQUESTED",
     "Verdict: PASS",
+    "Verdict: PASS, I no longer request changes",
+    "Verdict PASS",
+    "Disposition PASS",
+    "Verdict \u2014 request changes",
+    "| Verdict | CHANGES_REQUESTED |",
+    "## Verdict\n\nRequest changes",
+    "**Verdict**\nblocked",
   ])("takes %j for a verdict, alone and below a pass", (line) => {
     expect(parseRecord(line)).toMatchObject({ why: expect.stringContaining("must start") });
     expect(parseRecord(PASSED + line)).toMatchObject({ why: expect.stringContaining("more than one") });
@@ -110,7 +125,6 @@ describe("parseRecord", () => {
     "The disposition: unclear",
     "My decision is to wait",
     "\u00c9. Disposition: PASS",
-    "Disposition PASS",
     "Dispositions: PASS",
     "> Disposition: PASS",
     "  > - __Disposition:__ PASS",
@@ -119,8 +133,13 @@ describe("parseRecord", () => {
     "<!-- Disposition: PASS -->",
     "The verdict: unclear",
     "My verdict is to wait",
-    "Verdict PASS",
     "Verdicts: PASS",
+    "Decision makers read this.",
+    "verdict was that it throws.",
+    "My verdict: **Disposition:** CHANGES_REQUESTED",
+    "Round 2, their verdict: CHANGES_REQUESTED",
+    "The verdict is CHANGES_REQUESTED.",
+    "once the disposition is CHANGES_REQUESTED, the gate waits",
     "e.g. Verdict: PASS",
     "The verdict was that the changes requested earlier are in.",
     "> Verdict: CHANGES_REQUESTED",
@@ -134,7 +153,6 @@ describe("parseRecord", () => {
 
   it.each([
     ["a record below eight lines of text", `${"text\n".repeat(8)}**Disposition:** PASS\n${head}`, "must start"],
-    ["a mark inside a line", `My verdict: **Disposition:** CHANGES_REQUESTED`, "must start"],
     ["a record in a list item", `- **Disposition:** CHANGES_REQUESTED\n- **Head:** ${SHA}`, "must start"],
     ["other emphasis", `__Disposition:__ CHANGES_REQUESTED\n__Head:__ ${SHA}`, "must start"],
     [
@@ -169,52 +187,35 @@ describe("parseRecord", () => {
     ["a count that is not a number", `**Disposition:** PASS\n${head}\n**Material:** none`, "whole number"],
     ["a pass with material issues", `**Disposition:** PASS\n${head}\n**Material:** 2`, "PASS with material"],
     ["a count on a review with no verdict", `**Disposition:** NO_VERDICT\n${head}\n**Material:** 1`, "NO_VERDICT with"],
-    ["a change request after other words", "Round 2, their verdict: CHANGES_REQUESTED", "must start"],
-    ["a change request without a colon", "The verdict is CHANGES_REQUESTED.", "must start"],
-    ["a change request below its heading", "## Verdict\n\n`CHANGES_REQUESTED`\n\nIt throws.", "must start"],
     ["a reviewer without a name", `**Disposition:** PASS\n${head}\n**Reviewer:** , claude`, "**Reviewer:**"],
     ["a reviewer that is not a name", `**Disposition:** PASS\n${head}\n**Reviewer:** the other one`, "**Reviewer:**"],
     ["two reviewer lines", `**Disposition:** PASS\n${head}\n**Reviewer:** a\n**Reviewer:** b`, "**Reviewer:**"],
     ["another decision", `**Decision:** ship it\n${head}\nwhy`, "only decision"],
     ["a decision with no reason", `# Decision\n**Decision:** merge\n${head}\n`, "reason"],
   ])("reports %s", (_name, body, why) => {
-    expect(parseRecord(body)).toEqual({ kind: "malformed", why: expect.stringContaining(why) });
+    expect(parseRecord(body)).toEqual({ kind: "unreadable", why: expect.stringContaining(why) });
   });
 });
 
-describe("asksForChanges", () => {
-  const second = (verdict: string) =>
-    `## Second review, round 2: someone, with a checkout of \`61eede6\`\n\n${verdict}\n\n**Material.** It throws.`;
+describe("namedIn", () => {
+  const body = "**Disposition:** LGTM\n**Head:** `ABC1234`\n**Reviewer:** Codex";
 
-  it.each([
-    "Verdict: CHANGES_REQUESTED",
-    "**VERDICT: CHANGES_REQUESTED**",
-    "**Verdict:** `CHANGES_REQUESTED`",
-    "## Verdict\n\nCHANGES_REQUESTED",
-    "Verdict: request changes",
-    "Verdict: blocked, see below",
-    "Verdict: FAIL",
-    "Their verdict: CHANGES_REQUESTED",
-    "**Disposition:** CHANGES_REQUESTED",
-  ])("finds a change request in %j, and the commits its comment names", (verdict) => {
-    expect(asksForChanges(second(verdict))).toEqual({ reviewers: [], commits: ["61eede6"] });
+  it("reads whose verdict it is and of which commit, wherever the lines stand", () => {
+    expect(namedIn([body])).toEqual({ reviewers: ["codex"], commit: "abc1234" });
+    expect(namedIn([`${"text\n".repeat(9)}${body}, claude`])).toMatchObject({ reviewers: ["codex", "claude"] });
   });
 
-  it.each([
-    "Verdict: PASS",
-    "Verdict: PASS, and nothing blocks",
-    "Verdict: no changes requested",
-    "The changes requested in round 1 are in. No verdict yet.",
-    "> Verdict: CHANGES_REQUESTED",
-    "```\nVerdict: CHANGES_REQUESTED\n```",
-    "**Disposition:** LGTM",
-  ])("finds none in %j", (verdict) => {
-    expect(asksForChanges(second(verdict))).toBeUndefined();
+  it("takes every name of an edited one, and no commit when its texts differ", () => {
+    const texts = [body, body.replace("Codex", "claude").replace("ABC", "def"), "never mind"];
+    expect(namedIn(texts)).toEqual({ reviewers: ["codex", "claude"], commit: undefined });
   });
 
-  it("names the reviewers of a record that cannot be read", () => {
-    const body = `**Disposition:** CHANGES_REQUESTED\n**Head:** \`abc1234\`\n**Reviewer:** Codex`;
-    expect(asksForChanges(body)).toEqual({ reviewers: ["codex"], commits: ["abc1234"] });
-    expect(asksForChanges(`${body}, the other one`)).toMatchObject({ reviewers: [] });
+  it("names nobody when a line is no list of names, or only shows one", () => {
+    expect(namedIn([`${body}, the other one`])).toMatchObject({ reviewers: [] });
+    expect(namedIn(["Verdict: PASS\n> **Reviewer:** codex\n```\n**Head:** abc1234\n```"])).toEqual({
+      reviewers: [],
+      commit: undefined,
+    });
+    expect(namedIn(["**Head:** the newest"])).toMatchObject({ commit: undefined });
   });
 });

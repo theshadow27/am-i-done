@@ -597,15 +597,13 @@ The other dispositions are `PASS`, and `NO_VERDICT` for a review that failed: it
 change request. `**Material:**`, the number of blocking issues, is optional. When one reviewer's change requests on two
 commits in a row do not bring that number down, the verdict is `decide`: more rounds are not settling it. A maintainer can overrule a review with `**Decision:** merge`, the same `**Head:**` and `**Base:**`
 lines, and a reason. It covers that commit only, and never the checks. The record must be the first thing in
-its comment, below at most a heading. One further down, or a line that starts
-with `Disposition:`, `Decision:` or `Verdict:` in any other form, gives `decide`, unless it is quoted or in a code block. Editing one voids it, even if it no longer looks like a record, since others can edit a comment that still
-shows its author's name: post a new one. Deleting one leaves no trace, and the record before it counts again.
+its comment, below at most a heading. Deleting one leaves no trace, and the record before it counts again.
 
 `**Reviewer:**` says whose verdict it is, by one name or several with commas. Each reviewer's last record counts:
 
 - A pass replaces the same reviewer's change request, on the same commit too. It never replaces another's.
-- Who requested changes has to pass a later commit, or the same one. A pass of an older commit does not take back a
-  change request on the head.
+- Who requested changes has to pass the same commit or a later one. A pass of an earlier commit takes nothing back.
+  Where a force push has removed the order, only a pass of the head does.
 - Who passed an earlier commit need not read the head again, as long as one reviewer passes it.
 - Records without the line count as one reviewer for each person who posts them. Their change request on an earlier
   commit gives way to any later review of the head.
@@ -613,10 +611,20 @@ shows its author's name: post a new one. Deleting one leaves no trace, and the r
 The name is taken at its word: whoever can write to the repository can post for any reviewer, as they can post a
 decision. Comments by anyone else are not read at all.
 
-A change request that is not a record (`Verdict: CHANGES_REQUESTED` in a comment written by hand, say) gives
-`decide`. If it names the head's commit, or no commit that is known here, no review settles it, since nothing says
-whose it is: that takes a decision, or posting it as a record and deleting it. If it names only other commits, a
-later review of the head settles it.
+A verdict that is not a record gives `decide`, whichever way it went: the gate does not try to tell a pass from a
+change request in prose. What counts is a line or heading that starts with the word `Verdict`, `Disposition` or
+`Decision`, with the value on that line or below it, as in `Verdict: PASS, I no longer request changes`. A sentence that
+mentions a verdict, or a line that goes on in lower case ("Decision makers"), is an ordinary comment, and so is a
+quote or a code block. An edited record is such a verdict too, even if it no longer looks like one, since others can
+edit a comment that still shows its author's name. It blocks until one of these:
+
+- a decision on the head
+- the comment is deleted; post what it said as a record first
+- each reviewer it names in a `**Reviewer:**` line posts a record of the same commit or a later one. Without a
+  `**Head:**` line that says its commit, that has to be the head.
+- when it names no reviewer, a review by anyone of a head that was pushed after it. Another review of the commit it
+  was written about does not settle it. The time is from GitHub's log of the branch, not the commit's own date.
+  Where that log cannot be read, this way out is closed.
 
 Every check on the head counts, two with one name included. Only rerunning a workflow's job replaces its result: a
 failure in an earlier run of the workflow stands until that run is rerun, or a commit is pushed. Of the results an
