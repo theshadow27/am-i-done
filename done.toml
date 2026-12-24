@@ -31,13 +31,14 @@ skip = [
 
 # Two test classes. A new spec is a unit spec until it is named here, twice: a spec that starts a process,
 # itself or through what it tests, is integration, which runs in CI or with `--only integration`.
+# A local run warns of a spec file over 8 s in unit and 40 s in integration, the defaults of slow_file_ms.
 [tests.unit]
 files = ["**"]
 exclude = [
   "samples/samples.spec.ts",
   "samples/stages/{conflict-markers,coverage-ratchet,no-large-files,privacy-guard,specs-ran,stale-todos,zero-orphan-process,zone-matrix}.stage.spec.ts",
   "scripts/review-pr.spec.ts",
-  "src/{cache,consumer,discover-specs,fail-first,hook-index,io-fence,junit,runner,spawn,spec-cache,stage-process,test-classes,testing,tmp}.spec.ts",
+  "src/{cache,consumer,discover-specs,fail-first,hook-index,io-fence,junit,runner,slow-files,spawn,spec-cache,stage-process,test-classes,testing,tmp}.spec.ts",
   "src/cli/{cli,review-status}.spec.ts",
   "src/engine/{engine,files,graph-cache}.spec.ts",
   "src/rules/no-spawn-in-unit-tests.rule.spec.ts",
@@ -52,7 +53,7 @@ files = [
   "samples/samples.spec.ts",
   "samples/stages/{conflict-markers,coverage-ratchet,no-large-files,privacy-guard,specs-ran,stale-todos,zero-orphan-process,zone-matrix}.stage.spec.ts",
   "scripts/review-pr.spec.ts",
-  "src/{cache,consumer,discover-specs,fail-first,hook-index,io-fence,junit,runner,spawn,spec-cache,stage-process,test-classes,testing,tmp}.spec.ts",
+  "src/{cache,consumer,discover-specs,fail-first,hook-index,io-fence,junit,runner,slow-files,spawn,spec-cache,stage-process,test-classes,testing,tmp}.spec.ts",
   "src/cli/{cli,review-status}.spec.ts",
   "src/engine/{engine,files,graph-cache}.spec.ts",
   "src/rules/no-spawn-in-unit-tests.rule.spec.ts",

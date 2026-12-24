@@ -235,6 +235,32 @@ process, and nothing adds the processes up. So:
   reports up in a stage after them. This repository does: `scripts/stages/coverage.stage.ts`.
 - A local run that leaves a class out has not measured the files only that class loads.
 
+### Slow spec files
+
+A spec file that takes longer than `slow_file_ms` is named in a warning, slowest first and at most
+five, with its time. It never fails the run. Split the file, share its setup between tests, or move it
+to the integration class.
+
+```toml
+[tests]
+slow_file_ms = 8000   # the `test` stage; 0 turns the warning off, in every class too
+
+[tests.integration]
+files = ["**/*.int.spec.ts"]
+slow_file_ms = 40000  # each class has its own: 8000 in unit, 40000 in integration, 120000 in e2e
+```
+
+- The time is the file's own, by the clock: loading it, its hooks and its tests. It comes from Bun's
+  JUnit report, which the stage asks for in a temp file; what `bun test` prints stays the same.
+- There is no warning in CI, where machines are slower and vary, nor after a failed run. When more is
+  waiting for the processor than it has cores, the same line goes to the run's log only.
+- Where bunfig.toml (`[test.reporter] junit`) or the stage's arguments already ask for a JUnit report,
+  that one is read, and nothing is added. With another `--reporter` in the stage's arguments there are
+  no times, so no warning.
+- A `test` stage of your own whose `command` is a string is not timed. To add an argument, keep the
+  built-in's command and set `args`.
+- A spec the spec cache skips takes no time, and is not named.
+
 ### Fail first (opt-in)
 
 A test written for a change should fail without it. One that already passes on the base ref tests
@@ -557,12 +583,16 @@ categories = { architecture = "…", conventions = "…", testing = "…", confi
 parser = "auto"                    # for ctx.ast(): the project's typescript, else oxc ("typescript", "oxc")
 slowRuleMs = 5000                  # warn when a rule takes longer than this; 0 turns the warning off
 
+[tests]
+slow_file_ms = 8000                # warn when a spec file takes longer than this; 0 turns the warning off
+
 # [tests.unit], [tests.integration], [tests.e2e]: none by default; see Test classes above.
 # files = ["src/**"]               # required
 # exclude = []
 # timeout_seconds = 60             # the stage; 0 disables. integration 300, e2e 900
 # test_timeout_ms = 5000           # each test. integration 30000, e2e 120000
 # coverage = false                 # true: bun test --coverage for this class
+# slow_file_ms = 8000              # integration 40000, e2e 120000
 # io_fence = false                 # unit only. true: processes and sockets throw
 
 [suppression]
@@ -621,6 +651,7 @@ every commit. It runs typecheck, lint, the architecture rules and the tests.
 **A merge gate.** `am-i-done review-status <pr>` says whether a pull request may merge. It needs all of:
 
 - a passing review of the head commit, posted as a comment by someone who can write to the repository
+- no reviewer whose last review requests changes, whoever else has passed it
 - every check in `[review] checks` succeeded, and no other check failed or still running
 - no open review threads, not a draft, and not behind the base branch
 - no GitHub review by someone who can write still requesting changes, and no other open pull request with
@@ -634,15 +665,41 @@ A review is a comment that starts like this. `review-pr --post` in this reposito
 **Head:** `<full commit SHA>`
 **Base:** `main`
 **Material:** 2
+**Reviewer:** claude
 ```
 
 The other dispositions are `PASS`, and `NO_VERDICT` for a review that failed: it allows nothing and is not a
-change request. `**Material:**`, the number of blocking issues, is optional. When change requests on two
+change request. `**Material:**`, the number of blocking issues, is optional. When one reviewer's change requests on two
 commits in a row do not bring that number down, the verdict is `decide`: more rounds are not settling it. A maintainer can overrule a review with `**Decision:** merge`, the same `**Head:**` and `**Base:**`
 lines, and a reason. It covers that commit only, and never the checks. The record must be the first thing in
-its comment, below at most a heading. One further down, or a line that starts
-with `Disposition:` or `Decision:` in any other form, gives `decide`, unless it is quoted or in a code block. Editing one voids it, even if it no longer looks like a record, since others can edit a comment that still
-shows its author's name: post a new one. Deleting one leaves no trace, and the record before it counts again.
+its comment, below at most a heading. Deleting one leaves no trace, and the record before it counts again.
+
+`**Reviewer:**` says whose verdict it is, by one name or several with commas. Each reviewer's last record counts:
+
+- A pass replaces the same reviewer's change request, on the same commit too. It never replaces another's.
+- Who requested changes has to pass the same commit or a later one. A pass of an earlier commit takes nothing back.
+  Where a force push has removed the order, only a pass of the head does.
+- Who passed an earlier commit need not read the head again, as long as one reviewer passes it.
+- Records without the line count as one reviewer for each person who posts them. Their change request on an earlier
+  commit gives way to any later review of the head.
+
+The name is taken at its word: whoever can write to the repository can post for any reviewer, as they can post a
+decision. Comments by anyone else are not read at all.
+
+A verdict that is not a record gives `decide`, whichever way it went: the gate does not try to tell a pass from a
+change request in prose. What counts is a line or heading that starts with the word `Verdict`, `Disposition` or
+`Decision`, with the value on that line or below it, as in `Verdict: PASS, I no longer request changes`. A sentence that
+mentions a verdict, or a line that goes on in lower case ("Decision makers"), is an ordinary comment, and so is a
+quote or a code block. An edited record is such a verdict too, even if it no longer looks like one, since others can
+edit a comment that still shows its author's name. It blocks until one of these:
+
+- a decision on the head
+- the comment is deleted; post what it said as a record first
+- each reviewer it names in a `**Reviewer:**` line posts a record of the same commit or a later one. Without a
+  `**Head:**` line that says its commit, that has to be the head.
+- when it names no reviewer, a review by anyone of a head that was pushed after it. Another review of the commit it
+  was written about does not settle it. The time is from GitHub's log of the branch, not the commit's own date.
+  Where that log cannot be read, this way out is closed.
 
 Every check on the head counts, two with one name included. Only rerunning a workflow's job replaces its result: a
 failure in an earlier run of the workflow stands until that run is rerun, or a commit is pushed. Of the results an

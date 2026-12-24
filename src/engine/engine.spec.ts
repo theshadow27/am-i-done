@@ -109,6 +109,27 @@ describe("loadRules", () => {
     expect((await loadRules(present.config)).rules.map((r) => r.id)).toEqual(["a"]);
   });
 
+  it("shows a rule the configured classes, and no other setting under [tests]", async () => {
+    const seen: string[][] = [];
+    const rule: Rule = {
+      id: "classes",
+      type: "check",
+      category: "conventions",
+      scold: "no",
+      guidance: ["fix"],
+      check(ctx) {
+        seen.push(Object.keys(ctx.testClasses));
+        return ctx.checked();
+      },
+    };
+    for (const classes of ["", '[tests.unit]\nfiles = ["src/**"]\n[tests.e2e]\nfiles = ["e2e/**"]\n']) {
+      const { root, config } = project({ "src/a.ts": "" }, `[tests]\nslow_file_ms = 3000\n${classes}`);
+      using _ = root;
+      await runEngine(config, { ...(await loadRules(config)), rules: [rule] }, { today: TODAY });
+    }
+    expect(seen).toEqual([[], ["unit", "e2e"]]);
+  });
+
   it("loads the project's rules, minus skipped ones, sorted by id", async () => {
     const { root, config } = project(
       {

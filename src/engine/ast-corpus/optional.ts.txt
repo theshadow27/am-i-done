@@ -1,0 +1,71 @@
+type Mapped0<T> = { [K in keyof T]: T[K] };
+type Mapped1<T> = { [K in keyof T as `x${K}`]: T[K] };
+type Mapped2<T> = { [K in keyof T]?: T[K] };
+type Mapped3<T> = { [K in keyof T as `x${K}`]?: T[K] };
+type Mapped4<T> = { [K in keyof T]+?: T[K] };
+type Mapped5<T> = { [K in keyof T as `x${K}`]+?: T[K] };
+type Mapped6<T> = { [K in keyof T]-?: T[K] };
+type Mapped7<T> = { [K in keyof T as `x${K}`]-?: T[K] };
+type Mapped8<T> = { readonly [K in keyof T]: T[K] };
+type Mapped9<T> = { readonly [K in keyof T as `x${K}`]: T[K] };
+type Mapped10<T> = { readonly [K in keyof T]?: T[K] };
+type Mapped11<T> = { readonly [K in keyof T as `x${K}`]?: T[K] };
+type Mapped12<T> = { readonly [K in keyof T]+?: T[K] };
+type Mapped13<T> = { readonly [K in keyof T as `x${K}`]+?: T[K] };
+type Mapped14<T> = { readonly [K in keyof T]-?: T[K] };
+type Mapped15<T> = { readonly [K in keyof T as `x${K}`]-?: T[K] };
+type Mapped16<T> = { +readonly [K in keyof T]: T[K] };
+type Mapped17<T> = { +readonly [K in keyof T as `x${K}`]: T[K] };
+type Mapped18<T> = { +readonly [K in keyof T]?: T[K] };
+type Mapped19<T> = { +readonly [K in keyof T as `x${K}`]?: T[K] };
+type Mapped20<T> = { +readonly [K in keyof T]+?: T[K] };
+type Mapped21<T> = { +readonly [K in keyof T as `x${K}`]+?: T[K] };
+type Mapped22<T> = { +readonly [K in keyof T]-?: T[K] };
+type Mapped23<T> = { +readonly [K in keyof T as `x${K}`]-?: T[K] };
+type Mapped24<T> = { -readonly [K in keyof T]: T[K] };
+type Mapped25<T> = { -readonly [K in keyof T as `x${K}`]: T[K] };
+type Mapped26<T> = { -readonly [K in keyof T]?: T[K] };
+type Mapped27<T> = { -readonly [K in keyof T as `x${K}`]?: T[K] };
+type Mapped28<T> = { -readonly [K in keyof T]+?: T[K] };
+type Mapped29<T> = { -readonly [K in keyof T as `x${K}`]+?: T[K] };
+type Mapped30<T> = { -readonly [K in keyof T]-?: T[K] };
+type Mapped31<T> = { -readonly [K in keyof T as `x${K}`]-?: T[K] };
+type Untyped<T> = { [K in keyof T] };
+type UntypedReadonly<T> = { readonly [K in keyof T]? };
+type Nested<T> = { [K in keyof T]: { -readonly [L in keyof T[K]]-?: T[K][L] } };
+function assertsOnly(a): asserts a {}
+function assertsType(a): asserts a is string {}
+function isType(a): a is string { return true; }
+type Asserts = (this: X) => asserts this;
+interface Predicates { m(a): asserts a; n(): asserts this; o(): this is X }
+abstract class Predicate { abstract m(a): asserts a; n(a): asserts a {} }
+tag`\u`;
+tag`\u${x}ok${y}\xg`;
+abstract class Members {
+  accessor a;
+  static accessor b: number = 1;
+  abstract accessor c;
+  abstract accessor d: number;
+  abstract e;
+  abstract readonly f?: number;
+  g;
+  h!: number;
+  [key: string]: unknown;
+  static readonly [key: number]: unknown;
+  constructor(readonly i, override j?: X, public k = 1) {}
+  m?(): void;
+  static { }
+}
+interface Signatures { a; readonly b?; (); new (); m(); get n(); set n(v) }
+type Constructors = [new () => X, abstract new <T>(a?: T) => T];
+type Imports = [import("a"), import("a").b, import("a").b<C>, typeof import("a"), typeof a.b, typeof a.b<c>];
+type Parameters<A, B extends A, C = B, D extends A = B> = A;
+declare let a, b: number;
+declare function bodiless<T>(a?, ...b);
+export * from "./f";
+export * as g from "./g";
+import defer * as later from "./h";
+import("a");
+import("a", b);
+new A;
+for (;;) { break; }

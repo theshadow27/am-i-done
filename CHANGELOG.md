@@ -5,6 +5,8 @@ behaviour.
 
 ## Unreleased
 
+- A spec file that takes longer than 8 s is named in a warning, on by default. `[tests] slow_file_ms` in done.toml
+  sets the time and 0 turns it off; each test class has its own. Not in CI, nor on an overloaded machine.
 - New agent skill `am-i-done-doctor`: it reviews how a repository decides that work is finished, and
   recommends what is worth adopting. `init --skill` installs it. The bootstrap guide has a new section
   on checking an existing setup by hand.
@@ -18,6 +20,9 @@ behaviour.
 - New command `am-i-done review-status <pr>`: whether a pull request may merge. It needs a passing review of
   the head, the checks in `[review] checks`, no open threads and an up-to-date branch. A review recorded as
   `NO_VERDICT`, because the reviewer failed, allows nothing and is not a change request.
+- `review-status` counts each reviewer's last review: a record can say `**Reviewer:** <name>`, and one reviewer's
+  pass no longer covers another's change request, nor does a pass of an earlier commit. A verdict that is not a
+  record (`Verdict: ...` in a comment written by hand) is no longer passed over: it blocks until it is settled.
 - `init --review-gate` installs a workflow that sets the verdict as the `review-status` commit status, for
   pull requests into the default branch. It does without `pull_request_target`, which GitHub blocks in public
   repositories.
@@ -69,6 +74,9 @@ behaviour.
 - New stage option `indexFile`: the index a git hook's commit is made from. A stage of your own that reads the
   index before a commit has the same mistake until it uses it.
 - Fixed: a local run could say "this exact state passed" when only what is staged had changed, not the files.
+- A rule sees the same tree from both parsers in three more places. With oxc, a mapped type without `readonly` had
+  `readonly: null` where TypeScript leaves it out, and `asserts x` and a template with an invalid escape had
+  no value where TypeScript has `null` (`typeAnnotation`, `cooked`).
 - New sample stage `conflict-markers`: fails when a merge conflict marker is left in any tracked text file, such as
   Markdown, YAML or a lockfile. It finds one that a formatter has indented, put in a quote or spaced out, which
   `git diff --check` does not.

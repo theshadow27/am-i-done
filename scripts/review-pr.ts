@@ -483,7 +483,13 @@ export function formatReport(result: ReviewResult): string {
   const lines = [
     `# Unshared-priors review of #${pr.number}`,
     "",
-    ...reviewHeader(disposition, headSha, pr.baseRefName, reviewers.flatMap((reviewer) => reviewer.material).length),
+    ...reviewHeader(
+      disposition,
+      headSha,
+      pr.baseRefName,
+      reviewers.flatMap((reviewer) => reviewer.material).length,
+      reviewers.map((reviewer) => reviewer.id),
+    ),
     `**PR:** ${safeReportText(pr.title)} (${safeReportText(pr.url)})`,
     "",
     "## Reviewers",

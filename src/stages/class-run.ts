@@ -2,6 +2,7 @@ import { join } from "node:path";
 
 import { bunfigTest } from "../bunfig-test.js";
 import { type Config, loadConfig } from "../config.js";
+import { slowFileBudget, withSlowFiles } from "../slow-files.js";
 import { assignSpecs, type ClassConfig, configuredClasses, type TestClass } from "../test-classes.js";
 import type { StageOptions, StageResult } from "../types.js";
 import { bunTestAndLeftovers, cachedRun, cacheOff, checkCount, noteCacheOff, SETTLE_MS } from "./bun-test.js";
@@ -40,10 +41,12 @@ export async function runClass(id: TestClass, options: StageOptions): Promise<St
     ...options.args,
   ];
   const classOptions = { ...options, args, env: { ...options.env, ...strict?.env } };
-  const run = async (paths: readonly string[]) => {
-    const { result, survivors } = await bunTestAndLeftovers(classOptions, paths, SETTLE_MS);
+  const runTimed = async (timed: StageOptions, paths: readonly string[]) => {
+    const { result, survivors } = await bunTestAndLeftovers(timed, paths, SETTLE_MS);
     return withLeftovers(id, checkCount(explainCoverage(id, result, coverage), paths), survivors);
   };
+  const budget = slowFileBudget(config.tests, id);
+  const run = (paths: readonly string[]) => withSlowFiles(budget, classOptions, (timed) => runTimed(timed, paths), id);
   const off = classCacheOff(id, config, options);
   const result =
     off === undefined
