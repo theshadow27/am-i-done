@@ -12,7 +12,7 @@ import type { Stage } from "am-i-done";
  * in the other: one of them has to reach every function of a file by itself.
  */
 const CLASSES = ["unit", "integration"];
-const SOURCES = new Bun.Glob("{bin,samples,scripts,src,templates}/**/*.ts");
+const SOURCES = new Bun.Glob("{bin,samples,scripts,skills,src,templates}/**/*.ts");
 
 /** Source files that run only in a process of their own, whose coverage nothing measures. */
 const UNMEASURED = [

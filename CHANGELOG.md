@@ -5,6 +5,9 @@ behaviour.
 
 ## Unreleased
 
+- `skills/zero-backlog` in the repository: a skill that sets up another repository the way this one works, and
+  takes its backlog to zero. It is not in the npm package.
+
 ## 0.13.2 - 2026-12-23
 
 - The summary of a failed `rules` stage names what is wrong with a rule itself, such as a missing fixture. It had
