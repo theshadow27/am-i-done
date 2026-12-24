@@ -5,6 +5,12 @@ behaviour.
 
 ## Unreleased
 
+- Fixed: `bun check` failed inside this package (`no exported member 'Node'`) in a project that declares
+  TypeScript 7. It passes with `skipLibCheck`, which `bun init` sets.
+- Fixed: a rule with `ast: true` stopped the run where TypeScript 7 is installed above the project, as in a
+  workspace. It parses with oxc there too. TypeScript 7 cannot be the parser, and `[rules] parser = "typescript"`
+  now says so. The peer range for `typescript` is `>=5.0.0 <6.1.0`, what the parser can use.
+
 ## 0.13.0 - 2026-12-23
 
 Update if you run the gate locally: 0.12.1 and before could say "this exact state passed" after a change it had

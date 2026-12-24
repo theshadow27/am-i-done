@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import type { TSESTree } from "@typescript-eslint/types";
-import type { Node as TsNode } from "typescript";
+import type { TSNode } from "@typescript-eslint/typescript-estree";
 
 /**
  * A syntax tree for rules, the same whichever parser made it.
@@ -29,7 +29,7 @@ export type Raw =
   | {
       parser: "typescript";
       /** The TypeScript compiler node a tree node came from. */
-      tsNode(node: TSESTree.Node): TsNode | undefined;
+      tsNode(node: TSESTree.Node): TSNode | undefined;
     }
   | {
       parser: "oxc";
@@ -188,15 +188,26 @@ export function projectHasTypescript(root: string): boolean {
   }
 }
 
+/** With TypeScript 7 installed, what loading throws is a property missing from `undefined`. */
+export function noTypescriptParser(cause: unknown): never {
+  throw new Error(
+    `[rules] parser = "typescript" did not load (${String(cause)}). TypeScript 7 cannot be used for it, having no JS API: ` +
+      "delete the setting to parse with oxc, or install TypeScript 5.9",
+    { cause },
+  );
+}
+
 /** Load `parser`'s module. Parsing is synchronous after this, so a rule's check can stay synchronous. */
 export async function loadParser(parser: Parser): Promise<void> {
-  if (parser === "typescript") estree ??= await import("@typescript-eslint/typescript-estree");
+  if (parser === "typescript")
+    estree ??= await import("@typescript-eslint/typescript-estree").catch(noTypescriptParser);
   else oxc ??= await import("oxc-parser");
 }
 
 /**
- * The major version of the `typescript` installed in `root`, if any. TypeScript 7 is the native
- * compiler, with no JS API for typescript-estree to drive.
+ * The major version of the `typescript` installed for `root`, if any: in its node_modules, or in one
+ * above it, where a workspace may keep it. TypeScript 7 is the native compiler, with no JS API for
+ * typescript-estree to drive.
  */
 export function installedTypescriptMajor(root: string): number | undefined {
   try {
@@ -205,7 +216,8 @@ export function installedTypescriptMajor(root: string): number | undefined {
     };
     return typeof version === "string" ? Number.parseInt(version, 10) : undefined;
   } catch {
-    return undefined;
+    const above = dirname(root); // not here, so look where Node would look next
+    return above === root ? undefined : installedTypescriptMajor(above);
   }
 }
 
