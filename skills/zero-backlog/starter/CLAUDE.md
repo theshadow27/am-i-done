@@ -5,9 +5,10 @@
 ## Done means
 
 `bun run am-i-done` passes: before you say work is finished, and before every commit. CI adds the integration
-specs and `fail-first`, which reports tests that pass without the change. `CI=true bun run am-i-done` runs all of
-that here: do it before you push. A spec that starts a process, itself or through what it tests, is integration:
-name it `x.int.spec.ts`. The hooks run once someone has run `git config core.hooksPath .githooks` in the clone.
+specs and `fail-first`, which reports tests that pass without the change, once `done.toml` turns them on.
+`CI=true bun run am-i-done` runs all of that here: do it before you push. A spec that starts a process, itself or
+through what it tests, is integration: name it `x.int.spec.ts`. The hooks run once someone has run
+`git config core.hooksPath .githooks` in the clone.
 
 Never loosen the gate to get past it: no skip, exclusion, raised limit or suppression whose reason would not
 convince a reviewer. If a rule is wrong, say so and change the rule, with a fixture.

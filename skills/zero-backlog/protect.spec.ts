@@ -87,7 +87,9 @@ it("says what is missing, and sends nothing", async () => {
   const bare = github(undefined);
   const none = await run(["example/repo"], bare.gh);
   expect(none.code).toBe(1);
-  expect(none.text.split("\n  - ")).toHaveLength(7);
+  expect(none.text.split("\n  - ")).toHaveLength(9);
+  expect(none.text).toContain("force pushes are allowed");
+  expect(none.text).toContain("the branch can be deleted");
   const some = await run(["example/repo"], github(older).gh);
   expect(some.text).toContain("`gate`, from GitHub Actions, is not required");
   expect(some.text).not.toContain("admins");
@@ -125,7 +127,7 @@ it("keeps what was required, and saves it in the form GitHub takes back", async 
   const save = join(dir.path, "before.json");
   const { gh, sent } = github(older);
   const { text } = await run(["example/repo", "--apply", "--save", save], gh);
-  expect(text).toContain(`gh api -X PUT repos/example/repo/branches/trunk/protection --input ${save}`);
+  expect(text).toContain(`gh api -X PUT repos/example/repo/branches/trunk/protection --input "${save}"`);
   const kept = {
     required_approving_review_count: 2,
     dismissal_restrictions: { users: ["someone"], teams: ["team"], apps: ["app"] },

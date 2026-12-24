@@ -73,14 +73,15 @@ const protection = z.object({
 });
 export type Protection = z.infer<typeof protection>;
 
+/** A branch without protection. Anyone who can push can force push to it and delete it. */
 const NONE: Protection = {
   required_status_checks: null,
   required_pull_request_reviews: null,
   restrictions: null,
   enforce_admins: false,
   required_linear_history: false,
-  allow_force_pushes: false,
-  allow_deletions: false,
+  allow_force_pushes: true,
+  allow_deletions: true,
   block_creations: false,
   required_conversation_resolution: false,
   lock_branch: false,
@@ -166,7 +167,7 @@ export async function protect(argv: string[], io: Pick<Io, "console">, gh: Gh): 
   ]);
   if (passed.trim() !== "true") throw new Error(`\`gate\` has not passed on ${branch}`);
 
-  const undo = before ? `gh api -X PUT ${path} --input ${save}` : `gh api -X DELETE ${path}`;
+  const undo = before ? `gh api -X PUT ${path} --input "${save}"` : `gh api -X DELETE ${path}`;
   writeFileSync(save, `${JSON.stringify(before ?? { protected: false, undo }, null, 2)}\n`);
   io.console.info(`saved the settings from before. To go back to them:\n  ${undo}`);
   {

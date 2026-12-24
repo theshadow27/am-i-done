@@ -59,8 +59,8 @@ is the guide: run the rules first, and leave out the files it already has. Then 
   a change is reviewed against that list.
 
 Write the first real module with its spec, then run `bun run am-i-done` until it passes. See it fail before you
-trust it: a type error, a unit spec that starts a process, a `TODO` without an issue. Commit, and push `main`.
-Creating the GitHub repository needs the owner's yes.
+trust it: a type error, a unit spec that starts a process, a `TODO` without an issue. Commit. Creating the GitHub
+repository needs the owner's yes; then push `main`.
 
 The first pull request turns on `[stages.fail-first]` in `done.toml`, which could not run before `main` was there.
 The class `[tests.integration]` comes with the first spec that starts a process. To hold both classes to full
