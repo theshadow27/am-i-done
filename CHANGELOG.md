@@ -74,6 +74,9 @@ behaviour.
 - New stage option `indexFile`: the index a git hook's commit is made from. A stage of your own that reads the
   index before a commit has the same mistake until it uses it.
 - Fixed: a local run could say "this exact state passed" when only what is staged had changed, not the files.
+- A rule sees the same tree from both parsers in three more places. With oxc, a mapped type without `readonly` had
+  `readonly: null` where TypeScript leaves it out, and `asserts x` and a template with an invalid escape had
+  no value where TypeScript has `null` (`typeAnnotation`, `cooked`).
 - New sample stage `conflict-markers`: fails when a merge conflict marker is left in any tracked text file, such as
   Markdown, YAML or a lockfile. It finds one that a formatter has indented, put in a quote or spaced out, which
   `git diff --check` does not.
