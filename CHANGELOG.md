@@ -8,6 +8,8 @@ behaviour.
 - New agent skill `am-i-done-doctor`: it reviews how a repository decides that work is finished, and
   recommends what is worth adopting. `init --skill` installs it. The bootstrap guide has a new section
   on checking an existing setup by hand.
+- `am-i-done --list` marks a stage that does not run in CI, or runs only there (`skipped in ci`,
+  `skipped in sh, ai`).
 - New opt-in stage `fail-first`: reports a test the change adds that already passes on the base ref.
   Turn it on with `[stages.fail-first] enabled = true`. In CI it needs the history: set
   `fetch-depth: 0` on `actions/checkout`. Until it is on, `pre-push` and `ci` runs list it as left out.
@@ -67,6 +69,9 @@ behaviour.
 - New stage option `indexFile`: the index a git hook's commit is made from. A stage of your own that reads the
   index before a commit has the same mistake until it uses it.
 - Fixed: a local run could say "this exact state passed" when only what is staged had changed, not the files.
+- New sample stage `conflict-markers`: fails when a merge conflict marker is left in any tracked text file, such as
+  Markdown, YAML or a lockfile. It finds one that a formatter has indented, put in a quote or spaced out, which
+  `git diff --check` does not.
 - With test classes, the stages for `integration` and `e2e` load `am-i-done/tmp/preload` strictly, hold their
   specs to `no-raw-temp` whatever `[rules]` says, and fail on a process still running after `bun test` exits.
   `unit` warns of such a process.
