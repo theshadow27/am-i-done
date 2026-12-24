@@ -74,7 +74,9 @@ export async function planStages(
   const builtins = builtinModules.map((m) => {
     const modes = config.stages.modes[m.value.id];
     const own = modes === undefined ? m.value : { ...m.value, modes };
-    const stage = classes.has(own.id) ? withTimeout(own, config.tests[own.id as TestClass] as ClassConfig) : own;
+    const stage = classes.has(own.id)
+      ? withTimeout(own, config.tests[own.id as TestClass] as ClassConfig)
+      : afterClasses(own, classes);
     modules.set(stage, m.path);
     return stage;
   });
@@ -141,6 +143,10 @@ async function builtinStages(builtinDir: string, classes: ReadonlySet<string>) {
   const perClass = await loadModules([CLASS_DIR], "stage", stageSchema, CLASS_DIR);
   return [...builtins.filter((m) => m.value.id !== "test"), ...perClass.filter((m) => classes.has(m.value.id))];
 }
+
+/** A built-in that waits for `test` waits for the classes too, also where a project stage has that name. */
+const afterClasses = (stage: Stage, classes: ReadonlySet<string>): Stage =>
+  stage.after?.includes("test") ? { ...stage, after: [...stage.after, ...classes] } : stage;
 
 /** `stage` under its class's limit; 0 is no limit, as everywhere in done.toml. */
 const withTimeout = (stage: Stage, { timeout_seconds }: ClassConfig): Stage => ({
