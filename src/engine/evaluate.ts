@@ -64,15 +64,19 @@ function suppressionRule(rule: Rule, problem: SuppressionProblem): CheckRule {
   return made;
 }
 
-/** What every rule in a run shares: the files, and each file's tree and the graph, made once. */
+/** What every rule in a run shares: the files, the graph, and the tree of each file until it is released. */
 export interface Workspace {
   readonly root: string;
   readonly files: ReadonlyMap<string, FileMeta>;
   readonly requireIssue: boolean;
   readonly testClasses: TestClasses;
   ast(file: FileMeta): Ast;
+  /** The tree of a file other than the one in hand. Kept to the end, since the next file may ask for it too. */
+  followed(file: FileMeta): Ast;
   graph(): ImportGraph;
   suppressions(file: FileMeta): readonly Suppression[];
+  /** Every rule has seen `file`: let go of its suppressions, and of its tree unless a rule followed an import to it. */
+  release(file: FileMeta): void;
 }
 
 /** A workspace over `files`. `parser` must already be loaded (`loadParser`) when any rule needs trees. */
@@ -87,19 +91,24 @@ export function workspace(
   }: { requireIssue: boolean; parser?: Parser; build?: () => ImportGraph; testClasses?: TestClasses },
 ): Workspace {
   const trees = new Map<string, Ast>();
+  const kept = new Set<string>();
   const suppressed = new Map<string, Suppression[]>();
   let graph: ImportGraph | undefined;
+  const ast = (file: FileMeta): Ast => {
+    if (parser === undefined) throw new Error("no parser was loaded: a rule that calls ctx.ast() must set `ast: true`");
+    const tree = trees.get(file.relativePath) ?? parseLoaded(file.relativePath, file.content, parser);
+    trees.set(file.relativePath, tree);
+    return tree;
+  };
   return {
     root,
     files,
     requireIssue,
     testClasses: classesOnly(testClasses),
-    ast(file) {
-      if (parser === undefined)
-        throw new Error("no parser was loaded: a rule that calls ctx.ast() must set `ast: true`");
-      const tree = trees.get(file.relativePath) ?? parseLoaded(file.relativePath, file.content, parser);
-      trees.set(file.relativePath, tree);
-      return tree;
+    ast,
+    followed(file) {
+      kept.add(file.relativePath);
+      return ast(file);
     },
     graph: () => {
       graph ??= build === undefined ? buildGraph(root, files) : build();
@@ -109,6 +118,10 @@ export function workspace(
       const found = suppressed.get(file.relativePath) ?? suppressions(file.content, file.ext, { requireIssue });
       suppressed.set(file.relativePath, found);
       return found;
+    },
+    release(file) {
+      suppressed.delete(file.relativePath);
+      if (!kept.has(file.relativePath)) trees.delete(file.relativePath);
     },
   };
 }
@@ -144,7 +157,7 @@ export function evaluate(rule: Rule, file: FileMeta, ws: Workspace): Evaluation 
       if (path === undefined) return ws.ast(file);
       const other = ws.files.get(path);
       if (other === undefined) throw new Error(`ctx.ast("${path}"): not a loaded file`);
-      return ws.ast(other);
+      return other === file ? ws.ast(file) : ws.followed(other);
     },
     graph: () => ws.graph(),
     testClasses: ws.testClasses,

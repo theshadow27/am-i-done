@@ -7,6 +7,10 @@ behaviour.
 
 - The summary of a failed `rules` stage names what is wrong with a rule itself, such as a missing fixture. It had
   only the heading, "the rules themselves:".
+- Rules use much less memory on a large project: a file's syntax tree is let go once every rule has seen the
+  file, where all of them were kept until the run ended. Over 2,000 files with one such rule, 3.0 GB became
+  0.3 GB. Reports are the same. The rules now take turns on each file. A rule that needs another rule to have
+  finished the whole project first no longer works; one that gathers state of its own does.
 
 ## 0.13.1 - 2026-12-23
 

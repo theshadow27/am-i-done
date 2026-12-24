@@ -5,13 +5,13 @@ import { join } from "node:path";
 import { parseConfig } from "../config.js";
 import { PLAIN } from "../log.js";
 import { tmpDir } from "../tmp.js";
-import { loadParser, type Parser } from "./ast.js";
+import { type Ast, loadParser, type Parser } from "./ast.js";
 import { BUILTIN_RULES, liveness, loadRules, runEngine } from "./engine.js";
 import { importScans, resetImportScans } from "./files.js";
 import { checkFixtures, loadFixtures } from "./fixtures.js";
 import { graphCacheStats, resetGraphCacheStats } from "./graph-cache.js";
 import { formatCatalog, formatResult, SHOWN_PER_RULE } from "./report.js";
-import type { Rule } from "./rule.js";
+import type { CheckRule, Rule } from "./rule.js";
 
 const TODAY = "2026-06-15";
 const RULE = (id: string, extra = "") =>
@@ -420,6 +420,40 @@ describe("rules that use the tree and the graph", () => {
     const result = await runEngine(config, await loadRules(config), { today: TODAY });
     expect(result.violations.map((v) => `${v.file}:${v.line}`)).toEqual(["src/a.ts:2"]);
     expect(result.problems).toEqual([]);
+  });
+
+  it("parses a file once for every rule and lets its tree go before the next file, reporting by rule", async () => {
+    const paths = ["src/a.ts", "src/b.ts", "src/c.ts"];
+    const { root, config } = project(Object.fromEntries(paths.map((path) => [path, "export {};\n"])));
+    using _ = root;
+    const trees = new Map<string, Set<Ast>>();
+    const again = new Map<string, Set<Ast>>();
+    const add = (to: Map<string, Set<Ast>>, path: string, tree: Ast) =>
+      to.set(path, (to.get(path) ?? new Set()).add(tree));
+    const rule = (id: string, look: (ctx: Parameters<CheckRule["check"]>[0]) => void): Rule => ({
+      ...{ id, type: "check", category: "conventions", ast: true, scold: "s", guidance: ["g"] },
+      check(ctx) {
+        add(trees, ctx.file.relativePath, ctx.ast());
+        look(ctx);
+        ctx.violated(1, 1, id);
+        return ctx.checked();
+      },
+    });
+    // A tree still held is what asking for an earlier file by path would give back.
+    const looksBack = rule("b", (ctx) => {
+      for (const path of paths.slice(0, paths.indexOf(ctx.file.relativePath))) add(again, path, ctx.ast(path));
+    });
+    const rules = [rule("a", () => {}), looksBack];
+    const set = { rules, dirs: [], known: new Set(["a", "b"]), builtin: new Set<string>(), failed: [] };
+    const { violations } = await runEngine(config, set, { today: TODAY });
+    expect(paths.map((path) => trees.get(path)?.size)).toEqual([1, 1, 1]);
+    const held = paths.filter((path) => [...(again.get(path) ?? [])].some((tree) => trees.get(path)?.has(tree)));
+    expect(held).toEqual([]);
+    // Asked for by path from two files, and parsed for that once.
+    expect(again.get("src/a.ts")?.size).toBe(1);
+    expect(violations.map((v) => `${v.rule.id} ${v.file}`)).toEqual(
+      ["a", "b"].flatMap((id) => paths.map((path) => `${id} ${path}`)),
+    );
   });
 
   it("reports an import cycle once, at the import in its first file", async () => {

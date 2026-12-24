@@ -413,7 +413,8 @@ compile.
 import or a re-export), in
 [TSESTree](https://typescript-eslint.io/packages/typescript-estree/) form (the ESTree dialect
 typescript-eslint defines), with `range`, `loc` and `parent` on every node and the comments on the
-program. It is parsed once per file and shared by every rule. The parser is TypeScript (through
+program. It is parsed once per file and shared by every rule. A run is one pass over the files: every rule sees a file, then its
+tree is let go. A tree asked for by path is kept until the run ends, so follow only the imports a rule needs. The parser is TypeScript (through
 typescript-estree) when the project's package.json declares `typescript` and the version
 installed is before 7, which has no API for it, else [oxc](https://oxc.rs), which ships with this package; `[rules] parser` picks one. A spec holds the two to the same tree over a
 syntax corpus and this package's own source, so a rule cannot tell which ran. `ctx.ast().raw` is the
