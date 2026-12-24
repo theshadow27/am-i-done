@@ -72,7 +72,11 @@ export type TestClasses = Pick<TestsConfig, TestClass>;
 export type ClassConfig = NonNullable<TestsConfig[TestClass]>;
 
 /** The classes done.toml configures, in the order they run. */
-export const configuredClasses = (tests: TestsConfig): TestClass[] => TEST_CLASSES.filter((c) => tests[c]);
+export const configuredClasses = (tests: TestClasses): TestClass[] => TEST_CLASSES.filter((c) => tests[c]);
+
+/** `[tests]` as a rule sees it: one that goes over the entries must meet classes only. */
+export const classesOnly = (tests: TestClasses): TestClasses =>
+  Object.fromEntries(configuredClasses(tests).map((c) => [c, tests[c]]));
 
 const claims = (config: ClassConfig, path: string): boolean =>
   matchesAny(config.files, path) && !matchesAny(config.exclude, path);

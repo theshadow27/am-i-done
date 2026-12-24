@@ -1,4 +1,4 @@
-import type { TestClass, TestClasses } from "../test-classes.js";
+import { classesOnly, type TestClass, type TestClasses } from "../test-classes.js";
 import { type Ast, parseLoaded, type Parser } from "./ast.js";
 import { buildGraph, type ImportGraph } from "./graph.js";
 import { jsxIn, maskComments, maskNonCode, maskNonComments } from "./mask.js";
@@ -93,7 +93,7 @@ export function workspace(
     root,
     files,
     requireIssue,
-    testClasses,
+    testClasses: classesOnly(testClasses),
     ast(file) {
       if (parser === undefined)
         throw new Error("no parser was loaded: a rule that calls ctx.ast() must set `ast: true`");
