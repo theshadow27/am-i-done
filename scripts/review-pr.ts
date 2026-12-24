@@ -246,7 +246,7 @@ export function linkedIssues(title: string, body: string, closing: unknown): Lin
 }
 
 /** Files that decide what is checked: a change there can make the gate pass more, by mistake or on purpose. */
-const GATE = /[\s/](?:rules\/|workflows\/|src\/review\/|done\.toml\b|scripts\/review-pr\.ts\b)/;
+const GATE = /[\s/](?:rules\/|stages\/|workflows\/|src\/(?:review|engine)\/|done\.toml\b|scripts\/review-pr\.ts\b)/;
 export const touchesGate = (diff: string): boolean =>
   (diff.match(/^diff --git .*$/gm) ?? []).some((line) => GATE.test(line));
 

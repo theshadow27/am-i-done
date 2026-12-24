@@ -282,6 +282,8 @@ describe("assemblePrompt", () => {
     "done.toml",
     "templates/done.toml",
     "src/review/record.ts",
+    "src/engine/suppress.ts",
+    "scripts/stages/coverage.stage.ts",
     ".github/workflows/ci.yml",
     "scripts/review-pr.ts",
   ])("asks how a change to %s could game the gate", (path) => {
