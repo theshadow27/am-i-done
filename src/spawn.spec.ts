@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { endAll, endGroups, liveGroups, spawnCaptured } from "./spawn.js";
+import { endAll, endGroups, groupMembers, liveGroups, processes, spawnCaptured } from "./spawn.js";
 import { processGone } from "./testing.js";
 import { tmpDir } from "./tmp.js";
 
@@ -134,5 +134,62 @@ await Bun.sleep(30_000);`,
     await gate.exited;
     await until(() => !groupAlive(pid));
     expect(groupAlive(pid)).toBe(false);
+  });
+});
+
+describe("settleMs", () => {
+  it("waits for a group that is on its way out, and names one that is not", async () => {
+    const settled = await spawnCaptured(["sh", "-c", "sleep 0.1 &"], { ...opts, settleMs: 5000 });
+    expect(settled).toMatchObject({ leftovers: false });
+    expect(settled.survivors).toBeUndefined();
+    const left = await spawnCaptured(["sh", "-c", "sleep 32 &"], { ...opts, settleMs: 50 });
+    expect(left.leftovers).toBe(true);
+    expect(left.survivors).toEqual([expect.stringMatching(/^\d+ sleep 32$/)]);
+  });
+});
+
+describe("processes", () => {
+  it("reads /proc where there is one, passing over a process that has just gone", () => {
+    using dir = tmpDir("proc-");
+    const add = (pid: string, stat: string, cmdline: string) => {
+      mkdirSync(dir.join(pid));
+      writeFileSync(dir.join(pid, "stat"), stat);
+      writeFileSync(dir.join(pid, "cmdline"), cmdline);
+    };
+    add("self", "", "");
+    add("11", "11 (a (b) c) S 1 10 10 0 -1", "sleep\u000030\u0000");
+    add("12", "12 (defunct) Z 1 10 10 0 -1", "");
+    mkdirSync(dir.join("13"));
+    expect(processes(dir.path)?.sort((a, b) => a.pid - b.pid)).toEqual([
+      { pid: 11, group: 10, zombie: false, command: "sleep 30" },
+      { pid: 12, group: 10, zombie: true, command: "defunct" },
+    ]);
+  });
+
+  it("asks ps where there is not, and says nothing when that fails too", () => {
+    using dir = tmpDir("no-proc-");
+    const ps = dir.join("ps");
+    writeFileSync(ps, "#!/bin/sh\necho '  11  10 Ss   sleep 30'\necho '  12  10 Z+   (sleep)'\n", { mode: 0o755 });
+    expect(processes(dir.path, ps)).toEqual([
+      { pid: 11, group: 10, zombie: false, command: "sleep 30" },
+      { pid: 12, group: 10, zombie: true, command: "(sleep)" },
+    ]);
+    expect(processes(dir.path, "no-such-ps")).toBeUndefined();
+    expect(processes(dir.path, "false")).toBeUndefined();
+  });
+});
+
+describe("groupMembers", () => {
+  it("names the live processes of one group", () => {
+    const command = "x".repeat(200);
+    const all = [
+      { pid: 11, group: 10, zombie: false, command: "sleep 30" },
+      { pid: 12, group: 10, zombie: true, command: "(sleep)" },
+      { pid: 13, group: 100, zombie: false, command: "sleep 30" },
+      { pid: 14, group: 10, zombie: false, command },
+    ];
+    expect(groupMembers(10, all)).toEqual(["11 sleep 30", `14 ${command.slice(0, 119)}…`]);
+    expect(groupMembers(1, all)).toEqual([]);
+    expect(groupMembers(10, undefined)).toBeUndefined();
   });
 });

@@ -246,12 +246,26 @@ describe("test classes", () => {
     // A project's own test stage is what the name means where there is one.
     const own = { ...named, "test.stage.ts": stageFile("test", ', phase: "test"') };
     expect(await edges(own, "ci")).toEqual({ after: ["test"], before: ["test"] });
-    const { plan } = await planned(`${CLASSES}[stages.fail-first]\nenabled = true\n`, "ci");
-    const last = plan.at(-1);
-    expect(last?.stage.id).toBe("fail-first");
-    expect(last?.deps.map((i) => plan[i]?.stage.id)).toEqual(["rules", ...every]);
+    // fail-first judges the classes' specs, so it waits for them beside a project's own test stage too.
+    for (const [files, tests] of [
+      [{}, every],
+      [{ "test.stage.ts": own["test.stage.ts"] }, ["test", ...every]],
+    ] as const) {
+      const { plan } = await planned(`${CLASSES}[stages.fail-first]\nenabled = true\n`, "ci", undefined, files);
+      const last = plan.at(-1);
+      expect(last?.stage.id).toBe("fail-first");
+      expect(last?.deps.map((i) => plan[i]?.stage.id)).toEqual(["rules", ...tests]);
+    }
     const typo = { "x.stage.ts": stageFile("x", ', phase: "test", after: ["tset"]') };
     await expect(edges(typo, "ci")).rejects.toThrow('stage "x" names unknown stage "tset"');
+  });
+
+  it("keep their order when a project stage in place of one names test", async () => {
+    const own = {
+      "integration.stage.ts": stageFile("integration", ', phase: "test", after: ["test"]'),
+      "unit.stage.ts": stageFile("unit", ', phase: "test", before: ["test"]'),
+    };
+    expect((await planned(CLASSES, "ci", undefined, own)).ids).toEqual(["unit", "integration", "e2e"]);
   });
 
   it("give way to a project stage with the class's id", async () => {

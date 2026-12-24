@@ -10,7 +10,7 @@ import { amIDone, type CliProcess, type Io, listPlan, runCli, select, stripEnv, 
 import { doingItWrong } from "./doing-it-wrong.js";
 import { init, SCRIPTS, SKILL, TEMPLATES } from "./init.js";
 
-const STAGE = (id: string, command: string, extra = "") =>
+const STAGE = (id: string, command: string | string[], extra = "") =>
   `export default { id: "${id}", description: "${id} stage", command: ${JSON.stringify(command)}${extra} };\n`;
 
 /** A project with no built-ins, two local stages and one local rule. */
@@ -503,6 +503,44 @@ describe("am-i-done's local skip", () => {
     const ci = io(dir.path, { CI: "true" });
     await amIDone([], ci);
     expect(ci.console.text()).not.toContain("exact state passed");
+  });
+
+  it.each([
+    ["changed", ["packages/app/src/a.ts", "packages/lib/b.ts", "bun.lock", "packages/app/src/two words é.ts"]],
+    ["untracked", ["packages/app/src/new ü.ts", "packages/lib/new.ts", "nested/src/a.ts"]],
+  ])("sees every edit to %s files of the repository from a project below its top", async (kind, edited) => {
+    using dir = project();
+    const root = join(dir.path, "packages/app");
+    const put = (path: string, text: string) => {
+      mkdirSync(join(dir.path, path, ".."), { recursive: true });
+      writeFileSync(join(dir.path, path), text);
+    };
+    const git = (...args: string[]) =>
+      Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: dir.path });
+    put(
+      "packages/app/done.toml",
+      '[run]\nrerun = "off"\n' + "[stages]\nrecommended = false\n[rules]\nrecommended = false\n",
+    );
+    put("packages/app/scripts/stages/only.stage.ts", STAGE("only", ["sh", "-c", "! grep -rq 'BA[D]' ../.."]));
+    if (kind === "changed") for (const path of edited) put(path, "committed");
+    git("init", "-q");
+    git("add", ".");
+    git("commit", "-qm", "all");
+    git("init", "-q", "nested"); // A repository of its own, which this one lists as `nested/`.
+    const gate = async () => {
+      const run = io(root);
+      const code = await amIDone([], run);
+      return run.console.text().includes("exact state passed") ? "skipped" : code;
+    };
+    // The first edit makes each a changed file; the second changes nothing git status prints.
+    for (const path of edited) put(path, "good");
+    expect([await gate(), await gate()]).toEqual([0, "skipped"]);
+    for (const path of edited) {
+      put(path, "BAD");
+      expect([path, await gate()]).toEqual([path, 1]);
+      put(path, "good");
+    }
+    expect(await gate()).toBe("skipped");
   });
 
   it("does not record a pass whose stages changed the tree", async () => {

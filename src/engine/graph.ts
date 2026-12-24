@@ -55,15 +55,8 @@ export interface ResolvedImport {
   specifier: string;
 }
 
-/**
- * Each file's resolved imports. An import may land on any path in `known` (default: the files), so
- * a caller can make imported data (`./data.json`) a node without parsing it.
- */
-export function resolveImports(
-  root: string,
-  files: ReadonlyMap<string, FileMeta>,
-  known: ReadonlySet<string> = new Set(files.keys()),
-): Map<string, ResolvedImport[]> {
+/** Each file's resolved imports: those that land on another of the files. The rest is dropped. */
+export function resolveImports(root: string, files: ReadonlyMap<string, FileMeta>): Map<string, ResolvedImport[]> {
   // Resolution depends only on the directory and the specifier, and most files share both.
   const resolved = new Map<string, string | undefined>();
   const resolveBare = (file: FileMeta, specifier: string): string | undefined => {
@@ -72,7 +65,7 @@ export function resolveImports(
     let found: string | undefined;
     try {
       const path = relative(root, Bun.resolveSync(specifier, dirname(file.path)));
-      found = known.has(path) ? path : undefined;
+      found = files.has(path) ? path : undefined;
     } catch {
       found = undefined;
     }
@@ -85,7 +78,7 @@ export function resolveImports(
     const edges: ResolvedImport[] = [];
     for (const specifier of file.imports) {
       const to = specifier.startsWith(".")
-        ? resolveRelative(file.relativePath, specifier, known)
+        ? resolveRelative(file.relativePath, specifier, files)
         : resolveBare(file, specifier);
       if (to === undefined || seen.has(to)) continue;
       seen.add(to);
@@ -134,16 +127,9 @@ export function graphFromResolved(resolved: ReadonlyMap<string, readonly Resolve
   };
 }
 
-/**
- * The graph over `files`. An import may land on any path in `known` (default: the files), so a
- * caller can make imported data (`./data.json`) a node without parsing it.
- */
-export function buildGraph(
-  root: string,
-  files: ReadonlyMap<string, FileMeta>,
-  known: ReadonlySet<string> = new Set(files.keys()),
-): ImportGraph {
-  return graphFromResolved(resolveImports(root, files, known));
+/** The graph over `files`. */
+export function buildGraph(root: string, files: ReadonlyMap<string, FileMeta>): ImportGraph {
+  return graphFromResolved(resolveImports(root, files));
 }
 
 /** Who imports each file, in the order the files were read. */
