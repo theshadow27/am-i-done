@@ -62,7 +62,7 @@ describe("buildGraph", () => {
     expect(graph.edges.get("app.ts")).toEqual(["lib/index.ts"]);
   });
 
-  it("resolves with the files as the known set by default, and keeps the first specifier for a repeated target", () => {
+  it("keeps the first specifier for a repeated target", () => {
     const files = filesOf("/r", {
       "a.ts": 'import "./b"; import "./b.ts"; import "./b";',
       "b.ts": "export {};\n",

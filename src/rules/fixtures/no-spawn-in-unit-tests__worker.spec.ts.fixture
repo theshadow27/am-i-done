@@ -1,4 +1,4 @@
-// @expect 5
+// @expect 8
 import { Worker as Thread, isMainThread } from "node:worker_threads";
 import * as threads from "worker_threads";
 
@@ -8,3 +8,16 @@ new Thread("./w.ts");
 new threads.Worker("./w.ts");
 const W = Worker;
 new W("./w.ts");
+
+// None of these gives the file a `Bun` or a `Worker` of its own.
+declare global {
+  var app: string;
+}
+declare namespace Bun {
+  const extra: string;
+}
+const Pool = class Worker {};
+const start = function Bun() {};
+new Worker("./w.ts");
+new global.Worker("./w.ts");
+Bun.spawn(["ls"]);
