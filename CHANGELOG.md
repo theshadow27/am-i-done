@@ -5,18 +5,80 @@ behaviour.
 
 ## Unreleased
 
-- A spec file that takes longer than 8 s is named in a warning, on by default. `[tests] slow_file_ms` in done.toml
-  sets the time and 0 turns it off; each test class has its own. Not in CI, nor on an overloaded machine.
-- New agent skill `am-i-done-doctor`: it reviews how a repository decides that work is finished, and
-  recommends what is worth adopting. `init --skill` installs it. The bootstrap guide has a new section
-  on checking an existing setup by hand.
-- `am-i-done --list` marks a stage that does not run in CI, or runs only there (`skipped in ci`,
-  `skipped in sh, ai`).
+## 0.13.0 - 2026-12-23
+
+Update if you run the gate locally: 0.12.1 and before could say "this exact state passed" after a change it had
+not tested. CI and `--no-cache` were not affected. If you copied the samples `no-large-files`, `privacy-guard`,
+`zone-matrix` or `stale-todos`, copy them again. New and off until you turn them on: test classes, the
+`fail-first` stage and a merge gate for reviews. New and on: a warning for slow spec files.
+
+### Fixed: runs that were skipped and should not have been
+
+- Fixed: a local run could say "this exact state passed" when only what is staged had changed, not the files.
+- Fixed: where done.toml is below the repository's top (a package in a monorepo), a local run could say "this
+  exact state passed" of code that fails. Three ways led there. After a pass with uncommitted changes, a second
+  edit to a file that was already changed or untracked was not seen. On the same commit, a pass of one project
+  counted for another in the repository. And in a folder that git ignores, no edit was seen. All of the
+  repository now counts, an install above the project too; a project in an ignored folder is not skipped.
+  `--no-cache` and CI were not affected.
+- Fixed: in 0.12.1 and before, a local run could also say "this exact state passed" after an edit in a package
+  that was linked from outside the repository, or from an ignored folder of it (`bun link`, `link:`). With such a
+  link in a node_modules of the project or its workspace, no run is skipped any more. The same went for a file in
+  the place of a submodule, and for files in a submodule that is not checked out.
+- Fixed: a local run could also say "this exact state passed" after an edit in a repository inside this one that
+  is no submodule, in a submodule whose changes git is told to ignore, or behind a link. A repository with a link
+  to a directory outside it, or to an ignored one, is not skipped any more.
+- Fixed: after a pass, a change to a spec that git ignores did not count as a change, so the next local run
+  said "this exact state passed" without running it.
+- Fixed: a local run crashed (`EISDIR`) in a repository with an untracked link to a directory, or an untracked
+  repository inside it.
+
+### Fixed: `[cache] specs = true`
+
+- Fixed: with `[cache] specs = true`, in every version that has it, an import of a file the cache does not
+  watch was passed over, so a change there did not run the spec: a file git ignores, one behind a link, in a
+  submodule, or beside a project below its repository's top. Such a spec now runs every time, or, where a link
+  leads to a file of the project, when that file changes. That holds for a workspace or linked package imported
+  by name too. A lockfile above the project counts, and so do a tsconfig in a folder of it and what a tsconfig
+  extends.
+- Fixed: with `[cache] specs = true`, the `test` stage never ran a spec that git ignores, though
+  `bun test` does, so one that failed was not reported. Such a spec now runs every time.
+- With `[cache] specs = true`, `test` fails if Bun ran fewer spec files than it was given.
+- With `[cache] specs = true`, the `test` stage no longer runs a spec that `bun test` does not find by itself: one
+  in a dot directory, outside `[test] root`, or in `pathIgnorePatterns`.
+- Fixed: with `[cache] specs = true`, a cut-off file of passes stopped the `test` stage with a `SyntaxError`. It
+  now counts as no passes.
+- With `[cache] specs = true`, the `test` stage says so when a test preload it cannot follow makes every spec run.
+
+### Test classes, fail-first and slow files
+
+- Test classes: `[tests.unit]`, `[tests.integration]` and `[tests.e2e]` in done.toml each become a
+  stage of their own in place of `test`, and every spec file must be in exactly one. Off until one is
+  configured.
+- New built-in rule `no-spawn-in-unit-tests`, on once `[tests.unit]` is configured. A name the spec
+  declares itself, also as a namespace, is not taken for the global. A rule of your own can set `testClass` to
+  see one class's specs only.
+- With test classes, the stages for `integration` and `e2e` load `am-i-done/tmp/preload` strictly, hold their
+  specs to `no-raw-temp` whatever `[rules]` says, and fail on a process still running after `bun test` exits.
+  `unit` warns of such a process.
+- New option `io_fence = true` under `[tests.unit]`: a unit spec that starts a process or a worker, or opens a
+  socket, throws, also through a helper or a dependency.
+- With classes configured, a stage that names `test` in `after` or `before` waits for, or goes before,
+  every one of them. A project's own stage with the id `test` keeps the name.
+- `options.testClasses` tells a stage function which test classes the run includes. `fail-first` judges only
+  their specs, and names each changed spec it left alone.
 - New opt-in stage `fail-first`: reports a test the change adds that already passes on the base ref.
   Turn it on with `[stages.fail-first] enabled = true`. In CI it needs the history: set
   `fetch-depth: 0` on `actions/checkout`. Until it is on, `pre-push` and `ci` runs list it as left out.
-- The `am-i-done` script that `init` adds uses `--no-summary`, not `--silent`, so a stale `bun.lock`
-  says why it failed.
+- `fail-first` takes for a spec what Bun does: `a.Test.ts` is one, `a.spec.mtsx` is not.
+- A spec file that takes longer than 8 s is named in a warning, on by default. `[tests] slow_file_ms` in done.toml
+  sets the time and 0 turns it off; each test class has its own. Not in CI, nor on an overloaded machine.
+
+### Reviews
+
+- New agent skill `am-i-done-doctor`: it reviews how a repository decides that work is finished, and
+  recommends what is worth adopting. `init --skill` installs it. The bootstrap guide has a new section
+  on checking an existing setup by hand.
 - New command `am-i-done review-status <pr>`: whether a pull request may merge. It needs a passing review of
   the head, the checks in `[review] checks`, no open threads and an up-to-date branch. A review recorded as
   `NO_VERDICT`, because the reviewer failed, allows nothing and is not a change request.
@@ -26,16 +88,15 @@ behaviour.
 - `init --review-gate` installs a workflow that sets the verdict as the `review-status` commit status, for
   pull requests into the default branch. It does without `pull_request_target`, which GitHub blocks in public
   repositories.
-- The imports of a file that starts with a `#!` line are read. They were silently left out, so
-  `no-import-cycles`, rules of `type: "import"` and the spec cache can report or rerun more than before.
-  The `orphans` and `zone-matrix` samples have the same fix.
-- The `orphans` and `zone-matrix` samples read `.ts` files as TypeScript, not TSX. `orphans` crashed on
-  a generic arrow function (`<T>() => ...`), and `zone-matrix` left the file's imports out. `orphans`
-  also exports `orphansStage(entryGlobs)`.
-- Sample rules report less that is not a mistake. `no-process-kill` leaves alone a signal through the handle
-  of a child you started, and a process ending itself. `test-timeouts` leaves alone the pause between
-  polls. `no-silent-default` leaves alone `?? []` returned from a `flatMap` callback.
-- The `specs-ran` sample finds spec files in any case, as `bun test` does (`a.Test.ts`).
+
+### Samples, and stages of your own
+
+- Fixed: before `git commit -a`, `-p` or `-- <path>`, the `no-large-files` and `privacy-guard` samples checked
+  what was staged before the command, not what it commits, so a large file or your account name went through. If
+  you copied one, copy it again; the new copies need this version of `am-i-done`. `no-large-files` also goes by the
+  staged `.gitattributes`, not one that is changed and not staged.
+- New stage option `indexFile`: the index a git hook's commit is made from. A stage of your own that reads the
+  index before a commit has the same mistake until it uses it.
 - Four samples passed what they should report, in a project that is not at the top of its repository or with
   some git settings. If you copied `no-large-files`, `privacy-guard`, `zone-matrix` or `stale-todos`, copy it again:
   - `no-large-files` passed every commit in such a project. It now checks the staged files under the project.
@@ -49,68 +110,31 @@ behaviour.
   - With `grep.column` set, `stale-todos` missed a TODO on a line of a `/** */` comment.
   - `privacy-guard` reads a file that has a `textconv` filter as it is, not as the filter shows it, and gives the
     right line numbers with `diff.interHunkContext` set.
-- A gate killed with SIGKILL as it starts its first stage command is much less likely to leave that
-  command running.
-- Test classes: `[tests.unit]`, `[tests.integration]` and `[tests.e2e]` in done.toml each become a
-  stage of their own in place of `test`, and every spec file must be in exactly one. Off until one is
-  configured.
-- New built-in rule `no-spawn-in-unit-tests`, on once `[tests.unit]` is configured. A name the spec
-  declares itself, also as a namespace, is not taken for the global. A rule of your own can set `testClass` to
-  see one class's specs only.
-- With classes configured, a stage that names `test` in `after` or `before` waits for, or goes before,
-  every one of them. A project's own stage with the id `test` keeps the name.
-- `options.testClasses` tells a stage function which test classes the run includes. `fail-first` judges only
-  their specs, and names each changed spec it left alone.
-- `fail-first` takes for a spec what Bun does: `a.Test.ts` is one, `a.spec.mtsx` is not.
-- With `[cache] specs = true`, `test` fails if Bun ran fewer spec files than it was given.
-- Fixed: with `[cache] specs = true`, the `test` stage never ran a spec that git ignores, though
-  `bun test` does, so one that failed was not reported. Such a spec now runs every time.
-- With `[cache] specs = true`, the `test` stage no longer runs a spec that `bun test` does not find by itself: one
-  in a dot directory, outside `[test] root`, or in `pathIgnorePatterns`.
-- Fixed: before `git commit -a`, `-p` or `-- <path>`, the `no-large-files` and `privacy-guard` samples checked
-  what was staged before the command, not what it commits, so a large file or your account name went through. If
-  you copied one, copy it again; the new copies need this version of `am-i-done`. `no-large-files` also goes by the
-  staged `.gitattributes`, not one that is changed and not staged.
-- New stage option `indexFile`: the index a git hook's commit is made from. A stage of your own that reads the
-  index before a commit has the same mistake until it uses it.
-- Fixed: a local run could say "this exact state passed" when only what is staged had changed, not the files.
-- A rule sees the same tree from both parsers in three more places. With oxc, a mapped type without `readonly` had
-  `readonly: null` where TypeScript leaves it out, and `asserts x` and a template with an invalid escape had
-  no value where TypeScript has `null` (`typeAnnotation`, `cooked`).
 - New sample stage `conflict-markers`: fails when a merge conflict marker is left in any tracked text file, such as
   Markdown, YAML or a lockfile. It finds one that a formatter has indented, put in a quote or spaced out, which
   `git diff --check` does not.
-- With test classes, the stages for `integration` and `e2e` load `am-i-done/tmp/preload` strictly, hold their
-  specs to `no-raw-temp` whatever `[rules]` says, and fail on a process still running after `bun test` exits.
-  `unit` warns of such a process.
-- New option `io_fence = true` under `[tests.unit]`: a unit spec that starts a process or a worker, or opens a
-  socket, throws, also through a helper or a dependency.
-- Fixed: after a pass, a change to a spec that git ignores did not count as a change, so the next local run
-  said "this exact state passed" without running it.
-- Fixed: where done.toml is below the repository's top (a package in a monorepo), a local run could say "this
-  exact state passed" of code that fails. Three ways led there. After a pass with uncommitted changes, a second
-  edit to a file that was already changed or untracked was not seen. On the same commit, a pass of one project
-  counted for another in the repository. And in a folder that git ignores, no edit was seen. All of the
-  repository now counts, an install above the project too; a project in an ignored folder is not skipped.
-  `--no-cache` and CI were not affected.
-- Fixed: with `[cache] specs = true`, in every version that has it, an import of a file the cache does not
-  watch was passed over, so a change there did not run the spec: a file git ignores, one behind a link, in a
-  submodule, or beside a project below its repository's top. Such a spec now runs every time, or, where a link
-  leads to a file of the project, when that file changes. That holds for a workspace or linked package imported
-  by name too. A lockfile above the project counts, and so do a tsconfig in a folder of it and what a tsconfig
-  extends.
-- Fixed: a local run could also say "this exact state passed" after an edit in a repository inside this one that
-  is no submodule, in a submodule whose changes git is told to ignore, or behind a link. A repository with a link
-  to a directory outside it, or to an ignored one, is not skipped any more.
-- Fixed: in 0.12.1 and before, a local run could also say "this exact state passed" after an edit in a package
-  that was linked from outside the repository, or from an ignored folder of it (`bun link`, `link:`). With such a
-  link in a node_modules of the project or its workspace, no run is skipped any more. The same went for a file in
-  the place of a submodule, and for files in a submodule that is not checked out.
-- Fixed: with `[cache] specs = true`, a cut-off file of passes stopped the `test` stage with a `SyntaxError`. It
-  now counts as no passes.
-- With `[cache] specs = true`, the `test` stage says so when a test preload it cannot follow makes every spec run.
-- Fixed: a local run crashed (`EISDIR`) in a repository with an untracked link to a directory, or an untracked
-  repository inside it.
+- Sample rules report less that is not a mistake. `no-process-kill` leaves alone a signal through the handle
+  of a child you started, and a process ending itself. `test-timeouts` leaves alone the pause between
+  polls. `no-silent-default` leaves alone `?? []` returned from a `flatMap` callback.
+- The `orphans` and `zone-matrix` samples read `.ts` files as TypeScript, not TSX. `orphans` crashed on
+  a generic arrow function (`<T>() => ...`), and `zone-matrix` left the file's imports out. `orphans`
+  also exports `orphansStage(entryGlobs)`.
+- The `specs-ran` sample finds spec files in any case, as `bun test` does (`a.Test.ts`).
+
+### Everything else
+
+- The imports of a file that starts with a `#!` line are read. They were silently left out, so
+  `no-import-cycles`, rules of `type: "import"` and the spec cache can report or rerun more than before.
+  The `orphans` and `zone-matrix` samples have the same fix.
+- A rule sees the same tree from both parsers in three more places. With oxc, a mapped type without `readonly` had
+  `readonly: null` where TypeScript leaves it out, and `asserts x` and a template with an invalid escape had
+  no value where TypeScript has `null` (`typeAnnotation`, `cooked`).
+- `am-i-done --list` marks a stage that does not run in CI, or runs only there (`skipped in ci`,
+  `skipped in sh, ai`).
+- The `am-i-done` script that `init` adds uses `--no-summary`, not `--silent`, so a stale `bun.lock`
+  says why it failed.
+- A gate killed with SIGKILL as it starts its first stage command is much less likely to leave that
+  command running.
 
 ## 0.12.1 - 2026-12-21
 
