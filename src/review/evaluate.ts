@@ -162,7 +162,8 @@ function add(reviewers: Records["reviewers"], record: Review, author: string, pu
     const key = name === undefined ? `by ${author}` : name; // a name holds no space
     const reviews = reviewers.get(key)?.reviews ?? [];
     const before = reviews.at(-1);
-    if (before?.disposition === "CHANGES_REQUESTED" && !settles(record, before.sha, pull)) continue;
+    const takesBack = record.disposition === "PASS" && before?.disposition === "CHANGES_REQUESTED";
+    if (takesBack && !settles(record, before.sha, pull)) continue;
     reviewers.set(key, {
       name,
       reviews: record.disposition === "NO_VERDICT" ? reviews : [...reviews, record],

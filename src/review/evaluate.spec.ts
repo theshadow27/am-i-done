@@ -327,6 +327,12 @@ describe("evaluate", () => {
       expect(result(release, by("claude", "PASS")).reasons).toEqual(["codex requests changes"]);
     });
 
+    it("keeps a request on the head against another base that follows one on an earlier commit", () => {
+      const earlier = review("CHANGES_REQUESTED", OLD, 1);
+      const other = comment(reviewHeader("CHANGES_REQUESTED", HEAD, "release", 1).join("\n"));
+      expect(result(earlier, other, by("claude", "PASS")).verdict).toBe("decide");
+    });
+
     it("takes the record of a run by several for each of them", () => {
       const both = by("claude, codex", "CHANGES_REQUESTED");
       expect(result(both, by("claude", "PASS")).reasons).toEqual(["codex requests changes"]);
