@@ -62,6 +62,8 @@ convince a reviewer. If a rule is wrong, say so and change the rule, with a fixt
   GitHub (`github.ts`). `.github/workflows/review-status.yml` is the template, byte for byte.
 - `templates/`: what `am-i-done init` copies. `templates/skills/` is the doctor skill;
   `src/doctor-skill.spec.ts` holds every path, heading, command and setting it cites to this tree.
+- `skills/zero-backlog/`: the skill that sets up another repository the way this one works. Not shipped: it is run from a
+  clone. It recommends only what is done here, and `skill.spec.ts` holds what it cites to this tree.
 - `scripts/rules/`, `scripts/stages/`: this repository's own, not shipped. A sample stage it runs on itself
   is imported from `samples/`, never copied. Every sample rule runs here, except those `done.toml` skips.
 - `samples/`: rules and stages to copy; `samples.spec.ts` holds them to their fixtures and loads the

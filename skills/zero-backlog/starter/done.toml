@@ -1,0 +1,19 @@
+# This project's definition of done. Reference: https://github.com/theshadow27/am-i-done#configuration
+
+# A spec that starts a process, itself or through what it tests, is integration: name it x.int.spec.ts.
+# The I/O fence fails it otherwise. Uncomment the second class with the first such spec: a class without one fails.
+[tests.unit]
+files = ["**"]
+exclude = ["**/*.int.spec.ts"]
+io_fence = true
+
+# [tests.integration]
+# files = ["**/*.int.spec.ts"]
+
+# Turn this on once the default branch is on GitHub: the stage fails without its base.
+# [stages.fail-first] # does a test that a change adds fail without it?
+# enabled = true
+# mode = "report"
+
+[review] # am-i-done review-status, the merge gate
+checks = ["gate"] # the job in ci.yml

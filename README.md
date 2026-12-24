@@ -778,6 +778,12 @@ It is plain markdown, so other agents use the same file. Copy the `am-i-done-doc
 your agent looks for skills, or tell it: "Follow
 node_modules/am-i-done/templates/skills/am-i-done-doctor/SKILL.md and report."
 
+## The zero-backlog skill
+
+[`skills/zero-backlog`](https://github.com/theshadow27/am-i-done/blob/main/skills/zero-backlog/SKILL.md) sets up a
+new repository the way this one works, gate, reviews and branch protection included, and works its backlog down to
+nothing. It is not in the npm package: tell your agent to follow it from a clone of this repository.
+
 ## Working on this repository
 
 `bun run am-i-done` is the definition of done here too. After cloning, turn on the git hooks:
