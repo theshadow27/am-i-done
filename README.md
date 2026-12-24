@@ -50,7 +50,7 @@ fails there, and names the dependency that changed.
 This repository's own `review-pr` script runs an unshared-priors review: `claude` and `codex` each
 see the PR title, body, diff, the text of the issues it links, `CLAUDE.md`, and a standing checklist, never
 the author's session and never each other's output. When the diff touches rules, stages, `done.toml`,
-workflows, the engine or the review code, they are also asked how the change could weaken the gate.
+workflows or anything in `src/`, they are also asked how the change could weaken the gate.
 
 ```sh
 bun run review-pr 12

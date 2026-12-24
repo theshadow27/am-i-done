@@ -285,7 +285,7 @@ describe("assemblePrompt", () => {
     "done.toml",
     "templates/done.toml",
     "src/review/record.ts",
-    "src/engine/suppress.ts",
+    "src/cache.ts",
     "scripts/stages/coverage.stage.ts",
     ".github/workflows/ci.yml",
     "scripts/review-pr.ts",

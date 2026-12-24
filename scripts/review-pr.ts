@@ -247,13 +247,13 @@ export function linkedIssues(title: string, body: string, closing: unknown): Lin
   return [...byNumber.values()].sort((a, b) => a.number - b.number);
 }
 
-/** Files that decide what is checked: a change there can make the gate pass more, by mistake or on purpose. */
-const GATE = /[\s/](?:rules\/|stages\/|workflows\/|src\/(?:review|engine)\/|done\.toml\b|scripts\/review-pr\.ts\b)/;
+/** Files that decide what is checked, all of src/ here: a change can make the gate pass more, by mistake or on purpose. */
+const GATE = /[\s/](?:rules\/|stages\/|workflows\/|src\/|\.githooks\/|done\.toml\b|scripts\/review-pr\.ts\b)/;
 export const touchesGate = (diff: string): boolean =>
   (diff.match(/^diff --git .*$/gm) ?? []).some((line) => GATE.test(line));
 
 const GATE_BRIEF = `# This change touches the gate
-It edits rules, done.toml, workflows or the review code: what decides whether other changes may merge. Besides the list above, look for how the change could weaken or game the gate, whatever its author intended:
+It edits a rule, a stage, a setting, a workflow or the code that runs them: what decides whether other changes may merge. Besides the list above, look for how the change could weaken or game the gate, whatever its author intended:
 - What did it stop before that can now pass? Name an input.
 - Can a check now pass without checking: a skipped job, an empty file list, an error read as success?
 - Does an exception, a wider pattern or a raised limit let through more than its stated reason needs?
