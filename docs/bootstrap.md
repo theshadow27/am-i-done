@@ -130,7 +130,7 @@ Stages beyond the built-ins that projects kept, roughly in order of how often:
   - Remember that rule and stage files are entry points too: am-i-done loads them by glob.
 - **Stale TODOs** (CI only). TODOs and waivers that cite a closed issue. The sample cannot tell
   finished work from a decision on record: where waivers cite closed issues on purpose (section 6),
-  take the waivers out of your copy.
+  let your copy of the stage check TODOs only. The waivers stay.
 - **Project checks that were already scripts:** example files that must parse, shellcheck over the
   install script, a regression replay. Wrap each existing script in a stage, don't rewrite it.
   A stage for a tool that is missing fails, it does not skip: leave out `enabled` for those.
