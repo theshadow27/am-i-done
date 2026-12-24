@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { REACT_ACT } from "../output-guard.js";
+import { groupMembers, processes } from "../spawn.js";
 import { planSpecs } from "../spec-cache.js";
 import { tmpDir } from "../tmp.js";
 import type { StageOptions, StageResult } from "../types.js";
@@ -126,11 +127,16 @@ describe("the spec cache", () => {
     for (const _ of [1, 2]) expect((await run(integration, dir.path)).output).toContain("Ran 1 test");
   });
 
-  it("sits out CI and a class that measures coverage", async () => {
+  it("sits out CI and a class that measures coverage, and says so", async () => {
     using dir = project({ "done.toml": CACHED });
-    for (const _ of [1, 2]) expect((await run(unit, dir.path, { context: "ci" })).output).toContain("Ran 1 test");
+    const inCi = run(unit, dir.path, { context: "ci" });
     using covered = project({ "done.toml": `${CACHED}unit.coverage = true\n` });
-    for (const _ of [1, 2]) expect((await run(unit, covered.path)).output).toContain("Ran 1 test");
+    const [ci, measured] = await Promise.all([inCi, run(unit, covered.path)]);
+    expect(ci.output).toMatch(/Ran 1 test[^]*\nspec cache never used in CI$/);
+    expect(measured.output).toMatch(/Ran 1 test[^]*\nspec cache off: \[tests\.unit\]/);
+    // Neither left a pass behind for a later run to trust.
+    for (const { path } of [dir, covered])
+      expect(existsSync(join(path, ".am-i-done/spec-cache-unit.json"))).toBe(false);
   });
 });
 
@@ -145,15 +151,13 @@ describe("coverage", () => {
 
   it("says a threshold two classes meet only between them was held against one alone", async () => {
     using dir = project({ ...halves, "bunfig.toml": EVERYWHERE });
-    for (const [stage, id] of [
-      [unit, "unit"],
-      [integration, "integration"],
-    ] as const) {
-      const result = await run(stage, dir.path);
+    const results = await Promise.all([unit, integration].map((stage) => run(stage, dir.path)));
+    for (const [i, id] of ["unit", "integration"].entries()) {
+      const result = results[i] as StageResult;
       expect(result.success).toBe(false);
-      expect(result.error).toContain(
-        `no test failed, but src/lib.ts is below bunfig.toml's coverageThreshold, held against the ${id} specs alone`,
-      );
+      // Integration's preload is listed too: Bun leaves out node_modules, where an installed package is.
+      expect(result.error).toMatch(/no test failed, but .*src\/lib\.ts.* (?:is|are) below bunfig\.toml's/);
+      expect(result.error).toContain(`coverageThreshold, held against the ${id} specs alone`);
       expect(result.warnings).toBeUndefined();
     }
   });
@@ -231,5 +235,112 @@ describe("coverage", () => {
       "done.toml": `${TOML}unit.coverage = true\n`,
     });
     expect((await run(unit, dir.path)).error).toContain("`coverage = false` in bunfig.toml overrides it");
+  });
+});
+
+/** A process a shell starts and abandons: its parent is gone, so it belongs to pid 1. */
+const ORPHAN = spec(
+  'const shell = Bun.spawn(["sh", "-c", "sleep 31 </dev/null >/dev/null 2>&1 &"]);\n  expect(await shell.exited).toBe(0);',
+);
+
+/** Together, because each waits out the second a killed process is given. */
+describe("processes left running", () => {
+  it.concurrent(
+    "fail integration and e2e, each naming and ending its own, while two runs and a bystander overlap",
+    async () => {
+      using dir = project({ "it/b.spec.ts": ORPHAN, "e2e/c.spec.ts": ORPHAN });
+      // The same command, started by something else at the same time.
+      const bystander = Bun.spawn(["sleep", "31"], { detached: true });
+      try {
+        const results = await Promise.all([run(integration, dir.path), run(e2e, dir.path)]);
+        const named = results.map((r) =>
+          [...(r.error ?? "").matchAll(/^ {2}(\d+) sleep 31$/gm)].map((m) => Number(m[1])),
+        );
+        expect(results.map((r) => [r.success, r.output?.includes("1 pass")])).toEqual([
+          [false, true],
+          [false, true],
+        ]);
+        expect(named.map((pids) => pids.length)).toEqual([1, 1]);
+        expect(new Set([...named.flat(), bystander.pid]).size).toBe(3);
+        expect(bystander.exitCode).toBeNull();
+        const table = processes();
+        expect(groupMembers(bystander.pid, table)).toEqual([`${bystander.pid} sleep 31`]);
+        const alive = new Set(table?.filter((p) => !p.zombie).map((p) => p.pid));
+        expect(named.flat().map((pid) => alive.has(pid))).toEqual([false, false]);
+      } finally {
+        bystander.kill();
+        await bystander.exited;
+      }
+    },
+  );
+
+  it.concurrent("are not a child killed as the suite ended", async () => {
+    using dir = project({ "it/b.spec.ts": spec('Bun.spawn(["sleep", "31"]).kill();') });
+    expect(await run(integration, dir.path)).toMatchObject({ success: true });
+  });
+
+  it.concurrent("are reported next to a failing test, and warned about for a unit class", async () => {
+    using dir = project({
+      "it/b.spec.ts": ORPHAN.replace("toBe(0)", "toBe(1)"),
+      "src/a.spec.ts": ORPHAN,
+    });
+    const [failed, warned] = await Promise.all([run(integration, dir.path), run(unit, dir.path)]);
+    expect(failed.error).toStartWith("exit code 1; the integration specs left processes running, which were ended");
+    expect(warned.success).toBe(true);
+    expect(warned.warnings).toEqual([expect.stringMatching(/^the unit specs left processes running[^]*sleep 31$/)]);
+  });
+});
+
+describe("temp files", () => {
+  const TMP = JSON.stringify(join(import.meta.dir, "..", "tmp.ts"));
+  const LEAK = spec('tmpDir("lost-");', `import { tmpDir } from ${TMP};`);
+  const RAW = spec('mkdtempSync("x");', 'import { mkdtempSync } from "node:fs";');
+
+  it("fail an integration or e2e class when a directory outlives its scope, and leave a unit class alone", async () => {
+    using dir = project({ "src/a.spec.ts": LEAK, "it/b.spec.ts": LEAK, "e2e/c.spec.ts": LEAK });
+    const [own, ...held] = await Promise.all([unit, integration, e2e].map((stage) => run(stage, dir.path)));
+    expect(own).toMatchObject({ success: true });
+    for (const result of held) {
+      expect(result.success).toBe(false);
+      expect(result.output).toContain("1 temp dir(s) outlived their scope (lost-");
+    }
+  });
+
+  it("made by hand fail the class, whatever [rules] turns off", async () => {
+    for (const rules of [
+      'skip = [{ id = "no-raw-temp", reason = "#1" }]',
+      "recommended = false",
+      'exclude = ["**/*.spec.ts"]',
+      'include = ["src/**"]',
+    ]) {
+      using dir = project({ "it/b.spec.ts": RAW, "src/a.spec.ts": RAW, "done.toml": `[rules]\n${rules}\n${TOML}` });
+      const result = await run(integration, dir.path);
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("no-raw-temp has no exemption here");
+      expect(result.output).toContain("it/b.spec.ts:");
+      expect(result.output).not.toContain("src/a.spec.ts");
+    }
+  });
+
+  it("made by hand pass with a suppression that says why", async () => {
+    const reason = "// doing-it-wrong-ignore-file no-raw-temp: tests the raw call itself (#123)\n";
+    using dir = project({
+      "it/b.spec.ts":
+        reason + spec("mkdtempSync;", 'import { mkdtempSync } from "node:fs";\nconst never = () => mkdtempSync("x");'),
+    });
+    expect(await run(integration, dir.path)).toMatchObject({ success: true });
+  });
+});
+
+describe("io_fence", () => {
+  it("fences the unit class only, and only when asked", async () => {
+    const SPAWNS = spec('expect(Bun.spawnSync(["true"]).success).toBe(true);');
+    using dir = project({ "src/a.spec.ts": SPAWNS, "it/b.spec.ts": SPAWNS });
+    expect(await run(unit, dir.path)).toMatchObject({ success: true });
+    writeFileSync(join(dir.path, "done.toml"), `${TOML}unit.io_fence = true\n`);
+    const [fenced, other] = await Promise.all([run(unit, dir.path), run(integration, dir.path)]);
+    expect(fenced.success).toBe(false);
+    expect(fenced.output).toContain("Bun.spawnSync: a unit spec starts no process");
+    expect(other).toMatchObject({ success: true });
   });
 });

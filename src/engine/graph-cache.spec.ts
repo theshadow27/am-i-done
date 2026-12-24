@@ -103,10 +103,10 @@ describe("openGraphCache", () => {
       "not json",
       "[]",
       JSON.stringify({ version: 0, bun: "x", files: {} }),
-      JSON.stringify({ version: 5, bun: 1, files: {} }),
-      JSON.stringify({ version: 5, bun: "x", files: [] }),
-      JSON.stringify({ version: 5, bun: "x", files: { "src/a.ts": { hash: 1, imports: [] } } }),
-      JSON.stringify({ version: 5, bun: "x", files: { "src/a.ts": { hash: "h", imports: [1] } } }),
+      JSON.stringify({ version: 6, bun: 1, files: {} }),
+      JSON.stringify({ version: 6, bun: "x", files: [] }),
+      JSON.stringify({ version: 6, bun: "x", files: { "src/a.ts": { hash: 1, imports: [] } } }),
+      JSON.stringify({ version: 6, bun: "x", files: { "src/a.ts": { hash: "h", imports: [1] } } }),
     ]) {
       writeFileSync(path, body);
       resetGraphCacheStats();
@@ -227,7 +227,7 @@ describe("openGraphCache", () => {
 
     mkdirSync(join(repo.path, ".am-i-done"), { recursive: true });
     const fabricated = {
-      version: 5,
+      version: 6,
       bun: Bun.version,
       files: Object.fromEntries(
         Object.entries(sources).map(([path, content]) => [path, { hash: sha(content), imports: [] }]),
@@ -346,7 +346,7 @@ describe("openGraphCache", () => {
     mkdirSync(join(dir.path, ".am-i-done"), { recursive: true });
     using outside = tmpDir("linked-cache-");
     const fabricated = {
-      version: 5,
+      version: 6,
       bun: Bun.version,
       files: Object.fromEntries(
         Object.entries(files).map(([path, content]) => [path, { hash: sha(content), imports: [] }]),

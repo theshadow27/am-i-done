@@ -26,6 +26,13 @@ test("replaces spawn", () => {
     later = jest.spyOn(Bun, "spawn").mockName("later");
     later.mockClear().mockImplementation(() => fake);
   });
+  const cast = spyOn(Bun, "spawn") as any;
+  (cast as Mock).mockImplementation(() => fake);
+  const sure = spyOn(Bun, "spawn")!;
+  sure!.mockImplementation(() => fake);
+  const maybe = spyOn(Bun, "spawn");
+  maybe?.mockImplementation(() => fake);
+  (spyOn(Bun, "spawn") as any).mockImplementation(() => fake);
   spyOn(Bun, "write");
   spyOn(pool, method);
   spyOn();
@@ -58,6 +65,18 @@ test("other things by the same names", () => {
     function Bun() {}
     Bun.spawn;
   }
+  {
+    enum Bun {
+      spawn,
+    }
+    Bun.spawn;
+  }
+  (function Bun() {
+    Bun.spawn;
+  });
+  (class Worker {
+    copy = () => new Worker();
+  });
   new Map();
   new Blob([file("a").name, Bun[text], require(text), require.resolve("x")]);
   let Bun2 = Bun.version;

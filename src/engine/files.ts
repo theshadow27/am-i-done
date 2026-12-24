@@ -46,6 +46,11 @@ const remembered = new WeakMap<FileMeta, readonly string[]>();
 /** Imports already parsed or restored from the cache, without scanning. */
 export const rememberedImports = (file: FileMeta): readonly string[] | undefined => remembered.get(file);
 
+const unread = new WeakSet<FileMeta>();
+
+/** Whether the scanner could not read the file's imports (JSX in a `.js` file, a syntax error), so that `imports` is empty. */
+export const importsUnread = (file: FileMeta): boolean => file.imports.length === 0 && unread.has(file);
+
 /**
  * A file as rules see it. Its imports are parsed on first use, unless `seed` already has them
  * (from the graph cache).
@@ -61,7 +66,9 @@ export function fileMeta(root: string, relativePath: string, content: string, se
     get imports() {
       const known = remembered.get(meta);
       if (known !== undefined) return known;
-      const parsed = importsOf(content, SCRIPT_LOADERS[ext]);
+      const scanned = importsOf(content, SCRIPT_LOADERS[ext]);
+      if (scanned === undefined) unread.add(meta);
+      const parsed = scanned ?? [];
       remembered.set(meta, parsed);
       return parsed;
     },
@@ -70,14 +77,14 @@ export function fileMeta(root: string, relativePath: string, content: string, se
   return meta;
 }
 
-function importsOf(content: string, loader: Bun.JavaScriptLoader | undefined): string[] {
+function importsOf(content: string, loader: Bun.JavaScriptLoader | undefined): string[] | undefined {
   if (loader === undefined) return [];
   scans++;
   try {
     // The scanner refuses a `#!` line, which would leave a command's entry point with no imports.
     return new Bun.Transpiler({ loader }).scanImports(content.replace(/^#!.*/, "")).map((i) => i.path);
   } catch {
-    return [];
+    return undefined;
   }
 }
 
