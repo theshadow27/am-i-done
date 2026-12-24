@@ -417,8 +417,8 @@ program. It is parsed once per file and shared by every rule. The parser is Type
 typescript-estree) when the project's package.json declares `typescript` and the version
 installed is before 7, which has no API for it, else [oxc](https://oxc.rs), which ships with this package; `[rules] parser` picks one. A spec holds the two to the same tree over a
 syntax corpus and this package's own source, so a rule cannot tell which ran. `ctx.ast().raw` is the
-escape hatch: `tsNode(node)` gives the TypeScript compiler node behind a tree node, and under oxc
-`result` is oxc's own output. Runs where no rule sets `ast: true` load neither parser. `walk` and
+escape hatch: `tsNode(node)` gives the TypeScript compiler node behind a tree node, typed `unknown` (write
+`as ts.Node | undefined`, with the `typescript` you have), and under oxc `result` is oxc's own output. Runs where no rule sets `ast: true` load neither parser. `walk` and
 the `TSESTree` types are exported from `am-i-done`.
 
 oxc is a native binary, and its x64 build needs a CPU with AVX. On one without (Intel Westmere

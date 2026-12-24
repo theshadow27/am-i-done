@@ -65,7 +65,8 @@ describe("parse", () => {
         ["Block", " inline ", 3],
       ]);
       expect(declaration.loc).toEqual({ start: { line: 3, column: 0 }, end: { line: 3, column: 28 } });
-      if (ast.raw.parser === "typescript") expect(ast.raw.tsNode(declaration)?.kind).toBeNumber();
+      if (ast.raw.parser === "typescript")
+        expect(ast.raw.tsNode(declaration)).toHaveProperty("kind", expect.any(Number));
       else expect(ast.raw.result).toHaveProperty("module");
     },
   );

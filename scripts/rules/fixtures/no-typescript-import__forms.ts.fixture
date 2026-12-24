@@ -1,7 +1,9 @@
-// @expect 5
+// @expect 7
 // @path src/engine/a.ts
 import type { Node } from "typescript";
 import ts from "typescript";
 type Compiler = typeof import("typescript");
 const { forEachChild } = await import("typescript");
 export { SyntaxKind } from "typescript/lib/typescript";
+import type { TSNode } from "@typescript-eslint/typescript-estree";
+type Estree = typeof import("@typescript-eslint/typescript-estree");

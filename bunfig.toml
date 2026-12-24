@@ -30,3 +30,4 @@ printWidth = 120
 tabWidth = 2
 useTabs = false
 sortImports = true
+ignorePatterns = ["src/engine/tsestree.d.ts"] # generated, and compared with its source as text

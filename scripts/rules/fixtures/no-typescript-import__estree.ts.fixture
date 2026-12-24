@@ -1,3 +1,0 @@
-// @path src/engine/a.ts
-import type { TSNode } from "@typescript-eslint/typescript-estree";
-const parser = "typescript";

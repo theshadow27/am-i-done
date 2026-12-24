@@ -1,8 +1,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import type { TSESTree } from "@typescript-eslint/types";
-import type { TSNode } from "@typescript-eslint/typescript-estree";
+import type * as TSESTree from "./tsestree.js";
 
 /**
  * A syntax tree for rules, the same whichever parser made it.
@@ -28,8 +27,8 @@ export type Parser = "typescript" | "oxc";
 export type Raw =
   | {
       parser: "typescript";
-      /** The TypeScript compiler node a tree node came from. */
-      tsNode(node: TSESTree.Node): TSNode | undefined;
+      /** The TypeScript compiler node a tree node came from: `as ts.Node`, from the `typescript` you have. */
+      tsNode(node: TSESTree.Node): unknown;
     }
   | {
       parser: "oxc";
@@ -165,7 +164,17 @@ export function normalizeOxc(program: Loose, comments: Loose[], code: string): T
 
 const JSX = /\.[jt]sx$/;
 
-type TypescriptEstree = typeof import("@typescript-eslint/typescript-estree");
+/**
+ * What is used of typescript-estree. Its own declarations import from `typescript`, and a consumer type-checks
+ * this file, so it is loaded by a name the checker does not follow.
+ */
+interface TypescriptEstree {
+  parseAndGenerateServices(
+    code: string,
+    options: Record<string, unknown>,
+  ): { ast: TSESTree.Program; services: { esTreeNodeToTSNodeMap: { get(node: TSESTree.Node): unknown } } };
+}
+const TYPESCRIPT_ESTREE: string = "@typescript-eslint/typescript-estree";
 let estree: TypescriptEstree | undefined;
 type Oxc = typeof import("oxc-parser");
 let oxc: Oxc | undefined;
@@ -200,7 +209,7 @@ export function noTypescriptParser(cause: unknown): never {
 /** Load `parser`'s module. Parsing is synchronous after this, so a rule's check can stay synchronous. */
 export async function loadParser(parser: Parser): Promise<void> {
   if (parser === "typescript")
-    estree ??= await import("@typescript-eslint/typescript-estree").catch(noTypescriptParser);
+    estree ??= (await import(TYPESCRIPT_ESTREE).catch(noTypescriptParser)) as TypescriptEstree;
   else oxc ??= await import("oxc-parser");
 }
 
@@ -263,7 +272,7 @@ function viaTypescript(file: string, code: string, module: TypescriptEstree): As
   return {
     program: parsed.ast,
     parser: "typescript",
-    raw: { parser: "typescript", tsNode: (node) => map.get(node as never) },
+    raw: { parser: "typescript", tsNode: (node) => map.get(node) },
   };
 }
 
