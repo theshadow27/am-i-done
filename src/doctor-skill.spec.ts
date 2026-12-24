@@ -35,6 +35,10 @@ const OTHER = [
   "git ls-files",
   "git config --get",
   "git log --stat",
+  "gh api",
+  "gh run view --log",
+  "expect",
+  "--paginate",
   "catalog:",
   "fetch-depth: 0",
 ];

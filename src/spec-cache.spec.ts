@@ -290,6 +290,19 @@ describe("planSpecs", () => {
   });
 });
 
+describe("planSpecs, given a file of passes that is none", () => {
+  it.each(["", '{ "src/a.spec.ts": "', "null", "[1]", '"text"', '{ "src/a.spec.ts": 1 }'])(
+    "runs every spec: %s",
+    (text) => {
+      using dir = project({ ".am-i-done/spec-cache.json": text });
+      const plan = planSpecs(dir.path, ".am-i-done", env);
+      expect(plan.fresh).toEqual([]);
+      plan.recordPass();
+      expect(planSpecs(dir.path, ".am-i-done", env).stale).toEqual([]);
+    },
+  );
+});
+
 describe("the test stage", () => {
   const run = (root: string, over: Partial<StageOptions> = {}) =>
     test.command({
@@ -339,6 +352,25 @@ describe("the test stage", () => {
     planSpecs(dir.path, ".am-i-done", env).recordPass();
     const { stale, fresh } = planSpecs(dir.path, ".am-i-done", env);
     expect({ stale, fresh }).toEqual({ stale: ["ignored/i.spec.ts"], fresh: ["src/a.spec.ts", "src/b.spec.ts"] });
+  });
+
+  it("says so when a preload it cannot follow makes it run every spec every time", async () => {
+    using outside = tmpDir();
+    writeFileSync(join(outside.path, "o.ts"), "");
+    const setup = `import ${JSON.stringify(join(outside.path, "o.ts"))};\n`;
+    using dir = project({
+      "bunfig.toml": '[test]\npreload = ["./own.ts", "./setup.ts"]\n',
+      "own.ts": "",
+      "setup.ts": setup,
+    });
+    for (const _ of [1, 2]) {
+      const { success, output } = await run(dir.path);
+      expect(success).toBe(true);
+      expect(output).toContain("ran 2 changed spec(s); 0 unchanged");
+      expect(output).toContain('spec cache of no use: it cannot tell when the test preload "./setup.ts" changes');
+    }
+    writeFileSync(join(dir.path, "setup.ts"), "");
+    expect((await run(dir.path)).output).not.toContain("of no use");
   });
 
   it("sits out a suite with a spec Bun would ignore by name", async () => {
