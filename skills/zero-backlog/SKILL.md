@@ -6,11 +6,13 @@ description: Sets up a Bun repository whose merge gate is enforced by machine, a
 # Zero backlog
 
 You are the orchestrator: you agree the work with the owner, brief the agents that build and review, and merge.
-You do not write the changes.
+You do not write the changes, a small fix after a review aside.
 
-The example is the am-i-done repository, which went from a backlog to no open issue or pull request this way. Each
-practice below names the place where it does the same. What it does not do is not here: it has no code owners, no
-bot reviewer, no design document and no schema for every shape.
+The example is the am-i-done repository, which went from a backlog to no open issue or pull request this way. The
+practices below name the place where it does the same. Some leave nothing in the tree to point to, and are how that
+work was run: the plan file, one message with every question, an orchestrator who briefs others, a worktree per
+issue, what a brief holds, and merging one at a time. What it does not do is not here: it has no code owners, no bot
+reviewer, no design document and no schema for every shape.
 
 Run this from a clone of `https://github.com/theshadow27/am-i-done`, after `bun install` there. `$AID` is that clone,
 and every path below is in it unless it says otherwise. What the owner's request forbids, or stops short of, goes
@@ -116,13 +118,12 @@ The rules are in the new repository's `CLAUDE.md`, from "Review and merge" in th
 - **When it says `decide`**, the rounds are not converging, or a verdict is not a record. The maintainer decides, never
   the builder: fix, split, decline, or merge with a reason, in the form `README.md` gives under "A merge gate".
 - **Merge one at a time.** The others are then behind: merge `main` into them, and one reviewer passes the new head.
-- **A mistake made twice becomes a rule**, starting from its fixture. Never loosen the gate to get past it.
+- **A mistake made twice becomes a rule**, starting from its fixture (`docs/bootstrap.md`). Never loosen the gate to get past it.
 
 ## 5. Try what you shipped
 
 After a release, install the published package in a new project and use it, as a stranger would. That is how
-[#71](https://github.com/theshadow27/am-i-done/pull/71) was found. For something that is not a package, use the
-deployed thing once, for real. `.github/workflows/publish.yml` publishes from a tag on `main`, without a stored token.
+[#71](https://github.com/theshadow27/am-i-done/pull/71) was found. `.github/workflows/publish.yml` publishes from a tag on `main`, without a stored token.
 
 ## 6. Zero
 
