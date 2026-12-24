@@ -65,18 +65,31 @@ function sharedFiles(root: string, listed: readonly string[]): string[] {
  * Each spec's input hash. A spec has none, and is run every time, if a change to something it loads
  * could go unseen: git ignores the spec itself, or {@link specInputs} cannot vouch for an import.
  */
-export function specHashes(
+export const specHashes = (
   root: string,
   env: Record<string, string | undefined>,
   outDir = ".am-i-done",
-): Map<string, string> {
+): Map<string, string> => hashSpecs(root, env, outDir).hashes;
+
+/** {@link specHashes}, and the test preload it cannot vouch for, if that is why there are none. */
+function hashSpecs(
+  root: string,
+  env: Record<string, string | undefined>,
+  outDir: string,
+): { hashes: Map<string, string>; unseen?: string } {
   const listed = listFiles(root);
   const known = new Set(listed);
   const cache = openGraphCache(root, outDir, listed);
   const scripts = listed.filter((p) => SCRIPT_EXTENSIONS.has(extname(p).slice(1)));
   const files = new Map(scripts.map((p) => [p, cache.file(p, read(join(root, p)))]));
   const inputs = specInputs(root, files, known);
-  const preloaded = inputs.resolve(preloads(root), root);
+  const preloaded: string[] = [];
+  for (const preload of preloads(root)) {
+    const files = inputs.resolve([preload], root);
+    const closure = files && inputs.closure(files);
+    if (closure === undefined) return { hashes: new Map(), unseen: preload };
+    preloaded.push(...closure);
+  }
   const shared = [`bun=${Bun.version}`, ...sharedFiles(root, listed), ...dotenvLines(root), ...envLines(env)].join(
     "\n",
   );
@@ -87,13 +100,13 @@ export function specHashes(
     return hash;
   };
   const hashes = new Map<string, string>();
-  for (const spec of preloaded === undefined ? [] : discoverSpecs(root).filter((s) => files.has(s))) {
-    const closure = inputs.closure([spec, ...(preloaded ?? [])]);
+  for (const spec of discoverSpecs(root).filter((s) => files.has(s))) {
+    const closure = inputs.closure([spec, ...preloaded]);
     if (closure !== undefined)
       hashes.set(spec, sha([shared, ...[...closure].sort().map((p) => `${p}=${hashOf(p)}`)].join("\n")));
   }
   cache.save(files);
-  return hashes;
+  return { hashes };
 }
 
 export interface SpecPlan {
@@ -101,6 +114,8 @@ export interface SpecPlan {
   stale: string[];
   /** Specs unchanged since they last passed. */
   fresh: string[];
+  /** A test preload that loads what the cache cannot see change, so that no spec is fresh. */
+  unseen?: string;
   /** Record that the stale specs passed. */
   recordPass(): void;
 }
@@ -111,6 +126,15 @@ export interface SpecShare {
   specs: readonly string[];
 }
 
+/** The hash each spec last passed with. A file that was cut short, or is something else, holds no passes. */
+function readPasses(path: string): Record<string, unknown> {
+  try {
+    return { ...(JSON.parse(read(path)) as Record<string, unknown> | null) };
+  } catch {
+    return {};
+  }
+}
+
 export function planSpecs(
   root: string,
   outDir: string,
@@ -118,11 +142,12 @@ export function planSpecs(
   share?: SpecShare,
 ): SpecPlan {
   const path = join(root, outDir, share === undefined ? SPEC_CACHE_FILE : `spec-cache-${share.name}.json`);
-  const passed = existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as Record<string, string>) : {};
-  const hashes = specHashes(root, env, outDir);
+  const passed = readPasses(path);
+  const { hashes, ...unseen } = hashSpecs(root, env, outDir);
   const specs = share?.specs ?? discoverSpecs(root);
   const isFresh = (spec: string) => hashes.has(spec) && passed[spec] === hashes.get(spec);
   return {
+    ...unseen,
     stale: specs.filter((s) => !isFresh(s)),
     fresh: specs.filter(isFresh),
     recordPass() {

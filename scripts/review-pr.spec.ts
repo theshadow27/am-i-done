@@ -453,7 +453,14 @@ describe("formatReport", () => {
       reviewers: [{ id: "codex", verdict: "CHANGES_REQUESTED", material: ["a", "b"], nits: [], raw: "" }],
     });
     expect(parseRecord(text)).toEqual({
-      ...{ kind: "review", disposition: "CHANGES_REQUESTED", sha, base: "release/1", material: 2 },
+      ...{
+        kind: "review",
+        disposition: "CHANGES_REQUESTED",
+        sha,
+        base: "release/1",
+        material: 2,
+        reviewers: ["codex"],
+      },
     });
   });
 

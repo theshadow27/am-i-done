@@ -23,6 +23,9 @@ const run = (name: string, conclusion: string) => ({
 const view = (over: Record<string, unknown> = {}) => ({
   headRefOid: HEAD,
   baseRefName: "main",
+  headRefName: "fix/it",
+  headRepository: { name: "repo" },
+  headRepositoryOwner: { login: "example" },
   state: "OPEN",
   isDraft: false,
   commits: [{ oid: HEAD }],
@@ -55,6 +58,7 @@ function project(pull: unknown = view(), toml = '[review]\nchecks = ["gate"]\n',
       return JSON.stringify(pull);
     }
     if (call.endsWith("/permission")) return '{"permission":"admin"}';
+    if (call.includes("/activity?")) return "";
     if (call.startsWith("api --paginate")) return "7\n";
     if (call.includes("items:comments(")) return page(PASS);
     if (call.includes("items:contexts(")) return reply({ rollup: list(checks) });

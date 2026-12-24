@@ -1,4 +1,4 @@
-import type { TestClass, TestsConfig } from "../test-classes.js";
+import type { TestClass, TestClasses } from "../test-classes.js";
 import type { WarnUntil } from "../waivers.js";
 /**
  * The rule DSL.
@@ -55,7 +55,7 @@ export interface RuleContext {
   /** The project's import graph, built once per run. */
   graph(): ImportGraph;
   /** done.toml's `[tests]`: the test classes, by name. Empty when the project configures none. */
-  readonly testClasses: TestsConfig;
+  readonly testClasses: TestClasses;
 }
 
 interface RuleBase {

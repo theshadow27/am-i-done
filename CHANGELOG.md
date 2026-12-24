@@ -5,9 +5,13 @@ behaviour.
 
 ## Unreleased
 
+- A spec file that takes longer than 8 s is named in a warning, on by default. `[tests] slow_file_ms` in done.toml
+  sets the time and 0 turns it off; each test class has its own. Not in CI, nor on an overloaded machine.
 - New agent skill `am-i-done-doctor`: it reviews how a repository decides that work is finished, and
   recommends what is worth adopting. `init --skill` installs it. The bootstrap guide has a new section
   on checking an existing setup by hand.
+- `am-i-done --list` marks a stage that does not run in CI, or runs only there (`skipped in ci`,
+  `skipped in sh, ai`).
 - New opt-in stage `fail-first`: reports a test the change adds that already passes on the base ref.
   Turn it on with `[stages.fail-first] enabled = true`. In CI it needs the history: set
   `fetch-depth: 0` on `actions/checkout`. Until it is on, `pre-push` and `ci` runs list it as left out.
@@ -16,6 +20,9 @@ behaviour.
 - New command `am-i-done review-status <pr>`: whether a pull request may merge. It needs a passing review of
   the head, the checks in `[review] checks`, no open threads and an up-to-date branch. A review recorded as
   `NO_VERDICT`, because the reviewer failed, allows nothing and is not a change request.
+- `review-status` counts each reviewer's last review: a record can say `**Reviewer:** <name>`, and one reviewer's
+  pass no longer covers another's change request, nor does a pass of an earlier commit. A verdict that is not a
+  record (`Verdict: ...` in a comment written by hand) is no longer passed over: it blocks until it is settled.
 - `init --review-gate` installs a workflow that sets the verdict as the `review-status` commit status, for
   pull requests into the default branch. It does without `pull_request_target`, which GitHub blocks in public
   repositories.
@@ -95,6 +102,13 @@ behaviour.
 - Fixed: a local run could also say "this exact state passed" after an edit in a repository inside this one that
   is no submodule, in a submodule whose changes git is told to ignore, or behind a link. A repository with a link
   to a directory outside it, or to an ignored one, is not skipped any more.
+- Fixed: in 0.12.1 and before, a local run could also say "this exact state passed" after an edit in a package
+  that was linked from outside the repository, or from an ignored folder of it (`bun link`, `link:`). With such a
+  link in a node_modules of the project or its workspace, no run is skipped any more. The same went for a file in
+  the place of a submodule, and for files in a submodule that is not checked out.
+- Fixed: with `[cache] specs = true`, a cut-off file of passes stopped the `test` stage with a `SyntaxError`. It
+  now counts as no passes.
+- With `[cache] specs = true`, the `test` stage says so when a test preload it cannot follow makes every spec run.
 - Fixed: a local run crashed (`EISDIR`) in a repository with an untracked link to a directory, or an untracked
   repository inside it.
 
