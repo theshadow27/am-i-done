@@ -125,9 +125,10 @@ although git ignores it, Bun's version, the OS and time zone, what `bun install`
 `.env*` file, the environment and the date. What is staged counts as well, so staging another
 version of a file is a change. Any change runs the gate again. Other ignored files are not part of
 it, nor is what a link inside a submodule, or another repository inside this one, leads to outside
-it: after changing one a stage reads, use `--no-cache`. A project in a folder that its repository
-ignores is never skipped, nor is a repository with a link to a directory outside it or to an ignored
-one, nor a run in CI. `--no-cache` runs anyway; `[cache] skip = false` turns it off.
+it: after changing one a stage reads, use `--no-cache`. Never skipped are a run in CI, a project in
+a folder that its repository ignores, and a repository with a link to a directory outside it or to
+an ignored one. A package linked with `bun link` or `link:` is such a link; one in Bun's own store
+is not, since it never changes there. `--no-cache` runs anyway; `[cache] skip = false` turns it off.
 
 ### The spec cache (opt-in)
 

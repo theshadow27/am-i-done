@@ -8,10 +8,19 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 
 import { discoverSpecs, reading, unreadable } from "./discover-specs.js";
-import { dotenvLines, envLines, fileHash, type Git, gitIn, placeInRepository, sha } from "./fingerprint.js";
+import {
+  directoriesUp,
+  dotenvLines,
+  envLines,
+  fileHash,
+  type Git,
+  gitIn,
+  placeInRepository,
+  sha,
+} from "./fingerprint.js";
 
 /**
  * The local skip: a run whose whole state matches a recent pass is not run again.
@@ -29,7 +38,7 @@ import { dotenvLines, envLines, fileHash, type Git, gitIn, placeInRepository, sh
  * contents), and any other gitignored file, such as build output a stage regenerates or a helper
  * only an ignored spec imports. Nor is what a link inside a submodule, or inside another inner
  * repository, leads to outside it. Where this repository itself has a link to a directory git knows
- * nothing of, there is no state, and nothing is skipped.
+ * nothing of, or a package linked from one, there is no state, and nothing is skipped.
  */
 
 export const PASSES_FILE = "am-i-done-passes";
@@ -79,13 +88,12 @@ export function worktreeState(git: Git): string | undefined {
     .map((entry) => {
       const fields = entry.split(" ");
       const path = fields.slice(FIELDS_BEFORE_PATH[fields[0] as string] ?? 1).join(" ");
-      const submodule = fields[0] !== "?" && fields[2]?.startsWith("S") === true;
-      return { path, submodule, change: fields.slice(0, 2).join(" ") };
+      return { path, change: fields.slice(0, 2).join(" ") };
     })
-    .map(({ path, submodule, change }) => {
+    .map(({ path, change }) => {
       const full = join(top, path);
-      // git lists a repository inside this one that is no submodule as one path too.
-      const inner = submodule || (isDirectory(full) && !isLink(full));
+      // A submodule, unless a file took its place, or another repository inside this one: one path each.
+      const inner = isDirectory(full) && !isLink(full);
       const state = inner ? innerRepository(full) : onDisk(top, path);
       return state === undefined ? undefined : `${change} ${path}=${state}`;
     });
@@ -101,20 +109,34 @@ function innerRepository(path: string): string | undefined {
   return placeInRepository(git)?.prefix === "" ? worktreeState(git) : undefined;
 }
 
-/** Every path of the repository that git does not ignore, from its top, and those of them that are links. */
-function listed(git: Git, top: string): { paths: Set<string>; links: string[] } | undefined {
-  const listing = git.run(["-C", top, "ls-files", "-s", "-z", "--cached", "--others", "--exclude-standard"]);
-  if (listing === undefined) return undefined;
+/** What git lists of a repository, by path from its top. */
+interface Listed {
+  /** All that it does not ignore. */
+  paths: Set<string>;
+  links: string[];
+  /** Submodules that are not checked out, which `git status` does not tell from those that are. */
+  empty: string[];
+}
+
+/** `undefined` too where a submodule that is not checked out has files all the same: git reports none of them. */
+function listed(git: Git, top: string): Listed | undefined {
+  const lines = git.run(["-C", top, "ls-files", "-s", "-z", "--cached", "--others", "--exclude-standard"]);
+  if (lines === undefined) return undefined;
   const paths = new Set<string>();
   const links: string[] = [];
-  for (const line of listing.split("\0").filter(Boolean)) {
+  const empty: string[] = [];
+  for (const line of lines.split("\0").filter(Boolean)) {
     // `<mode> <object> <stage><tab><path>`, and the path alone for an untracked file.
     const [, mode, tracked] = /^(\d{6}) [0-9a-f]+ \d\t(.*)$/s.exec(line) ?? [];
     const path = tracked ?? line;
     paths.add(path);
+    if (mode === "160000" && isDirectory(join(top, path)) && !existsSync(join(top, path, ".git"))) {
+      if (listing(join(top, path)).length > 0) return undefined;
+      empty.push(path);
+    }
     if ((mode === undefined || mode === "120000") && isLink(join(top, path))) links.push(path);
   }
-  return { paths, links };
+  return { paths, links, empty };
 }
 
 /**
@@ -128,14 +150,21 @@ function behindLinks(top: string, links: readonly string[]): string[] | undefine
     const full = join(top, link);
     if (!isDirectory(full)) files.push(`${link}=${onDisk(top, link)}`);
     // Installed packages count by name, as everywhere: a worktree may borrow another's node_modules.
-    else if (basename(link) !== "node_modules") {
-      const target = reading(() => realpathSync(full), unreadable(full));
-      const inside = `${target}/`.startsWith(`${top}/`);
-      if (!inside || gitIn(top).run(["check-ignore", "-q", "--", target]) !== undefined) return undefined;
-    }
+    else if (
+      basename(link) !== "node_modules" &&
+      !seenByGit(
+        top,
+        reading(() => realpathSync(full), unreadable(full)),
+      )
+    )
+      return undefined;
   }
   return files;
 }
+
+/** Whether git reports a change in `directory`: it is in the repository, and not ignored. */
+const seenByGit = (top: string, directory: string): boolean =>
+  `${directory}/`.startsWith(`${top}/`) && gitIn(top).run(["check-ignore", "-q", "--", directory]) === undefined;
 
 /** The specs `bun test` runs that git does not list, as `path=hash`: ignored, or found through a linked directory. */
 const unlistedSpecs = (root: string, prefix: string, paths: ReadonlySet<string>): string[] =>
@@ -145,6 +174,14 @@ const unlistedSpecs = (root: string, prefix: string, paths: ReadonlySet<string>)
 
 const listing = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir).sort() : []);
 
+/** The names of what is installed in `<directory>/node_modules`, `@scope/name` for a scoped package. */
+const installed = (directory: string): string[] => {
+  const nm = join(directory, "node_modules");
+  return listing(nm).flatMap((name) =>
+    name.startsWith("@") ? listing(join(nm, name)).map((inner) => `${name}/${inner}`) : [name],
+  );
+};
+
 /**
  * What `bun install` resolved, without reading every file: the root `node_modules` entries (one
  * level into `@scope/`) with link targets, and the names in Bun's `.bun` store, which carry
@@ -153,12 +190,26 @@ const listing = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir).s
 export function nodeModulesFingerprint(root: string): string {
   const nm = join(root, "node_modules");
   if (!existsSync(nm)) return "absent";
-  const names = listing(nm).flatMap((name) =>
-    name.startsWith("@")
-      ? listing(join(nm, name)).map((inner) => `${name}/${entry(join(nm, name), inner)}`)
-      : [entry(nm, name)],
-  );
+  const names = installed(root).map((name) => entry(nm, name));
   return sha([...names, "--", ...listing(join(nm, ".bun"))].join("\n"));
+}
+
+/**
+ * Whether a package installed in one of `directories` is a link to files that are worked on where git
+ * reports no change: outside the repository (`bun link`, `link:`) or ignored in it. A link that ends in a
+ * `node_modules` is an install, whose name stands for it: Bun's store, its global one too, or a borrowed one.
+ */
+function linksOutside(top: string, directories: readonly string[], paths: ReadonlySet<string>): boolean {
+  return directories.some((directory) =>
+    installed(directory).some((name) => {
+      const path = join(directory, "node_modules", name);
+      if (!isLink(path) || !existsSync(path)) return false;
+      const target = realpathSync(path);
+      // A package of the workspace: git lists its files, so there is no need to ask.
+      if (target.includes("/node_modules/") || paths.has(relative(top, join(target, "package.json")))) return false;
+      return !seenByGit(top, target);
+    }),
+  );
 }
 
 /** The project's directory and those above it up to the repository's top: a workspace installs into the top one. */
@@ -188,19 +239,29 @@ export function stateKey(root: string, git: Git, input: StateInput): string | un
   const files = listed(git, place.top);
   const linked = files && behindLinks(place.top, files.links);
   if (files === undefined || linked === undefined) return undefined;
+  // The isolated linker gives each package of a workspace a node_modules of its own.
+  const packages = [...files.paths].filter((path) => basename(path) === "package.json");
+  // Bun finds a package installed above the repository too, where git tells nothing of the lockfile.
+  const above = directoriesUp(dirname(place.top)).filter((directory) => existsSync(join(directory, "node_modules")));
+  const installs = [
+    ...new Set([...withParents(place), ...packages.map((path) => dirname(join(place.top, path))), ...above]),
+  ].filter((directory) => existsSync(join(directory, "node_modules")));
+  if (linksOutside(place.top, installs, files.paths)) return undefined;
   const parts = [
     // Several projects may share a repository, and with it the file the passes are in.
     `project=${place.prefix}`,
     `tree=${tree}`,
     `staged=${sha(staged)}`,
     `links=${sha(linked.join("\n"))}`,
+    `empty=${sha(files.empty.join("\n"))}`,
     `specs=${sha(unlistedSpecs(root, place.prefix, files.paths).join("\n"))}`,
     `bun=${Bun.version}`,
     `os=${process.platform}`,
     `tz=${Intl.DateTimeFormat().resolvedOptions().timeZone}`,
     `context=${input.context}`,
     `mode=${input.mode}`,
-    `node_modules=${withParents(place).map(nodeModulesFingerprint).join(" ")}`,
+    `node_modules=${installs.map((at) => `${at}:${nodeModulesFingerprint(at)}`).join(" ")}`,
+    `above=${above.map((directory) => fileHash(join(directory, "bun.lock"))).join(" ")}`,
     `dotenv=${sha(dotenvLines(root).join("\n"))}`,
     `env=${sha(envLines(input.env).join("\0"))}`,
     `date=${input.today}`,

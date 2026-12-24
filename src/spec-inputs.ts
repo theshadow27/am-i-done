@@ -4,7 +4,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import { importsUnread } from "./engine/files.js";
 import type { FileMeta } from "./engine/rule.js";
-import { gitIn, placeInRepository } from "./fingerprint.js";
+import { directoriesUp, gitIn, placeInRepository } from "./fingerprint.js";
 
 /**
  * The files a spec loads, for the spec cache, which must know all of them or not vouch for the spec.
@@ -23,12 +23,6 @@ export interface SpecInputs {
 
 /** Files that load others. One that is not among the scanned scripts has imports nobody has read. */
 const LOADS_OTHERS = /\.(?:html?|[cm]?[jt]sx?)$/i;
-
-/** `directory` and every one above it. */
-function directoriesUp(directory: string): string[] {
-  const above = dirname(directory);
-  return above === directory ? [directory] : [directory, ...directoriesUp(above)];
-}
 
 const isFile = (path: string): boolean => existsSync(path) && statSync(path).isFile();
 
