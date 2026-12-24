@@ -75,6 +75,10 @@ export async function cachedRun(
   const result = await run(plan.stale);
   // The runner's output rules have not run yet; a pass they would fail must not be remembered.
   if (result.success && scanOutput(result.output ?? "", options.failOnOutput).length === 0) plan.recordPass();
+  const why =
+    plan.unseen === undefined
+      ? ""
+      : `\nspec cache of no use: it cannot tell when the test preload "${plan.unseen}" changes, or a file that loads (see README, The spec cache)`;
   const note = `ran ${plan.stale.length} changed spec(s); ${plan.fresh.length} unchanged since they passed`;
-  return { ...result, output: `${result.output}\n${note}` };
+  return { ...result, output: `${result.output}\n${note}${why}` };
 }
