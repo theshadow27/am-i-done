@@ -63,8 +63,9 @@ export default {
     const reports = paths.map((path) => readReport(existsSync(path) ? readFileSync(path, "utf8") : ""));
     const empty = paths.filter((_, i) => reports[i]?.size === 0);
     if (empty.length > 0) return { success: false, error: `no coverage in ${empty.join(" and ")}` };
+    // A declaration file holds nothing that runs.
     const sources = [...SOURCES.scanSync({ cwd: root })].filter(
-      (path) => !/\/fixtures\/|\.spec\.ts$/.test(path) && !UNMEASURED.some((glob) => glob.match(path)),
+      (path) => !/\/fixtures\/|\.(?:spec|d)\.ts$/.test(path) && !UNMEASURED.some((glob) => glob.match(path)),
     );
     const missing = gaps(sources, reports);
     if (missing.length === 0) return { success: true, output: `${sources.length} files, every line and function` };

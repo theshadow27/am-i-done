@@ -1,6 +1,4 @@
-import type { TSESTree } from "@typescript-eslint/types";
-
-import { walk } from "./ast.js";
+import { type TSESTree, walk } from "./ast.js";
 
 /**
  * What the names in a file are bound to, by scope: enough for a rule to tell the global `Bun` from a

@@ -1,0 +1,5 @@
+// @path src/engine/a.ts
+import type { TSESTree } from "./ast.js";
+const parser = "typescript";
+const name = "@typescript-eslint/typescript-estree";
+const estree = await import(name);
