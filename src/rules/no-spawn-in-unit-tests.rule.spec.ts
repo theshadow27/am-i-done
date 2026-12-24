@@ -42,6 +42,28 @@ describe("no-spawn-in-unit-tests", () => {
     expect(found.map((v) => v.line)).toEqual([1, 2, 4, 5, 7]);
   });
 
+  it("matches an installed file only with a glob that names node_modules", async () => {
+    using dir = tmpDir();
+    const files = {
+      "src/run.ts": "export const run = 1;\n",
+      "node_modules/dep/package.json": '{ "name": "dep", "main": "run.ts" }',
+      "node_modules/dep/run.ts": "export const run = 1;\n",
+      "src/a.spec.ts": 'import { run } from "dep";\nimport { run as own } from "./run";\nconsole.log(run, own);\n',
+    };
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir.path, path)), { recursive: true });
+      writeFileSync(join(dir.path, path), text);
+    }
+    const lines = async (helper: string) => {
+      const toml = `[tests.unit]\nfiles = ["src/**"]\nrules.no-spawn-in-unit-tests.helpers = ["${helper}"]\n`;
+      const config = parseConfig(toml, dir.path);
+      const only = { today: "2026-01-01", only: ["no-spawn-in-unit-tests"] };
+      return (await runEngine(config, await loadRules(config), only)).violations.map((v) => v.line);
+    };
+    expect(await lines("**/run.ts")).toEqual([2]);
+    expect(await lines("node_modules/dep/*.ts")).toEqual([1]);
+  });
+
   it("sees a helper imported by an alias in a project reached through a link", async () => {
     using dir = tmpDir();
     const root = join(dir.path, "real");

@@ -1,4 +1,5 @@
-import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync } from "node:fs";
+import { basename, join } from "node:path";
 
 import { tmpDir } from "./tmp.js";
 
@@ -43,6 +44,12 @@ export interface SpawnOptions {
   signal?: AbortSignal;
   /** SIGTERM-to-SIGKILL grace. Default {@link TERM_GRACE_MS}. */
   graceMs?: number;
+  /**
+   * For a caller that fails on `leftovers`: what is still running gets this long to finish exiting
+   * (a server killed as the suite ended), an exited process nobody has reaped does not count, and
+   * `survivors` names the rest. Absent, `leftovers` is whatever is there the moment the child exits.
+   */
+  settleMs?: number;
 }
 
 export interface SpawnResult {
@@ -56,6 +63,8 @@ export interface SpawnResult {
   aborted: boolean;
   /** Processes the child started were still running when it exited, and were ended. */
   leftovers: boolean;
+  /** With `settleMs`: each leftover process, as `<pid> <command line>`. Empty where nothing can list them. */
+  survivors?: string[] | undefined;
   /** The child could not be started (not found, not executable). */
   error?: string;
 }
@@ -90,15 +99,88 @@ export async function spawnCaptured(argv: readonly string[], options: SpawnOptio
     const aborted = await Promise.race([child.exited.then(() => false), abortion(options.signal, done.signal)]);
     if (aborted) await endGroups([pid], options.graceMs);
     await child.exited;
-    const leftovers = !aborted && groupAlive(pid);
+    const { leftovers, survivors } = aborted ? { leftovers: false } : await remaining(pid, options.settleMs);
     if (leftovers) await endGroups([pid], options.graceMs);
     const endedBy = child.signalCode === null ? null : String(child.signalCode);
-    return { code: child.exitCode, signal: endedBy, output: capture.read(), aborted, leftovers };
+    return { code: child.exitCode, signal: endedBy, output: capture.read(), aborted, leftovers, survivors };
   } finally {
     done.abort();
     untrack(pid);
   }
 }
+
+/** What of `group` outlived its leader. */
+async function remaining(group: number, settleMs?: number): Promise<{ leftovers: boolean; survivors?: string[] }> {
+  if (settleMs === undefined) return { leftovers: groupAlive(group) };
+  await until(() => !groupAlive(group), settleMs);
+  if (!groupAlive(group)) return { leftovers: false };
+  const members = groupMembers(group, processes());
+  return { leftovers: members === undefined || members.length > 0, survivors: members ?? [] };
+}
+
+export interface Process {
+  pid: number;
+  /** The process group it is in. */
+  group: number;
+  /** Exited, and not yet reaped by its parent. */
+  zombie: boolean;
+  command: string;
+}
+
+/**
+ * Every process this one can see: from `/proc` where there is one, else from `ps`. `undefined` when
+ * neither answers. Not `ps` alone: slim container images have none, and they are also where pid 1
+ * often reaps nobody, so a child that was stopped properly stays a zombie and must be told from one
+ * still running.
+ */
+export function processes(proc = "/proc", ps = "ps"): Process[] | undefined {
+  if (existsSync(join(proc, "self", "stat")))
+    return readdirSync(proc)
+      .filter((name) => /^\d+$/.test(name))
+      .flatMap((pid) => fromProc(join(proc, pid)));
+  try {
+    const listed = Bun.spawnSync([ps, "-A", "-ww", "-o", "pid=,pgid=,stat=,args="], { stderr: "ignore" });
+    return listed.success ? listed.stdout.toString().split("\n").flatMap(fromPs) : undefined;
+  } catch {
+    return undefined; // No `ps` to run.
+  }
+}
+
+function fromPs(line: string): Process[] {
+  const [, pid, group, stat, command] = /^\s*(\d+)\s+(\d+)\s+(\S+)\s*(.*)$/.exec(line) ?? [];
+  if (stat === undefined) return [];
+  return [{ pid: Number(pid), group: Number(group), zombie: stat.startsWith("Z"), command: command ?? "" }];
+}
+
+/** `<pid> (<name>) <state> <parent> <group> …`; the name can hold spaces and parentheses. */
+function fromProc(dir: string): Process[] {
+  try {
+    const stat = readFileSync(join(dir, "stat"), "utf8");
+    const [state, , group] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    const args = readFileSync(join(dir, "cmdline"), "utf8").split("\0").join(" ").trim();
+    const command = args || stat.slice(stat.indexOf("(") + 1, stat.lastIndexOf(")"));
+    return [{ pid: Number(basename(dir)), group: Number(group), zombie: state === "Z", command }];
+  } catch {
+    return []; // It exited while the list was read.
+  }
+}
+
+const COMMAND_SHOWN = 120;
+
+/**
+ * The live processes of process group `group`, as `<pid> <command>`. The group, and not the parent,
+ * is what ties an orphan to the child that started it: a process whose parent exits is handed to
+ * pid 1, but keeps its group. Only a descendant can be in it, because the child leads a session of
+ * its own and a process can only join a group of its own session; and the kernel does not reuse the
+ * number while the group has a member. So another run's process is never in this list.
+ */
+export const groupMembers = (group: number, all: readonly Process[] | undefined): string[] | undefined =>
+  all
+    ?.filter((p) => p.group === group && !p.zombie)
+    .map(
+      ({ pid, command }) =>
+        `${pid} ${command.length > COMMAND_SHOWN ? `${command.slice(0, COMMAND_SHOWN - 1)}…` : command}`,
+    );
 
 /** End every group this process started and has not seen end. For the run's deadline and Ctrl-C. */
 export const endAll = (graceMs?: number): Promise<number[]> => endGroups([...live], graceMs);

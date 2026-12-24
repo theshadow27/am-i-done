@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -11,7 +11,7 @@ import {
   stateKey,
   worktreeState,
 } from "./cache.js";
-import { gitIn } from "./fingerprint.js";
+import { type Git, gitIn } from "./fingerprint.js";
 import { tmpDir } from "./tmp.js";
 
 function repo() {
@@ -34,21 +34,21 @@ describe("worktreeState", () => {
     git.run(["add", "a.ts"]);
     git.run(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "a"]);
     const stored = objects(dir.path);
-    const seen = [worktreeState(git, dir.path)];
+    const seen = [worktreeState(git)];
     writeFileSync(join(dir.path, "b.ts"), "x".repeat(100_000));
-    seen.push(worktreeState(git, dir.path));
+    seen.push(worktreeState(git));
     writeFileSync(join(dir.path, "b.ts"), "y".repeat(100_000));
-    seen.push(worktreeState(git, dir.path));
+    seen.push(worktreeState(git));
     writeFileSync(join(dir.path, "a.ts"), "2");
-    seen.push(worktreeState(git, dir.path));
+    seen.push(worktreeState(git));
     rmSync(join(dir.path, "a.ts"));
-    seen.push(worktreeState(git, dir.path));
+    seen.push(worktreeState(git));
     expect(new Set(seen).size).toBe(5);
     expect(objects(dir.path)).toBe(stored);
     expect(git.run(["diff", "--cached", "--name-only"])).toBe("");
   });
 
-  it("looks inside a changed submodule", () => {
+  it("looks inside a changed submodule, also where git is told to ignore it", () => {
     const { dir, git } = repo();
     using _ = dir;
     const sub = join(dir.path, "sub");
@@ -59,14 +59,49 @@ describe("worktreeState", () => {
     inner.run(["add", "."]);
     inner.run(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "s"]);
     git.run(["add", "sub"]);
-    const before = worktreeState(git, dir.path);
+    git.run(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "sub"]);
+    const before = worktreeState(git);
     writeFileSync(join(sub, "s.ts"), "2");
-    expect(worktreeState(git, dir.path)).not.toBe(before);
+    const changed = worktreeState(git);
+    expect(changed).not.toBe(before);
+    writeFileSync(join(dir.path, ".gitmodules"), '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n');
+    for (const setting of ["diff.ignoreSubmodules", "submodule.sub.ignore"]) {
+      git.run(["config", setting, "all"]);
+      expect(git.run(["status", "--porcelain", "sub"])).toBe("");
+      const states = ["3", "4"].map((text) => {
+        writeFileSync(join(sub, "s.ts"), text);
+        return worktreeState(git);
+      });
+      expect([setting, new Set(states).size]).toEqual([setting, 2]);
+      git.run(["config", "--unset", setting]);
+    }
+    // Without its own .git, git in there would answer for the repository around it, without end.
+    rmSync(join(sub, ".git"), { recursive: true });
+    git.run(["update-index", "--cacheinfo", `160000,${"1".repeat(40)},sub`]);
+    expect(worktreeState(git)).toBeDefined();
+    mkdirSync(join(sub, ".git"));
+    expect(worktreeState(git)).toBeUndefined();
+  });
+
+  it("reads past an untracked link to a directory or to itself, and a repository inside this one", () => {
+    const { dir, git } = repo();
+    using _ = dir;
+    mkdirSync(join(dir.path, "nested"));
+    gitIn(join(dir.path, "nested")).run(["init", "-q"]);
+    writeFileSync(join(dir.path, "nested", "a.ts"), "1");
+    symlinkSync("loop", join(dir.path, "loop"));
+    symlinkSync("nested", join(dir.path, "link"));
+    const before = worktreeState(git);
+    rmSync(join(dir.path, "link"));
+    symlinkSync(".git", join(dir.path, "link"));
+    const relinked = worktreeState(git);
+    writeFileSync(join(dir.path, "nested", "a.ts"), "2");
+    expect(new Set([undefined, before, relinked, worktreeState(git)]).size).toBe(4);
   });
 
   it("is undefined outside a repository", () => {
     using dir = tmpDir();
-    expect(worktreeState(gitIn(dir.path), dir.path)).toBeUndefined();
+    expect(worktreeState(gitIn(dir.path))).toBeUndefined();
   });
 });
 
@@ -119,6 +154,109 @@ describe("stateKey", () => {
     stage("4", { GIT_INDEX_FILE: index });
     expect(stateKey(dir.path, git, input)).toBe(second);
     expect(new Set([first, second, stateKey(dir.path, git, { ...input, index })]).size).toBe(3);
+  });
+
+  it("changes with a spec git does not see: ignored, or behind a link", () => {
+    const { dir, git } = repo();
+    using _ = dir;
+    const write = (path: string, text: string) => writeFileSync(join(dir.path, path), text);
+    write(".gitignore", "*.local.spec.ts\n*.out\n");
+    write("linked.out", "1");
+    symlinkSync("linked.out", join(dir.path, "link.spec.ts"));
+    const key = () => stateKey(dir.path, git, input);
+    const keys = [key()];
+    write("a.local.spec.ts", "1");
+    keys.push(key());
+    write("a.local.spec.ts", "2");
+    keys.push(key());
+    write("linked.out", "2");
+    keys.push(key());
+    expect(new Set(keys).size).toBe(4);
+    write("build.out", "1");
+    expect(key()).toBe(keys.at(-1));
+    // Bun fails on a spec it may not read, so the state must be readable for that run to happen.
+    chmodSync(join(dir.path, "a.local.spec.ts"), 0);
+    expect(key()).toBeDefined();
+  });
+
+  it("sees a linked file change, and gives up on a linked directory git knows nothing of", () => {
+    const { dir, git } = repo();
+    using _ = dir;
+    using outside = tmpDir();
+    writeFileSync(join(outside.path, "data.json"), "1");
+    mkdirSync(join(dir.path, "src"));
+    writeFileSync(join(dir.path, ".gitignore"), "dist\n");
+    const link = (target: string, name: string) => symlinkSync(target, join(dir.path, name));
+    link(join(outside.path, "data.json"), "data.json");
+    link("src", "inside");
+    link("nowhere", "broken");
+    // git lists it where .gitignore says `node_modules/`, which matches no link.
+    link(outside.path, "node_modules");
+    git.run(["add", "."]);
+    const key = () => stateKey(dir.path, git, input);
+    const before = key();
+    expect(before).toBeDefined();
+    writeFileSync(join(outside.path, "data.json"), "2");
+    expect(key()).not.toBe(before);
+    mkdirSync(join(dir.path, "dist"));
+    for (const target of [outside.path, "dist"]) {
+      link(target, "far");
+      expect(key()).toBeUndefined();
+      git.run(["add", "far"]);
+      expect(key()).toBeUndefined();
+      git.run(["rm", "-qf", "far"]);
+      expect(key()).toBeDefined();
+    }
+  });
+
+  it("counts what is staged anywhere in the repository for a project below its top", () => {
+    const { dir, git } = repo();
+    using _ = dir;
+    const project = join(dir.path, "packages/app");
+    mkdirSync(project, { recursive: true });
+    const key = () => stateKey(project, gitIn(project), input);
+    // Outside the project, and the same on disk each time.
+    const staged = ["2", "3"].map((text) => {
+      writeFileSync(join(dir.path, "a.ts"), text);
+      git.run(["add", "a.ts"]);
+      writeFileSync(join(dir.path, "a.ts"), "1");
+      return key();
+    });
+    expect(new Set([undefined, ...staged]).size).toBe(3);
+  });
+
+  it("tells projects of one repository apart, and sees an install above one", () => {
+    const { dir, git } = repo();
+    using _ = dir;
+    const at = (name: string) => {
+      const path = join(dir.path, name);
+      mkdirSync(path, { recursive: true });
+      return () => stateKey(path, gitIn(path), input);
+    };
+    const [a, b] = [at("packages/a"), at("packages/b")];
+    const before = a();
+    expect(new Set([before, b(), stateKey(dir.path, git, input)]).size).toBe(3);
+    mkdirSync(join(dir.path, "node_modules/dep"), { recursive: true });
+    expect(a()).not.toBe(before);
+  });
+
+  it("is undefined for a project the repository around it ignores", () => {
+    const { dir } = repo();
+    using _ = dir;
+    writeFileSync(join(dir.path, ".gitignore"), "scratch/\n");
+    const path = join(dir.path, "scratch/project");
+    mkdirSync(path, { recursive: true });
+    expect(stateKey(path, gitIn(path), input)).toBeUndefined();
+  });
+
+  it("is undefined when git cannot list the files, whose links then go unchecked", () => {
+    const { dir, git } = repo();
+    using _ = dir;
+    const failing: Git = { run: (args, env) => (args.includes("ls-files") ? undefined : git.run(args, env)) };
+    expect([stateKey(dir.path, git, input), stateKey(dir.path, failing, input)]).toEqual([
+      expect.any(String),
+      undefined,
+    ]);
   });
 
   it("is undefined when the tree cannot be read", () => {
