@@ -5,6 +5,8 @@ behaviour.
 
 ## Unreleased
 
+- Fixed: an interrupted run sent each running stage SIGTERM twice, which could cut off a command's last
+  output while it cleaned up after the first signal.
 - `skills/zero-backlog` in the repository: a skill that sets up another repository the way this one works, and
   takes its backlog to zero. It is not in the npm package.
 
