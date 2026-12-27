@@ -36,6 +36,38 @@ const readyPid = async (path: string): Promise<number> => {
   return Number(text().trim());
 };
 
+/**
+ * Counts SIGTERMs. After the first it writes `handled`, stays up long enough that a second signal
+ * cannot merge with the first, then prints the count and a last line. `stay` false keeps it running
+ * until SIGKILL, so overlapping callers can be held to one SIGTERM and still escalate.
+ */
+async function countingChild(dir: string, stay: boolean): Promise<string[]> {
+  const script = join(dir, "count.ts");
+  const finish = stay
+    ? `setTimeout(() => {
+    console.log("SIGTERM received " + n + " time(s)");
+    console.log("final output");
+    process.exit(0);
+  }, 500);`
+    : "";
+  await Bun.write(
+    script,
+    `import { writeFileSync } from "node:fs";
+let n = 0;
+process.on("SIGTERM", () => {
+  n++;
+  writeFileSync(${JSON.stringify(join(dir, "count"))}, String(n));
+  if (n !== 1) return;
+  writeFileSync(${JSON.stringify(join(dir, "handled"))}, "1");
+  ${finish}
+});
+writeFileSync(${JSON.stringify(join(dir, "ready"))}, "1");
+setInterval(() => {}, 1000);
+`,
+  );
+  return [process.execPath, script];
+}
+
 describe("spawnCaptured", () => {
   it("captures both streams, in the order written, and the exit code", async () => {
     const r = await spawnCaptured(["sh", "-c", "echo out; echo err >&2; echo out2; exit 3"], opts);
@@ -93,6 +125,26 @@ describe("endGroups", () => {
     await child.exited;
     expect(await endGroups([child.pid], 50)).toEqual([]);
   });
+
+  it("sends SIGTERM once when two callers overlap, and still SIGKILLs a stubborn group", async () => {
+    using dir = tmpDir();
+    const child = Bun.spawn(await countingChild(dir.path, false), {
+      detached: true,
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    try {
+      await until(() => existsSync(dir.join("ready")));
+      const slow = endGroups([child.pid], 400);
+      await until(() => existsSync(dir.join("handled")));
+      const fast = endGroups([child.pid], 50);
+      expect(await Promise.all([slow, fast])).toEqual([[], []]);
+      expect(readFileSync(dir.join("count"), "utf8")).toBe("1");
+      expect(await processGone(child.pid)).toBe(true);
+    } finally {
+      await endGroups([child.pid], 50);
+    }
+  });
 });
 
 describe("endAll", () => {
@@ -101,6 +153,26 @@ describe("endAll", () => {
     expect(liveGroups()).toHaveLength(1);
     expect(await endAll(200)).toEqual([]);
     expect((await running).signal).toBe("SIGTERM");
+    expect(liveGroups()).toEqual([]);
+  });
+
+  it("sends SIGTERM once when endAll and the abort both end the same group", async () => {
+    using dir = tmpDir();
+    const controller = new AbortController();
+    const running = spawnCaptured(await countingChild(dir.path, true), {
+      ...opts,
+      graceMs: 2000,
+      signal: controller.signal,
+    });
+    await until(() => existsSync(dir.join("ready")));
+    const ending = endAll(2000);
+    // After the first SIGTERM is handled, a second cannot merge with it at the OS.
+    await until(() => existsSync(dir.join("handled")));
+    controller.abort();
+    const result = await running;
+    expect(await ending).toEqual([]);
+    expect(result.aborted).toBe(true);
+    expect(result.output).toBe("SIGTERM received 1 time(s)\nfinal output\n");
     expect(liveGroups()).toEqual([]);
   });
 });

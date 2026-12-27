@@ -35,6 +35,8 @@ export const TERM_GRACE_MS = 2000;
 const POLL_MS = 20;
 
 const live = new Set<number>();
+/** Groups already sent SIGTERM. A second caller waits for them and does not signal again. */
+const termed = new Set<number>();
 
 export interface SpawnOptions {
   cwd: string;
@@ -191,13 +193,24 @@ export const liveGroups = (): number[] => [...live];
 /**
  * SIGTERM each group, wait for it to go, SIGKILL what is left, and wait again. Returns the groups
  * still alive after all that, which should never happen and must be reported if it does.
+ *
+ * A group is sent SIGTERM once. A second signal can kill a command that restored the default action
+ * and is still writing its last output. Every caller still waits, each for its own grace, and
+ * SIGKILL still follows if the group is alive when that grace ends.
  */
 export async function endGroups(pids: number[], graceMs: number = TERM_GRACE_MS): Promise<number[]> {
-  for (const pid of pids) signal(pid, "SIGTERM");
+  for (const pid of pids) {
+    // Drop a dead pid so a later group that reused the number is not treated as already signalled.
+    if (!groupAlive(pid)) termed.delete(pid);
+    if (termed.has(pid)) continue;
+    if (groupAlive(pid)) termed.add(pid);
+    signal(pid, "SIGTERM");
+  }
   await until(() => !pids.some(groupAlive), graceMs);
   const stubborn = pids.filter(groupAlive);
   for (const pid of stubborn) signal(pid, "SIGKILL");
   await until(() => !stubborn.some(groupAlive), graceMs);
+  for (const pid of pids) if (!groupAlive(pid)) termed.delete(pid);
   return stubborn.filter(groupAlive);
 }
 
@@ -281,6 +294,7 @@ function track(pid: number): void {
 
 function untrack(pid: number): void {
   live.delete(pid);
+  termed.delete(pid);
   tell(`- ${pid}`);
 }
 
